@@ -1,0 +1,170 @@
+import { NextRequest, NextResponse } from "next/server";
+import { requireSessionUser } from "@/lib/auth";
+import { AiUnavailableError, ConfigurationError } from "@/lib/config";
+import { getRepository } from "@/lib/data";
+import { getAiProvider } from "@/lib/ai";
+import { validateReceiptFile } from "@/lib/security";
+import { toLocalDate } from "@/domain/dates";
+import type { ReceiptRetentionPolicy } from "@/domain/types";
+
+export async function POST(req: NextRequest) {
+  const auth = await requireSessionUser();
+  if ("response" in auth) return auth.response;
+
+  let ai;
+  try {
+    ai = getAiProvider();
+  } catch (err) {
+    if (err instanceof AiUnavailableError || err instanceof ConfigurationError) {
+      return NextResponse.json(
+        { code: err.code, error: err.message },
+        { status: err.statusCode }
+      );
+    }
+    throw err;
+  }
+
+  const repo = await getRepository();
+  const allowed = await repo.checkAndIncrementRateLimit(
+    `receipt-up:${auth.user.id}`,
+    20,
+    60
+  );
+  if (!allowed) {
+    return NextResponse.json({ error: "Terlalu banyak upload struk." }, { status: 429 });
+  }
+
+  const form = await req.formData().catch(() => null);
+  if (!form) {
+    return NextResponse.json({ error: "FormData wajib diisi." }, { status: 400 });
+  }
+
+  const file = form.get("file");
+  if (!(file instanceof File)) {
+    return NextResponse.json({ error: "File struk tidak ditemukan." }, { status: 400 });
+  }
+
+  const retentionRaw = String(form.get("retention_policy") || "keep");
+  const retentionPolicy: ReceiptRetentionPolicy =
+    retentionRaw === "delete_after_extraction" ||
+    retentionRaw === "delete_after_confirm"
+      ? retentionRaw
+      : "keep";
+
+  const hintText = String(form.get("hint") || "");
+  const createDraftParam = String(form.get("create_draft") || "true") !== "false";
+
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const validation = validateReceiptFile({
+    mimeType: file.type,
+    sizeBytes: file.size,
+    bytes,
+  });
+
+  if (!validation.valid) {
+    const status = validation.code === "file_too_large" ? 413 : 400;
+    return NextResponse.json(
+      { code: validation.code, error: validation.message },
+      { status }
+    );
+  }
+
+  const [accounts, categories] = await Promise.all([
+    repo.listAccounts(auth.user.id, false),
+    repo.listCategories(auth.user.id, false),
+  ]);
+
+  let extracted;
+  try {
+    extracted = await ai.extractReceipt({
+      bytes,
+      mimeType: file.type,
+      filename: file.name || "receipt.jpg",
+      hintText,
+      categories,
+    });
+  } catch {
+    return NextResponse.json(
+      { code: "extraction_failed", error: "Ekstraksi struk gagal." },
+      { status: 422 }
+    );
+  }
+
+  const receipt = await repo.createReceiptUpload(auth.user.id, {
+    mime_type: file.type,
+    file_size_bytes: file.size,
+    original_filename: file.name || "receipt.jpg",
+    retention_policy: retentionPolicy,
+    bytes,
+    status: "extracted",
+    extracted_payload: extracted,
+  });
+
+  await repo.logAiExtractionJob(auth.user.id, {
+    provider: ai.providerName,
+    model: ai.modelName,
+    input_kind: "receipt_image",
+    status: extracted.unresolved_fields.length > 0 ? "partial" : "succeeded",
+    confidence: extracted.field_confidence.total_minor ?? null,
+    output_json: null,
+    error_code: null,
+  });
+
+  const matchedAccount =
+    (extracted.payment_method_hint
+      ? accounts.find((a) =>
+          a.name.toLowerCase().includes(extracted.payment_method_hint!.toLowerCase())
+        )
+      : undefined) ?? accounts[0];
+
+  const matchedCategory = extracted.suggested_category_name
+    ? categories.find(
+        (c) =>
+          c.kind === "expense" &&
+          c.name.toLowerCase() === extracted.suggested_category_name!.toLowerCase()
+      )
+    : undefined;
+
+  let createdDraftId: string | null = null;
+  if (createDraftParam && matchedAccount && extracted.total_minor) {
+    const { transaction } = await repo.createTransaction(auth.user.id, {
+      local_date: extracted.occurred_date ?? toLocalDate(new Date()),
+      type: "expense",
+      status: "draft",
+      account_id: matchedAccount.id,
+      amount_minor: extracted.total_minor,
+      currency: extracted.currency ?? "IDR",
+      category_id: matchedCategory?.id ?? null,
+      merchant: extracted.merchant,
+      description: extracted.merchant
+        ? `Struk: ${extracted.merchant}`
+        : `Struk (${receipt.original_filename})`,
+      input_source: "receipt",
+      ai_confidence: extracted.field_confidence.total_minor ?? null,
+      ai_field_confidence: extracted.field_confidence,
+      receipt_id: receipt.id,
+    });
+    createdDraftId = transaction.id;
+  }
+
+  const signed =
+    retentionPolicy !== "delete_after_extraction"
+      ? await repo.createSignedReceiptUrl(auth.user.id, receipt.id, 60)
+      : null;
+
+  return NextResponse.json(
+    {
+      receipt: {
+        ...receipt,
+        storage_path: null, // Never leak internal bucket path in API response
+      },
+      signed_url: signed?.signed_url ?? null,
+      expires_in_seconds: signed?.expires_in_seconds ?? null,
+      extracted,
+      suggested_account_id: matchedAccount?.id ?? null,
+      suggested_category_id: matchedCategory?.id ?? null,
+      draft_transaction_id: createdDraftId,
+    },
+    { status: 201 }
+  );
+}

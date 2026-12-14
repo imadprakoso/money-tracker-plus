@@ -1,0 +1,1499 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import type {
+  Account,
+  AiExtractionJob,
+  AuditLog,
+  Budget,
+  Category,
+  ImportJob,
+  PersonalApiToken,
+  Profile,
+  ReceiptExtractionPayload,
+  ReceiptRetentionPolicy,
+  ReceiptUpload,
+  RecurringRule,
+  SavingsGoal,
+  Transaction,
+} from "@/domain/types";
+import { localDateToJakartaNoonIso, toLocalDate } from "@/domain/dates";
+import { assertIntegerMinor } from "@/domain/money";
+import { ConfigurationError, isDemoAuthEnabled, isProduction } from "@/lib/config";
+import {
+  hashPassword,
+  sanitizeAuditMetadata,
+  signReceiptDownloadToken,
+  verifyPassword,
+} from "@/lib/security";
+import type {
+  CreateAccountInput,
+  CreateCategoryInput,
+  CreateTransactionInput,
+  LedgerRepository,
+  LocalAuthUser,
+  UpdateAccountInput,
+  UpdateCategoryInput,
+  UpdateTransactionInput,
+} from "./types";
+
+interface LocalStoreData {
+  users: LocalAuthUser[];
+  profiles: Profile[];
+  accounts: Account[];
+  categories: Category[];
+  transactions: Transaction[];
+  budgets: Budget[];
+  recurring_rules: RecurringRule[];
+  savings_goals: SavingsGoal[];
+  receipt_uploads: ReceiptUpload[];
+  ai_extraction_jobs: AiExtractionJob[];
+  import_jobs: ImportJob[];
+  personal_api_tokens: PersonalApiToken[];
+  audit_logs: AuditLog[];
+  rate_limits: Record<string, { windowStartMs: number; count: number }>;
+}
+
+const DEFAULT_DEMO_ID = "11111111-1111-4111-8111-111111111111";
+const DEFAULT_DEMO_EMAIL = "demo@moneytracker.local";
+
+// Mutex map keyed by storePath so concurrent async mutations on the same store never race
+const storeLocks = new Map<string, Promise<void>>();
+
+function emptyStore(): LocalStoreData {
+  return {
+    users: [],
+    profiles: [],
+    accounts: [],
+    categories: [],
+    transactions: [],
+    budgets: [],
+    recurring_rules: [],
+    savings_goals: [],
+    receipt_uploads: [],
+    ai_extraction_jobs: [],
+    import_jobs: [],
+    personal_api_tokens: [],
+    audit_logs: [],
+    rate_limits: {},
+  };
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+export class LocalLedgerRepository implements LedgerRepository {
+  public readonly mode = "local" as const;
+  private readonly baseDir: string;
+  private readonly storePath: string;
+  private readonly receiptsDir: string;
+
+  constructor(customBaseDir?: string) {
+    if (isProduction()) {
+      throw new ConfigurationError("LocalLedgerRepository is forbidden in production.");
+    }
+    this.baseDir =
+      customBaseDir ||
+      (process.env.LOCAL_DATA_DIR
+        ? path.resolve(process.cwd(), process.env.LOCAL_DATA_DIR)
+        : path.resolve(process.cwd(), ".local-data"));
+    this.storePath = path.join(this.baseDir, "store.json");
+    this.receiptsDir = path.join(this.baseDir, "receipts");
+    fs.mkdirSync(this.baseDir, { recursive: true });
+    fs.mkdirSync(this.receiptsDir, { recursive: true });
+    this.ensureInitialized();
+  }
+
+  private withLock<T>(fn: () => Promise<T> | T): Promise<T> {
+    const prev = storeLocks.get(this.storePath) ?? Promise.resolve();
+    let release!: () => void;
+    const next = new Promise<void>((res) => {
+      release = res;
+    });
+    storeLocks.set(this.storePath, next);
+    return prev.then(async () => {
+      try {
+        return await fn();
+      } finally {
+        release();
+      }
+    });
+  }
+
+  private readStore(): LocalStoreData {
+    if (!fs.existsSync(this.storePath)) {
+      const initial = emptyStore();
+      this.writeStore(initial);
+      return initial;
+    }
+    const raw = fs.readFileSync(this.storePath, "utf8");
+    return JSON.parse(raw) as LocalStoreData;
+  }
+
+  private writeStore(data: LocalStoreData): void {
+    fs.mkdirSync(this.baseDir, { recursive: true });
+    const tmp = `${this.storePath}.${crypto.randomUUID()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf8");
+    fs.renameSync(tmp, this.storePath);
+  }
+
+  private appendAudit(
+    store: LocalStoreData,
+    ownerId: string,
+    entityType: string,
+    entityId: string,
+    action: AuditLog["action"],
+    actor: string,
+    metadata: Record<string, unknown> | null = null,
+    beforeState: Record<string, unknown> | null = null,
+    afterState: Record<string, unknown> | null = null
+  ) {
+    store.audit_logs.unshift({
+      id: crypto.randomUUID(),
+      owner_id: ownerId,
+      entity_type: entityType,
+      entity_id: entityId,
+      action,
+      actor,
+      before_state: sanitizeAuditMetadata(beforeState),
+      after_state: sanitizeAuditMetadata(afterState),
+      metadata: sanitizeAuditMetadata(metadata),
+      created_at: nowIso(),
+    });
+    if (store.audit_logs.length > 5000) {
+      store.audit_logs = store.audit_logs.slice(0, 5000);
+    }
+  }
+
+  private seedOwnerData(
+    store: LocalStoreData,
+    ownerId: string,
+    email: string,
+    displayName: string,
+    seedSampleStarterData: boolean
+  ) {
+    const ts = nowIso();
+    if (!store.profiles.some((p) => p.id === ownerId)) {
+      store.profiles.push({
+        id: ownerId,
+        email,
+        display_name: displayName,
+        default_currency: "IDR",
+        timezone: "Asia/Jakarta",
+        monthly_cycle_type: "calendar",
+        payday_day: 25,
+        monthly_savings_target_minor: 3_000_000,
+        created_at: ts,
+        updated_at: ts,
+      });
+    }
+
+    if (!store.categories.some((c) => c.owner_id === ownerId)) {
+      const defaults: Array<{ name: string; kind: "income" | "expense"; color: string; icon: string }> = [
+        { name: "Salary", kind: "income", color: "#059669", icon: "briefcase" },
+        { name: "Bonus", kind: "income", color: "#10b981", icon: "sparkles" },
+        { name: "Freelance", kind: "income", color: "#0d9488", icon: "laptop" },
+        { name: "Refund", kind: "income", color: "#14b8a6", icon: "rotate-ccw" },
+        { name: "Food & Dining", kind: "expense", color: "#ea580c", icon: "utensils" },
+        { name: "Coffee & Drinks", kind: "expense", color: "#92400e", icon: "coffee" },
+        { name: "Transport", kind: "expense", color: "#2563eb", icon: "car" },
+        { name: "Bills & Utilities", kind: "expense", color: "#7c3aed", icon: "zap" },
+        { name: "Shopping", kind: "expense", color: "#db2777", icon: "shopping-bag" },
+        { name: "Subscriptions", kind: "expense", color: "#4f46e5", icon: "repeat" },
+        { name: "Health", kind: "expense", color: "#dc2626", icon: "heart-pulse" },
+      ];
+      for (const cat of defaults) {
+        store.categories.push({
+          id: crypto.randomUUID(),
+          owner_id: ownerId,
+          name: cat.name,
+          kind: cat.kind,
+          parent_id: null,
+          icon: cat.icon,
+          color: cat.color,
+          is_archived: false,
+          created_at: ts,
+          updated_at: ts,
+        });
+      }
+    }
+
+    if (seedSampleStarterData && !store.accounts.some((a) => a.owner_id === ownerId)) {
+      const bcaId = crypto.randomUUID();
+      const gopayId = crypto.randomUUID();
+      const cashId = crypto.randomUUID();
+      store.accounts.push(
+        {
+          id: bcaId,
+          owner_id: ownerId,
+          name: "BCA",
+          type: "bank",
+          currency: "IDR",
+          opening_balance_minor: 10_000_000,
+          institution: "Bank Central Asia",
+          icon: "landmark",
+          color: "#0284c7",
+          is_archived: false,
+          created_at: ts,
+          updated_at: ts,
+        },
+        {
+          id: gopayId,
+          owner_id: ownerId,
+          name: "GoPay",
+          type: "ewallet",
+          currency: "IDR",
+          opening_balance_minor: 500_000,
+          institution: "GoTo Financial",
+          icon: "smartphone",
+          color: "#0d9488",
+          is_archived: false,
+          created_at: ts,
+          updated_at: ts,
+        },
+        {
+          id: cashId,
+          owner_id: ownerId,
+          name: "Cash",
+          type: "cash",
+          currency: "IDR",
+          opening_balance_minor: 350_000,
+          institution: null,
+          icon: "banknote",
+          color: "#16a34a",
+          is_archived: false,
+          created_at: ts,
+          updated_at: ts,
+        }
+      );
+
+      const salaryCat = store.categories.find(
+        (c) => c.owner_id === ownerId && c.name === "Salary"
+      );
+      const foodCat = store.categories.find(
+        (c) => c.owner_id === ownerId && c.name === "Food & Dining"
+      );
+      const coffeeCat = store.categories.find(
+        (c) => c.owner_id === ownerId && c.name === "Coffee & Drinks"
+      );
+      const today = toLocalDate(new Date());
+      const monthPrefix = today.slice(0, 7);
+
+      if (foodCat) {
+        store.budgets.push({
+          id: crypto.randomUUID(),
+          owner_id: ownerId,
+          category_id: foodCat.id,
+          month_key: monthPrefix,
+          amount_minor: 2_500_000,
+          currency: "IDR",
+          created_at: ts,
+          updated_at: ts,
+        });
+      }
+
+      store.savings_goals.push({
+        id: crypto.randomUUID(),
+        owner_id: ownerId,
+        name: "Dana Darurat",
+        linked_account_id: bcaId,
+        target_amount_minor: 30_000_000,
+        current_saved_minor: 10_000_000,
+        target_date: null,
+        currency: "IDR",
+        is_archived: false,
+        created_at: ts,
+        updated_at: ts,
+      });
+
+      store.transactions.push(
+        {
+          id: crypto.randomUUID(),
+          owner_id: ownerId,
+          occurred_at: localDateToJakartaNoonIso(`${monthPrefix}-01`),
+          local_date: `${monthPrefix}-01`,
+          type: "income",
+          status: "posted",
+          is_expected: false,
+          is_refund: false,
+          adjustment_direction: null,
+          account_id: bcaId,
+          destination_account_id: null,
+          transfer_group_id: null,
+          amount_minor: 8_000_000,
+          currency: "IDR",
+          category_id: salaryCat?.id ?? null,
+          category_name_snapshot: salaryCat?.name ?? "Salary",
+          merchant: "Payroll",
+          description: "Gaji Bulanan",
+          notes: "",
+          input_source: "manual",
+          ai_confidence: null,
+          ai_field_confidence: null,
+          receipt_id: null,
+          external_id: null,
+          idempotency_key: null,
+          tags: [],
+          splits: [],
+          deleted_at: null,
+          created_at: ts,
+          updated_at: ts,
+        },
+        {
+          id: crypto.randomUUID(),
+          owner_id: ownerId,
+          occurred_at: localDateToJakartaNoonIso(today),
+          local_date: today,
+          type: "expense",
+          status: "posted",
+          is_expected: false,
+          is_refund: false,
+          adjustment_direction: null,
+          account_id: gopayId,
+          destination_account_id: null,
+          transfer_group_id: null,
+          amount_minor: 32_000,
+          currency: "IDR",
+          category_id: coffeeCat?.id ?? null,
+          category_name_snapshot: coffeeCat?.name ?? "Coffee & Drinks",
+          merchant: "Kopi Kenangan",
+          description: "Es Kopi Susu",
+          notes: "",
+          input_source: "manual",
+          ai_confidence: null,
+          ai_field_confidence: null,
+          receipt_id: null,
+          external_id: null,
+          idempotency_key: null,
+          tags: ["coffee"],
+          splits: [],
+          deleted_at: null,
+          created_at: ts,
+          updated_at: ts,
+        }
+      );
+    }
+  }
+
+  private ensureInitialized() {
+    if (!isDemoAuthEnabled()) return;
+    const store = this.readStore();
+    if (!store.users.some((u) => u.id === DEFAULT_DEMO_ID)) {
+      store.users.push({
+        id: DEFAULT_DEMO_ID,
+        email: DEFAULT_DEMO_EMAIL,
+        password_hash: hashPassword("DemoPass123!"),
+        created_at: nowIso(),
+      });
+      this.seedOwnerData(store, DEFAULT_DEMO_ID, DEFAULT_DEMO_EMAIL, "Owner", true);
+      this.writeStore(store);
+    }
+  }
+
+  async authenticateUser(email: string, password: string) {
+    const store = this.readStore();
+    const normalized = email.trim().toLowerCase();
+    const user = store.users.find((u) => u.email.toLowerCase() === normalized);
+    if (!user) return null;
+    if (!isDemoAuthEnabled() && user.id === DEFAULT_DEMO_ID) {
+      return null;
+    }
+    if (!verifyPassword(password, user.password_hash)) return null;
+    return { id: user.id, email: user.email };
+  }
+
+  async registerUser(email: string, password: string, displayName: string) {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const normalized = email.trim().toLowerCase();
+      if (store.users.some((u) => u.email.toLowerCase() === normalized)) {
+        throw new Error("Email already registered");
+      }
+      const id = crypto.randomUUID();
+      store.users.push({
+        id,
+        email: normalized,
+        password_hash: hashPassword(password),
+        created_at: nowIso(),
+      });
+      this.seedOwnerData(store, id, normalized, displayName || "Owner", false);
+      this.writeStore(store);
+      return { id, email: normalized };
+    });
+  }
+
+  async ensureDefaultUserData(ownerId: string, email: string, displayName?: string) {
+    return this.withLock(() => {
+      const store = this.readStore();
+      this.seedOwnerData(store, ownerId, email, displayName ?? "Owner", false);
+      this.writeStore(store);
+    });
+  }
+
+  async getProfile(ownerId: string): Promise<Profile | null> {
+    const store = this.readStore();
+    return store.profiles.find((p) => p.id === ownerId) ?? null;
+  }
+
+  async updateProfile(
+    ownerId: string,
+    patch: Partial<
+      Pick<
+        Profile,
+        | "display_name"
+        | "default_currency"
+        | "timezone"
+        | "monthly_cycle_type"
+        | "payday_day"
+        | "monthly_savings_target_minor"
+      >
+    >
+  ): Promise<Profile> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.profiles.findIndex((p) => p.id === ownerId);
+      if (idx < 0) throw new Error("Profile not found");
+      const prev = store.profiles[idx];
+      const updated: Profile = {
+        ...prev,
+        ...patch,
+        updated_at: nowIso(),
+      };
+      store.profiles[idx] = updated;
+      this.appendAudit(
+        store,
+        ownerId,
+        "profile",
+        ownerId,
+        "edit",
+        ownerId,
+        patch,
+        prev as unknown as Record<string, unknown>,
+        updated as unknown as Record<string, unknown>
+      );
+      this.writeStore(store);
+      return updated;
+    });
+  }
+
+  async listAccounts(ownerId: string, includeArchived = true): Promise<Account[]> {
+    const store = this.readStore();
+    return store.accounts.filter(
+      (a) => a.owner_id === ownerId && (includeArchived || !a.is_archived)
+    );
+  }
+
+  async getAccount(ownerId: string, accountId: string): Promise<Account | null> {
+    const store = this.readStore();
+    return (
+      store.accounts.find((a) => a.owner_id === ownerId && a.id === accountId) ?? null
+    );
+  }
+
+  async createAccount(
+    ownerId: string,
+    input: CreateAccountInput,
+    actor = ownerId
+  ): Promise<Account> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const ts = nowIso();
+      const opening = assertIntegerMinor(
+        input.opening_balance_minor ?? 0,
+        "opening_balance_minor"
+      );
+      const acc: Account = {
+        id: crypto.randomUUID(),
+        owner_id: ownerId,
+        name: input.name.trim(),
+        type: input.type,
+        currency: input.currency ?? "IDR",
+        opening_balance_minor: opening,
+        institution: input.institution ?? null,
+        icon: input.icon ?? "wallet",
+        color: input.color ?? "#0f766e",
+        is_archived: false,
+        created_at: ts,
+        updated_at: ts,
+      };
+      store.accounts.push(acc);
+      this.appendAudit(
+        store,
+        ownerId,
+        "account",
+        acc.id,
+        "create",
+        actor,
+        { name: acc.name },
+        null,
+        acc as unknown as Record<string, unknown>
+      );
+      this.writeStore(store);
+      return acc;
+    });
+  }
+
+  async updateAccount(
+    ownerId: string,
+    accountId: string,
+    input: UpdateAccountInput,
+    actor = ownerId
+  ): Promise<Account | null> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.accounts.findIndex(
+        (a) => a.owner_id === ownerId && a.id === accountId
+      );
+      if (idx < 0) return null;
+      const prev = store.accounts[idx];
+      const updated: Account = {
+        ...prev,
+        ...input,
+        updated_at: nowIso(),
+      };
+      store.accounts[idx] = updated;
+      this.appendAudit(
+        store,
+        ownerId,
+        "account",
+        accountId,
+        input.is_archived ? "archive" : "edit",
+        actor,
+        input as Record<string, unknown>,
+        prev as unknown as Record<string, unknown>,
+        updated as unknown as Record<string, unknown>
+      );
+      this.writeStore(store);
+      return updated;
+    });
+  }
+
+  async listCategories(ownerId: string, includeArchived = true): Promise<Category[]> {
+    const store = this.readStore();
+    return store.categories.filter(
+      (c) => c.owner_id === ownerId && (includeArchived || !c.is_archived)
+    );
+  }
+
+  async createCategory(
+    ownerId: string,
+    input: CreateCategoryInput,
+    actor = ownerId
+  ): Promise<Category> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      if (input.parent_id) {
+        const parentOwned = store.categories.some(
+          (c) => c.id === input.parent_id && c.owner_id === ownerId
+        );
+        if (!parentOwned) throw new Error("Parent category not found");
+      }
+      const ts = nowIso();
+      const cat: Category = {
+        id: crypto.randomUUID(),
+        owner_id: ownerId,
+        name: input.name.trim(),
+        kind: input.kind,
+        parent_id: input.parent_id ?? null,
+        icon: input.icon ?? "tag",
+        color: input.color ?? "#334155",
+        is_archived: false,
+        created_at: ts,
+        updated_at: ts,
+      };
+      store.categories.push(cat);
+      this.appendAudit(
+        store,
+        ownerId,
+        "category",
+        cat.id,
+        "create",
+        actor,
+        { name: cat.name },
+        null,
+        cat as unknown as Record<string, unknown>
+      );
+      this.writeStore(store);
+      return cat;
+    });
+  }
+
+  async updateCategory(
+    ownerId: string,
+    categoryId: string,
+    input: UpdateCategoryInput,
+    actor = ownerId
+  ): Promise<Category | null> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.categories.findIndex(
+        (c) => c.owner_id === ownerId && c.id === categoryId
+      );
+      if (idx < 0) return null;
+      const prev = store.categories[idx];
+      const updated: Category = {
+        ...prev,
+        ...input,
+        updated_at: nowIso(),
+      };
+      store.categories[idx] = updated;
+      this.appendAudit(
+        store,
+        ownerId,
+        "category",
+        categoryId,
+        input.is_archived ? "archive" : "edit",
+        actor,
+        input as Record<string, unknown>,
+        prev as unknown as Record<string, unknown>,
+        updated as unknown as Record<string, unknown>
+      );
+      this.writeStore(store);
+      return updated;
+    });
+  }
+
+  async listTransactions(ownerId: string): Promise<Transaction[]> {
+    const store = this.readStore();
+    return store.transactions.filter((t) => t.owner_id === ownerId && !t.deleted_at);
+  }
+
+  async getTransaction(ownerId: string, txId: string): Promise<Transaction | null> {
+    const store = this.readStore();
+    return (
+      store.transactions.find(
+        (t) => t.owner_id === ownerId && t.id === txId && !t.deleted_at
+      ) ?? null
+    );
+  }
+
+  async findTransactionByIdempotency(
+    ownerId: string,
+    idempotencyKey: string
+  ): Promise<Transaction | null> {
+    const store = this.readStore();
+    return (
+      store.transactions.find(
+        (t) =>
+          t.owner_id === ownerId &&
+          t.idempotency_key === idempotencyKey &&
+          !t.deleted_at
+      ) ?? null
+    );
+  }
+
+  async createTransaction(
+    ownerId: string,
+    input: CreateTransactionInput,
+    actor = ownerId
+  ): Promise<{ transaction: Transaction; deduplicated: boolean }> {
+    return this.withLock(() => {
+      const store = this.readStore();
+
+      if (input.idempotency_key) {
+        const existing = store.transactions.find(
+          (t) =>
+            t.owner_id === ownerId &&
+            t.idempotency_key === input.idempotency_key &&
+            !t.deleted_at
+        );
+        if (existing) {
+          return { transaction: existing, deduplicated: true };
+        }
+      }
+
+      if (
+        input.type === "adjustment" &&
+        !(input.description || "").trim() &&
+        !(input.notes || "").trim()
+      ) {
+        throw new Error("Adjustment transaction requires an explicit reason.");
+      }
+
+      const sourceAcc = store.accounts.find(
+        (a) => a.id === input.account_id && a.owner_id === ownerId
+      );
+      if (!sourceAcc) throw new Error("Source account not found or unauthorized");
+
+      let destAccId: string | null = null;
+      let transferGroupId: string | null = null;
+      if (input.type === "transfer") {
+        if (!input.destination_account_id || input.destination_account_id === input.account_id) {
+          throw new Error("Transfer requires a distinct destination account");
+        }
+        const destAcc = store.accounts.find(
+          (a) => a.id === input.destination_account_id && a.owner_id === ownerId
+        );
+        if (!destAcc) throw new Error("Destination account not found or unauthorized");
+        destAccId = destAcc.id;
+        transferGroupId = crypto.randomUUID();
+      }
+
+      let categorySnapshot: string | null = null;
+      if (input.category_id && input.type !== "transfer") {
+        const cat = store.categories.find(
+          (c) => c.id === input.category_id && c.owner_id === ownerId
+        );
+        if (!cat) throw new Error("Category not found or unauthorized");
+        categorySnapshot = cat.name;
+      }
+
+      if (input.receipt_id) {
+        const rec = store.receipt_uploads.find(
+          (r) => r.id === input.receipt_id && r.owner_id === ownerId
+        );
+        if (!rec) throw new Error("Receipt not found or unauthorized");
+      }
+
+      const amountMinor = assertIntegerMinor(input.amount_minor, "amount_minor");
+      if (amountMinor <= 0) throw new Error("amount_minor must be > 0");
+
+      const txId = crypto.randomUUID();
+      const splits = (input.splits ?? []).map((s) => {
+        let catName: string | null = null;
+        if (s.category_id) {
+          const scat = store.categories.find(
+            (c) => c.id === s.category_id && c.owner_id === ownerId
+          );
+          if (!scat) throw new Error("Split category not found or unauthorized");
+          catName = scat.name;
+        }
+        return {
+          id: crypto.randomUUID(),
+          owner_id: ownerId,
+          transaction_id: txId,
+          category_id: s.category_id ?? null,
+          category_name_snapshot: catName,
+          amount_minor: assertIntegerMinor(s.amount_minor, "split.amount_minor"),
+          description: s.description ?? "",
+        };
+      });
+
+      if (splits.length > 0) {
+        const splitTotal = splits.reduce((acc, s) => acc + s.amount_minor, 0);
+        if (splitTotal !== amountMinor) {
+          throw new Error("Split amounts must equal transaction amount");
+        }
+      }
+
+      const ts = nowIso();
+      const tx: Transaction = {
+        id: txId,
+        owner_id: ownerId,
+        occurred_at: input.occurred_at ?? localDateToJakartaNoonIso(input.local_date),
+        local_date: input.local_date,
+        type: input.type,
+        status: input.status,
+        is_expected: Boolean(input.is_expected),
+        is_refund: Boolean(input.is_refund),
+        adjustment_direction:
+          input.type === "adjustment" ? input.adjustment_direction ?? "credit" : null,
+        account_id: sourceAcc.id,
+        destination_account_id: destAccId,
+        transfer_group_id: transferGroupId,
+        amount_minor: amountMinor,
+        currency: input.currency ?? sourceAcc.currency ?? "IDR",
+        category_id: input.type === "transfer" ? null : input.category_id ?? null,
+        category_name_snapshot: input.type === "transfer" ? null : categorySnapshot,
+        merchant: input.merchant ?? null,
+        description: input.description ?? "",
+        notes: input.notes ?? "",
+        input_source: input.input_source ?? "manual",
+        ai_confidence: input.ai_confidence ?? null,
+        ai_field_confidence: input.ai_field_confidence ?? null,
+        receipt_id: input.receipt_id ?? null,
+        external_id: input.external_id ?? null,
+        idempotency_key: input.idempotency_key ?? null,
+        tags: input.tags ?? [],
+        splits,
+        deleted_at: null,
+        created_at: ts,
+        updated_at: ts,
+      };
+
+      store.transactions.push(tx);
+      this.appendAudit(
+        store,
+        ownerId,
+        "transaction",
+        tx.id,
+        tx.status === "posted" ? "post" : "create",
+        actor,
+        { type: tx.type, amount_minor: tx.amount_minor, status: tx.status },
+        null,
+        tx as unknown as Record<string, unknown>
+      );
+      this.writeStore(store);
+      return { transaction: tx, deduplicated: false };
+    });
+  }
+
+  async updateTransaction(
+    ownerId: string,
+    txId: string,
+    input: UpdateTransactionInput,
+    actor = ownerId
+  ): Promise<Transaction | null> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.transactions.findIndex(
+        (t) => t.owner_id === ownerId && t.id === txId && !t.deleted_at
+      );
+      if (idx < 0) return null;
+      const prev = store.transactions[idx];
+
+      const nextType = input.type ?? prev.type;
+      const nextDesc = input.description !== undefined ? input.description : prev.description;
+      const nextNotes = input.notes !== undefined ? input.notes : prev.notes;
+      if (nextType === "adjustment" && !nextDesc.trim() && !nextNotes.trim()) {
+        throw new Error("Adjustment transaction requires an explicit reason.");
+      }
+
+      const nextAccountId = input.account_id ?? prev.account_id;
+      const acc = store.accounts.find(
+        (a) => a.id === nextAccountId && a.owner_id === ownerId
+      );
+      if (!acc) throw new Error("Account not found or unauthorized");
+
+      let nextDestId =
+        input.destination_account_id !== undefined
+          ? input.destination_account_id
+          : prev.destination_account_id;
+      let nextTransferGroup = prev.transfer_group_id;
+
+      if (nextType === "transfer") {
+        if (!nextDestId || nextDestId === nextAccountId) {
+          throw new Error("Transfer requires a distinct destination account");
+        }
+        const destAcc = store.accounts.find(
+          (a) => a.id === nextDestId && a.owner_id === ownerId
+        );
+        if (!destAcc) throw new Error("Destination account not found or unauthorized");
+        nextTransferGroup = nextTransferGroup ?? crypto.randomUUID();
+      } else {
+        nextDestId = null;
+        nextTransferGroup = null;
+      }
+
+      let nextCatId =
+        input.category_id !== undefined ? input.category_id : prev.category_id;
+      let nextCatSnap = prev.category_name_snapshot;
+      if (nextType === "transfer") {
+        nextCatId = null;
+        nextCatSnap = null;
+      } else if (nextCatId) {
+        const cat = store.categories.find(
+          (c) => c.id === nextCatId && c.owner_id === ownerId
+        );
+        if (!cat) throw new Error("Category not found or unauthorized");
+        nextCatSnap = cat.name;
+      } else {
+        nextCatSnap = null;
+      }
+
+      const nextAmount =
+        input.amount_minor !== undefined
+          ? assertIntegerMinor(input.amount_minor, "amount_minor")
+          : prev.amount_minor;
+      if (nextAmount <= 0) throw new Error("amount_minor must be > 0");
+
+      const nextLocalDate = input.local_date ?? prev.local_date;
+      const nextStatus = input.status ?? prev.status;
+
+      const updatedSplits = input.splits
+        ? input.splits.map((s) => {
+            let catName: string | null = null;
+            if (s.category_id) {
+              const scat = store.categories.find(
+                (c) => c.id === s.category_id && c.owner_id === ownerId
+              );
+              if (!scat) throw new Error("Split category not found or unauthorized");
+              catName = scat.name;
+            }
+            return {
+              id: crypto.randomUUID(),
+              owner_id: ownerId,
+              transaction_id: prev.id,
+              category_id: s.category_id ?? null,
+              category_name_snapshot: catName,
+              amount_minor: assertIntegerMinor(s.amount_minor, "split.amount_minor"),
+              description: s.description ?? "",
+            };
+          })
+        : prev.splits;
+
+      if (updatedSplits.length > 0) {
+        const sum = updatedSplits.reduce((a, s) => a + s.amount_minor, 0);
+        if (sum !== nextAmount) {
+          throw new Error("Split amounts must equal transaction amount");
+        }
+      }
+
+      const updated: Transaction = {
+        ...prev,
+        type: nextType,
+        status: nextStatus,
+        local_date: nextLocalDate,
+        occurred_at:
+          input.occurred_at ??
+          (input.local_date ? localDateToJakartaNoonIso(nextLocalDate) : prev.occurred_at),
+        is_expected:
+          input.is_expected !== undefined ? input.is_expected : prev.is_expected,
+        is_refund: input.is_refund !== undefined ? input.is_refund : prev.is_refund,
+        adjustment_direction:
+          nextType === "adjustment"
+            ? input.adjustment_direction ?? prev.adjustment_direction ?? "credit"
+            : null,
+        account_id: nextAccountId,
+        destination_account_id: nextDestId,
+        transfer_group_id: nextTransferGroup,
+        amount_minor: nextAmount,
+        category_id: nextCatId,
+        category_name_snapshot: nextCatSnap,
+        merchant: input.merchant !== undefined ? input.merchant : prev.merchant,
+        description: nextDesc,
+        notes: nextNotes,
+        tags: input.tags !== undefined ? input.tags : prev.tags,
+        splits: updatedSplits,
+        updated_at: nowIso(),
+      };
+
+      store.transactions[idx] = updated;
+      const action = prev.status === "draft" && updated.status === "posted" ? "post" : "edit";
+      this.appendAudit(
+        store,
+        ownerId,
+        "transaction",
+        txId,
+        action,
+        actor,
+        { status: updated.status, amount_minor: updated.amount_minor },
+        prev as unknown as Record<string, unknown>,
+        updated as unknown as Record<string, unknown>
+      );
+      this.writeStore(store);
+      return updated;
+    });
+  }
+
+  async postDraft(
+    ownerId: string,
+    txId: string,
+    actor = ownerId
+  ): Promise<Transaction | null> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.transactions.findIndex(
+        (t) => t.owner_id === ownerId && t.id === txId && !t.deleted_at
+      );
+      if (idx < 0) return null;
+      const prev = store.transactions[idx];
+      // Idempotent guard: already posted -> return unchanged without extra audit write
+      if (prev.status === "posted") {
+        return prev;
+      }
+      const updated: Transaction = {
+        ...prev,
+        status: "posted",
+        updated_at: nowIso(),
+      };
+      store.transactions[idx] = updated;
+      this.appendAudit(
+        store,
+        ownerId,
+        "transaction",
+        txId,
+        "post",
+        actor,
+        { status: "posted" },
+        prev as unknown as Record<string, unknown>,
+        updated as unknown as Record<string, unknown>
+      );
+      this.writeStore(store);
+      return updated;
+    });
+  }
+
+  async softDeleteTransaction(
+    ownerId: string,
+    txId: string,
+    actor = ownerId
+  ): Promise<boolean> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.transactions.findIndex(
+        (t) => t.owner_id === ownerId && t.id === txId && !t.deleted_at
+      );
+      if (idx < 0) return false;
+      const prev = store.transactions[idx];
+      const updated: Transaction = {
+        ...prev,
+        deleted_at: nowIso(),
+        updated_at: nowIso(),
+      };
+      store.transactions[idx] = updated;
+      this.appendAudit(
+        store,
+        ownerId,
+        "transaction",
+        txId,
+        "delete",
+        actor,
+        null,
+        prev as unknown as Record<string, unknown>,
+        updated as unknown as Record<string, unknown>
+      );
+      this.writeStore(store);
+      return true;
+    });
+  }
+
+  async listBudgets(ownerId: string, monthKey?: string): Promise<Budget[]> {
+    const store = this.readStore();
+    return store.budgets.filter(
+      (b) => b.owner_id === ownerId && (!monthKey || b.month_key === monthKey)
+    );
+  }
+
+  async upsertBudget(
+    ownerId: string,
+    input: { category_id: string; month_key: string; amount_minor: number }
+  ): Promise<Budget> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const cat = store.categories.find(
+        (c) => c.id === input.category_id && c.owner_id === ownerId
+      );
+      if (!cat) throw new Error("Category not found or unauthorized");
+      const amt = assertIntegerMinor(input.amount_minor, "amount_minor");
+      const ts = nowIso();
+      const idx = store.budgets.findIndex(
+        (b) =>
+          b.owner_id === ownerId &&
+          b.category_id === input.category_id &&
+          b.month_key === input.month_key
+      );
+      if (idx >= 0) {
+        store.budgets[idx] = {
+          ...store.budgets[idx],
+          amount_minor: amt,
+          updated_at: ts,
+        };
+        this.writeStore(store);
+        return store.budgets[idx];
+      }
+      const created: Budget = {
+        id: crypto.randomUUID(),
+        owner_id: ownerId,
+        category_id: input.category_id,
+        month_key: input.month_key,
+        amount_minor: amt,
+        currency: "IDR",
+        created_at: ts,
+        updated_at: ts,
+      };
+      store.budgets.push(created);
+      this.writeStore(store);
+      return created;
+    });
+  }
+
+  async listSavingsGoals(
+    ownerId: string,
+    includeArchived = false
+  ): Promise<SavingsGoal[]> {
+    const store = this.readStore();
+    return store.savings_goals.filter(
+      (g) => g.owner_id === ownerId && (includeArchived || !g.is_archived)
+    );
+  }
+
+  async createSavingsGoal(
+    ownerId: string,
+    input: {
+      name: string;
+      target_amount_minor: number;
+      current_saved_minor?: number;
+      linked_account_id?: string | null;
+      target_date?: string | null;
+    }
+  ): Promise<SavingsGoal> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      if (input.linked_account_id) {
+        const acc = store.accounts.find(
+          (a) => a.id === input.linked_account_id && a.owner_id === ownerId
+        );
+        if (!acc) throw new Error("Linked account not found");
+      }
+      const ts = nowIso();
+      const goal: SavingsGoal = {
+        id: crypto.randomUUID(),
+        owner_id: ownerId,
+        name: input.name.trim(),
+        linked_account_id: input.linked_account_id ?? null,
+        target_amount_minor: assertIntegerMinor(
+          input.target_amount_minor,
+          "target_amount_minor"
+        ),
+        current_saved_minor: assertIntegerMinor(
+          input.current_saved_minor ?? 0,
+          "current_saved_minor"
+        ),
+        target_date: input.target_date ?? null,
+        currency: "IDR",
+        is_archived: false,
+        created_at: ts,
+        updated_at: ts,
+      };
+      store.savings_goals.push(goal);
+      this.writeStore(store);
+      return goal;
+    });
+  }
+
+  async updateSavingsGoal(
+    ownerId: string,
+    goalId: string,
+    patch: Partial<
+      Pick<SavingsGoal, "name" | "target_amount_minor" | "current_saved_minor" | "is_archived">
+    >
+  ): Promise<SavingsGoal | null> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.savings_goals.findIndex(
+        (g) => g.owner_id === ownerId && g.id === goalId
+      );
+      if (idx < 0) return null;
+      store.savings_goals[idx] = {
+        ...store.savings_goals[idx],
+        ...patch,
+        updated_at: nowIso(),
+      };
+      this.writeStore(store);
+      return store.savings_goals[idx];
+    });
+  }
+
+  async listRecurringRules(ownerId: string): Promise<RecurringRule[]> {
+    const store = this.readStore();
+    return store.recurring_rules.filter((r) => r.owner_id === ownerId);
+  }
+
+  async createReceiptUpload(
+    ownerId: string,
+    params: {
+      mime_type: string;
+      file_size_bytes: number;
+      original_filename: string;
+      retention_policy: ReceiptRetentionPolicy;
+      bytes: Uint8Array;
+      status: ReceiptUpload["status"];
+      extracted_payload: ReceiptExtractionPayload | null;
+    }
+  ): Promise<ReceiptUpload> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const ts = nowIso();
+      const receiptId = crypto.randomUUID();
+      let storagePath: string | null = null;
+      let deletedAt: string | null = null;
+      let finalStatus = params.status;
+
+      if (params.retention_policy !== "delete_after_extraction") {
+        const ownerFolder = path.join(this.receiptsDir, ownerId);
+        fs.mkdirSync(ownerFolder, { recursive: true });
+        const ext =
+          params.mime_type === "image/png"
+            ? "png"
+            : params.mime_type === "image/webp"
+              ? "webp"
+              : params.mime_type === "application/pdf"
+                ? "pdf"
+                : "jpg";
+        const fileName = `${receiptId}.${ext}`;
+        storagePath = `${ownerId}/${fileName}`;
+        fs.writeFileSync(path.join(ownerFolder, fileName), params.bytes);
+      } else {
+        deletedAt = ts;
+        finalStatus = "deleted";
+      }
+
+      const row: ReceiptUpload = {
+        id: receiptId,
+        owner_id: ownerId,
+        storage_path: storagePath,
+        mime_type: params.mime_type,
+        file_size_bytes: params.file_size_bytes,
+        original_filename: params.original_filename,
+        retention_policy: params.retention_policy,
+        status: finalStatus,
+        extracted_payload: params.extracted_payload,
+        deleted_at: deletedAt,
+        created_at: ts,
+        updated_at: ts,
+      };
+
+      store.receipt_uploads.push(row);
+      this.appendAudit(store, ownerId, "receipt", receiptId, "create", ownerId, {
+        retention_policy: params.retention_policy,
+      });
+      this.writeStore(store);
+      return row;
+    });
+  }
+
+  async getReceiptUpload(
+    ownerId: string,
+    receiptId: string
+  ): Promise<ReceiptUpload | null> {
+    const store = this.readStore();
+    return (
+      store.receipt_uploads.find(
+        (r) => r.owner_id === ownerId && r.id === receiptId
+      ) ?? null
+    );
+  }
+
+  async createSignedReceiptUrl(
+    ownerId: string,
+    receiptId: string,
+    expiresInSeconds = 60
+  ): Promise<{ signed_url: string; expires_in_seconds: number } | null> {
+    const receipt = await this.getReceiptUpload(ownerId, receiptId);
+    if (!receipt || !receipt.storage_path || receipt.deleted_at) return null;
+    const { token, expiresInSeconds: ttl } = signReceiptDownloadToken({
+      receiptId,
+      ownerId,
+      expiresInSeconds,
+    });
+    return {
+      signed_url: `/api/receipts/${receiptId}?token=${encodeURIComponent(token)}`,
+      expires_in_seconds: ttl,
+    };
+  }
+
+  async readReceiptBytes(
+    ownerId: string,
+    receiptId: string
+  ): Promise<{ bytes: Uint8Array; mimeType: string } | null> {
+    const receipt = await this.getReceiptUpload(ownerId, receiptId);
+    if (!receipt || !receipt.storage_path || receipt.deleted_at) return null;
+    const resolved = path.resolve(this.receiptsDir, receipt.storage_path);
+    const ownerBase = path.resolve(this.receiptsDir, ownerId);
+    if (!resolved.startsWith(ownerBase + path.sep)) {
+      return null;
+    }
+    if (!fs.existsSync(resolved)) return null;
+    return {
+      bytes: new Uint8Array(fs.readFileSync(resolved)),
+      mimeType: receipt.mime_type,
+    };
+  }
+
+  async deleteReceiptBinary(
+    ownerId: string,
+    receiptId: string,
+    status: ReceiptUpload["status"] = "deleted"
+  ): Promise<boolean> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.receipt_uploads.findIndex(
+        (r) => r.owner_id === ownerId && r.id === receiptId
+      );
+      if (idx < 0) return false;
+      const receipt = store.receipt_uploads[idx];
+      if (receipt.storage_path) {
+        const resolved = path.resolve(this.receiptsDir, receipt.storage_path);
+        if (fs.existsSync(resolved)) {
+          fs.unlinkSync(resolved);
+        }
+      }
+      store.receipt_uploads[idx] = {
+        ...receipt,
+        storage_path: null,
+        status,
+        deleted_at: nowIso(),
+        updated_at: nowIso(),
+      };
+      this.appendAudit(store, ownerId, "receipt", receiptId, "delete", ownerId, {
+        status,
+      });
+      this.writeStore(store);
+      return true;
+    });
+  }
+
+  async logAiExtractionJob(
+    ownerId: string,
+    job: Omit<AiExtractionJob, "id" | "owner_id" | "created_at">
+  ): Promise<AiExtractionJob> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const record: AiExtractionJob = {
+        id: crypto.randomUUID(),
+        owner_id: ownerId,
+        ...job,
+        created_at: nowIso(),
+      };
+      store.ai_extraction_jobs.push(record);
+      this.writeStore(store);
+      return record;
+    });
+  }
+
+  async logImportJob(
+    ownerId: string,
+    job: Omit<ImportJob, "id" | "owner_id" | "created_at">
+  ): Promise<ImportJob> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const record: ImportJob = {
+        id: crypto.randomUUID(),
+        owner_id: ownerId,
+        ...job,
+        created_at: nowIso(),
+      };
+      store.import_jobs.push(record);
+      this.appendAudit(store, ownerId, "import_job", record.id, "import", ownerId, {
+        imported_rows: job.imported_rows,
+        duplicate_rows: job.duplicate_rows,
+        error_rows: job.error_rows,
+      });
+      this.writeStore(store);
+      return record;
+    });
+  }
+
+  async listPersonalTokens(ownerId: string): Promise<PersonalApiToken[]> {
+    const store = this.readStore();
+    return store.personal_api_tokens
+      .filter((t) => t.owner_id === ownerId)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+
+  async createPersonalToken(
+    ownerId: string,
+    input: { label: string; token_hash: string; token_prefix: string }
+  ): Promise<PersonalApiToken> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const token: PersonalApiToken = {
+        id: crypto.randomUUID(),
+        owner_id: ownerId,
+        label: input.label.trim() || "iPhone Shortcut",
+        token_hash: input.token_hash,
+        token_prefix: input.token_prefix,
+        last_used_at: null,
+        revoked_at: null,
+        created_at: nowIso(),
+      };
+      store.personal_api_tokens.push(token);
+      this.appendAudit(
+        store,
+        ownerId,
+        "personal_api_token",
+        token.id,
+        "create",
+        ownerId,
+        { label: token.label, token_prefix: token.token_prefix }
+      );
+      this.writeStore(store);
+      return token;
+    });
+  }
+
+  async revokePersonalToken(ownerId: string, tokenId: string): Promise<boolean> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.personal_api_tokens.findIndex(
+        (t) => t.owner_id === ownerId && t.id === tokenId && !t.revoked_at
+      );
+      if (idx < 0) return false;
+      store.personal_api_tokens[idx] = {
+        ...store.personal_api_tokens[idx],
+        revoked_at: nowIso(),
+      };
+      this.appendAudit(
+        store,
+        ownerId,
+        "personal_api_token",
+        tokenId,
+        "revoke",
+        ownerId,
+        null
+      );
+      this.writeStore(store);
+      return true;
+    });
+  }
+
+  async verifyPersonalTokenHash(
+    tokenHash: string
+  ): Promise<{ token: PersonalApiToken; owner_id: string } | null> {
+    const store = this.readStore();
+    const tok = store.personal_api_tokens.find(
+      (t) => t.token_hash === tokenHash && !t.revoked_at
+    );
+    if (!tok) return null;
+    return { token: tok, owner_id: tok.owner_id };
+  }
+
+  async touchPersonalToken(tokenId: string): Promise<void> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.personal_api_tokens.findIndex((t) => t.id === tokenId);
+      if (idx >= 0) {
+        store.personal_api_tokens[idx] = {
+          ...store.personal_api_tokens[idx],
+          last_used_at: nowIso(),
+        };
+        this.writeStore(store);
+      }
+    });
+  }
+
+  async checkAndIncrementRateLimit(
+    bucketKey: string,
+    limit: number,
+    windowSeconds: number
+  ): Promise<boolean> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const nowMs = Date.now();
+      const existing = store.rate_limits[bucketKey];
+      if (!existing || nowMs - existing.windowStartMs > windowSeconds * 1000) {
+        store.rate_limits[bucketKey] = { windowStartMs: nowMs, count: 1 };
+        this.writeStore(store);
+        return true;
+      }
+      if (existing.count >= limit) {
+        return false;
+      }
+      store.rate_limits[bucketKey] = {
+        windowStartMs: existing.windowStartMs,
+        count: existing.count + 1,
+      };
+      this.writeStore(store);
+      return true;
+    });
+  }
+
+  async listAuditLogs(ownerId: string, limit = 50): Promise<AuditLog[]> {
+    const store = this.readStore();
+    return store.audit_logs
+      .filter((l) => l.owner_id === ownerId)
+      .slice(0, limit)
+      .map((l) => Object.freeze({ ...l }));
+  }
+
+  // Explicit immutability guards matching PostgreSQL trg_audit_logs_immutable
+  async updateAuditLog(): Promise<never> {
+    throw new Error("audit_logs are immutable and cannot be updated");
+  }
+
+  async deleteAuditLog(): Promise<never> {
+    throw new Error("audit_logs are immutable and cannot be deleted");
+  }
+}

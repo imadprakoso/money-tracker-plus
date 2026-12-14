@@ -1,0 +1,269 @@
+import type {
+  Account,
+  AccountType,
+  AiExtractionJob,
+  AuditLog,
+  Budget,
+  Category,
+  CategoryKind,
+  CurrencyCode,
+  ImportJob,
+  InputSource,
+  PersonalApiToken,
+  Profile,
+  ReceiptExtractionPayload,
+  ReceiptRetentionPolicy,
+  ReceiptUpload,
+  RecurringRule,
+  SavingsGoal,
+  Transaction,
+  TransactionStatus,
+  TransactionType,
+} from "@/domain/types";
+
+export interface LocalAuthUser {
+  id: string;
+  email: string;
+  password_hash: string;
+  created_at: string;
+}
+
+export interface CreateAccountInput {
+  name: string;
+  type: AccountType;
+  currency?: CurrencyCode;
+  opening_balance_minor?: number;
+  institution?: string | null;
+  icon?: string;
+  color?: string;
+}
+
+export interface UpdateAccountInput {
+  name?: string;
+  type?: AccountType;
+  institution?: string | null;
+  icon?: string;
+  color?: string;
+  is_archived?: boolean;
+}
+
+export interface CreateCategoryInput {
+  name: string;
+  kind: CategoryKind;
+  parent_id?: string | null;
+  icon?: string;
+  color?: string;
+}
+
+export interface UpdateCategoryInput {
+  name?: string;
+  parent_id?: string | null;
+  icon?: string;
+  color?: string;
+  is_archived?: boolean;
+}
+
+export interface CreateTransactionInput {
+  occurred_at?: string;
+  local_date: string;
+  type: TransactionType;
+  status: TransactionStatus;
+  is_expected?: boolean;
+  is_refund?: boolean;
+  adjustment_direction?: "credit" | "debit" | null;
+  account_id: string;
+  destination_account_id?: string | null;
+  amount_minor: number;
+  currency?: CurrencyCode;
+  category_id?: string | null;
+  merchant?: string | null;
+  description?: string;
+  notes?: string;
+  input_source?: InputSource;
+  ai_confidence?: number | null;
+  ai_field_confidence?: Record<string, number> | null;
+  receipt_id?: string | null;
+  external_id?: string | null;
+  idempotency_key?: string | null;
+  tags?: string[];
+  splits?: Array<{
+    category_id: string | null;
+    amount_minor: number;
+    description?: string;
+  }>;
+}
+
+export interface UpdateTransactionInput {
+  occurred_at?: string;
+  local_date?: string;
+  type?: TransactionType;
+  status?: TransactionStatus;
+  is_expected?: boolean;
+  is_refund?: boolean;
+  adjustment_direction?: "credit" | "debit" | null;
+  account_id?: string;
+  destination_account_id?: string | null;
+  amount_minor?: number;
+  category_id?: string | null;
+  merchant?: string | null;
+  description?: string;
+  notes?: string;
+  tags?: string[];
+  splits?: Array<{
+    category_id: string | null;
+    amount_minor: number;
+    description?: string;
+  }>;
+}
+
+export interface LedgerRepository {
+  readonly mode: "local" | "supabase";
+
+  // Auth / Profiles (Local adapter supports email/password store; Supabase uses Supabase Auth)
+  authenticateUser?(
+    email: string,
+    password: string
+  ): Promise<{ id: string; email: string } | null>;
+  registerUser?(
+    email: string,
+    password: string,
+    displayName: string
+  ): Promise<{ id: string; email: string }>;
+  ensureDefaultUserData(ownerId: string, email: string, displayName?: string): Promise<void>;
+
+  getProfile(ownerId: string): Promise<Profile | null>;
+  updateProfile(
+    ownerId: string,
+    patch: Partial<
+      Pick<
+        Profile,
+        | "display_name"
+        | "default_currency"
+        | "timezone"
+        | "monthly_cycle_type"
+        | "payday_day"
+        | "monthly_savings_target_minor"
+      >
+    >
+  ): Promise<Profile>;
+
+  // Accounts
+  listAccounts(ownerId: string, includeArchived?: boolean): Promise<Account[]>;
+  getAccount(ownerId: string, accountId: string): Promise<Account | null>;
+  createAccount(ownerId: string, input: CreateAccountInput, actor?: string): Promise<Account>;
+  updateAccount(
+    ownerId: string,
+    accountId: string,
+    input: UpdateAccountInput,
+    actor?: string
+  ): Promise<Account | null>;
+
+  // Categories
+  listCategories(ownerId: string, includeArchived?: boolean): Promise<Category[]>;
+  createCategory(ownerId: string, input: CreateCategoryInput, actor?: string): Promise<Category>;
+  updateCategory(
+    ownerId: string,
+    categoryId: string,
+    input: UpdateCategoryInput,
+    actor?: string
+  ): Promise<Category | null>;
+
+  // Transactions
+  listTransactions(ownerId: string): Promise<Transaction[]>;
+  getTransaction(ownerId: string, txId: string): Promise<Transaction | null>;
+  findTransactionByIdempotency(
+    ownerId: string,
+    idempotencyKey: string
+  ): Promise<Transaction | null>;
+  createTransaction(
+    ownerId: string,
+    input: CreateTransactionInput,
+    actor?: string
+  ): Promise<{ transaction: Transaction; deduplicated: boolean }>;
+  updateTransaction(
+    ownerId: string,
+    txId: string,
+    input: UpdateTransactionInput,
+    actor?: string
+  ): Promise<Transaction | null>;
+  postDraft(
+    ownerId: string,
+    txId: string,
+    actor?: string
+  ): Promise<Transaction | null>;
+  softDeleteTransaction(ownerId: string, txId: string, actor?: string): Promise<boolean>;
+
+  // Budgets & Savings Goals & Recurring
+  listBudgets(ownerId: string, monthKey?: string): Promise<Budget[]>;
+  upsertBudget(
+    ownerId: string,
+    input: { category_id: string; month_key: string; amount_minor: number }
+  ): Promise<Budget>;
+  listSavingsGoals(ownerId: string, includeArchived?: boolean): Promise<SavingsGoal[]>;
+  createSavingsGoal(
+    ownerId: string,
+    input: {
+      name: string;
+      target_amount_minor: number;
+      current_saved_minor?: number;
+      linked_account_id?: string | null;
+      target_date?: string | null;
+    }
+  ): Promise<SavingsGoal>;
+  updateSavingsGoal(
+    ownerId: string,
+    goalId: string,
+    patch: Partial<
+      Pick<SavingsGoal, "name" | "target_amount_minor" | "current_saved_minor" | "is_archived">
+    >
+  ): Promise<SavingsGoal | null>;
+  listRecurringRules(ownerId: string): Promise<RecurringRule[]>;
+
+  // Receipts & Storage
+  createReceiptUpload(
+    ownerId: string,
+    params: {
+      mime_type: string;
+      file_size_bytes: number;
+      original_filename: string;
+      retention_policy: ReceiptRetentionPolicy;
+      bytes: Uint8Array;
+      status: ReceiptUpload["status"];
+      extracted_payload: ReceiptExtractionPayload | null;
+    }
+  ): Promise<ReceiptUpload>;
+  getReceiptUpload(ownerId: string, receiptId: string): Promise<ReceiptUpload | null>;
+  createSignedReceiptUrl(
+    ownerId: string,
+    receiptId: string,
+    expiresInSeconds?: number
+  ): Promise<{ signed_url: string; expires_in_seconds: number } | null>;
+  readReceiptBytes(ownerId: string, receiptId: string): Promise<{ bytes: Uint8Array; mimeType: string } | null>;
+  deleteReceiptBinary(ownerId: string, receiptId: string, status?: ReceiptUpload["status"]): Promise<boolean>;
+
+  // AI Extraction Jobs & Import Jobs
+  logAiExtractionJob(
+    ownerId: string,
+    job: Omit<AiExtractionJob, "id" | "owner_id" | "created_at">
+  ): Promise<AiExtractionJob>;
+  logImportJob(
+    ownerId: string,
+    job: Omit<ImportJob, "id" | "owner_id" | "created_at">
+  ): Promise<ImportJob>;
+
+  // Personal API Tokens (Apple Shortcut)
+  listPersonalTokens(ownerId: string): Promise<PersonalApiToken[]>;
+  createPersonalToken(
+    ownerId: string,
+    input: { label: string; token_hash: string; token_prefix: string }
+  ): Promise<PersonalApiToken>;
+  revokePersonalToken(ownerId: string, tokenId: string): Promise<boolean>;
+  verifyPersonalTokenHash(tokenHash: string): Promise<{ token: PersonalApiToken; owner_id: string } | null>;
+  touchPersonalToken(tokenId: string): Promise<void>;
+
+  // Rate limiting
+  checkAndIncrementRateLimit(bucketKey: string, limit: number, windowSeconds: number): Promise<boolean>;
+
+  // Audit logs
+  listAuditLogs(ownerId: string, limit?: number): Promise<AuditLog[]>;
+}

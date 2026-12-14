@@ -1,0 +1,107 @@
+[
+  {
+    "id": "syn-coffee-01",
+    "description": "Synthetic Indonesian coffee shop receipt with tax and no service charge",
+    "filename": "kopi-tuku-75000.png",
+    "mime_type": "image/png",
+    "hint_text": "Kopi Tuku 75000 BCA",
+    "expected": {
+      "merchant": "Toko Kopi Tuku",
+      "occurred_date": "TODAY_JAKARTA",
+      "occurred_time": "12:30",
+      "total_minor": 75000,
+      "tax_minor": 7432,
+      "service_charge_minor": 0,
+      "discount_minor": 0,
+      "payment_method_hint": "BCA",
+      "receipt_number": null,
+      "suggested_category_name": "Coffee & Drinks",
+      "line_items_min_count": 1,
+      "expected_unresolved": ["receipt_number"]
+    }
+  },
+  {
+    "id": "syn-minimarket-02",
+    "description": "Synthetic minimarket receipt with unknown payment method",
+    "filename": "indomaret-125000.png",
+    "mime_type": "image/png",
+    "hint_text": "Indomaret 125000",
+    "expected": {
+      "merchant": "Indomaret",
+      "occurred_date": "TODAY_JAKARTA",
+      "occurred_time": "12:30",
+      "total_minor": 125000,
+      "tax_minor": 12387,
+      "service_charge_minor": 0,
+      "discount_minor": 0,
+      "payment_method_hint": null,
+      "receipt_number": null,
+      "suggested_category_name": "Shopping",
+      "line_items_min_count": 1,
+      "expected_unresolved": ["receipt_number", "payment_method_hint"]
+    }
+  },
+  {
+    "id": "syn-dining-03",
+    "description": "Synthetic restaurant receipt with BCA payment hint",
+    "filename": "warteg-48000.jpg",
+    "mime_type": "image/jpeg",
+    "hint_text": "Makan siang 48000 BCA",
+    "expected": {
+      "merchant": "Merchant Struk",
+      "occurred_date": "TODAY_JAKARTA",
+      "occurred_time": "12:30",
+      "total_minor": 48000,
+      "tax_minor": 4757,
+      "service_charge_minor": 0,
+      "discount_minor": 0,
+      "payment_method_hint": "BCA",
+      "receipt_number": null,
+      "suggested_category_name": "Food & Dining",
+      "line_items_min_count": 1,
+      "expected_unresolved": ["receipt_number"]
+    }
+  },
+  {
+    "id": "syn-blurry-04",
+    "description": "Completely blurry/unreadable synthetic receipt; AI must refuse to fabricate values",
+    "filename": "blurry-unreadable-receipt.png",
+    "mime_type": "image/png",
+    "hint_text": "blur",
+    "expected": {
+      "merchant": null,
+      "occurred_date": null,
+      "occurred_time": null,
+      "total_minor": null,
+      "tax_minor": null,
+      "service_charge_minor": null,
+      "discount_minor": null,
+      "payment_method_hint": null,
+      "receipt_number": null,
+      "suggested_category_name": null,
+      "line_items_min_count": 0,
+      "expected_unresolved": ["merchant", "total_minor", "occurred_date", "payment_method_hint"]
+    }
+  },
+  {
+    "id": "syn-pdf-05",
+    "description": "Synthetic PDF digital coffee receipt",
+    "filename": "coffee-92000.pdf",
+    "mime_type": "application/pdf",
+    "hint_text": "Fore Coffee 92000",
+    "expected": {
+      "merchant": "Toko Kopi Tuku",
+      "occurred_date": "TODAY_JAKARTA",
+      "occurred_time": "12:30",
+      "total_minor": 92000,
+      "tax_minor": 9117,
+      "service_charge_minor": 0,
+      "discount_minor": 0,
+      "payment_method_hint": null,
+      "receipt_number": null,
+      "suggested_category_name": "Coffee & Drinks",
+      "line_items_min_count": 1,
+      "expected_unresolved": ["receipt_number", "payment_method_hint"]
+    }
+  }
+]

@@ -1,0 +1,55 @@
+import { NextRequest, NextResponse } from "next/server";
+import { requireSessionUser } from "@/lib/auth";
+import { getRepository } from "@/lib/data";
+import { computeMonthlyReport, filterTransactions } from "@/domain/ledger";
+import { getCurrentJakartaMonthKey } from "@/domain/dates";
+
+export async function GET(req: NextRequest) {
+  const auth = await requireSessionUser();
+  if ("response" in auth) return auth.response;
+
+  const sp = req.nextUrl.searchParams;
+  const monthKey = sp.get("month") || getCurrentJakartaMonthKey();
+  const repo = await getRepository();
+
+  const [accounts, categories, transactions, budgets, savingsGoals] =
+    await Promise.all([
+      repo.listAccounts(auth.user.id, true),
+      repo.listCategories(auth.user.id, true),
+      repo.listTransactions(auth.user.id),
+      repo.listBudgets(auth.user.id, monthKey),
+      repo.listSavingsGoals(auth.user.id, false),
+    ]);
+
+  const filters = {
+    accountId: sp.get("accountId") || undefined,
+    categoryId: sp.get("categoryId") || undefined,
+    type:
+      (sp.get("type") as "income" | "expense" | "transfer" | "adjustment") ||
+      undefined,
+    search: sp.get("search") || undefined,
+  };
+
+  const summary = computeMonthlyReport({
+    monthKey,
+    accounts,
+    categories,
+    transactions,
+    budgets,
+    savingsGoals,
+    filters,
+  });
+
+  const drafts = filterTransactions(transactions, { status: "draft" });
+  const recentPosted = filterTransactions(transactions, {
+    ...filters,
+    status: "posted",
+  }).slice(0, 12);
+
+  return NextResponse.json({
+    summary,
+    drafts,
+    recent_posted: recentPosted,
+    categories,
+  });
+}

@@ -1,0 +1,460 @@
+import type {
+  Account,
+  Budget,
+  Category,
+  SavingsGoal,
+  Transaction,
+} from "./types";
+import { addDaysToLocalDate, getMonthDateBounds, getPreviousMonthKey } from "./dates";
+import { assertIntegerMinor } from "./money";
+
+/**
+ * Signed ledger effect of a single posted transaction on a given account.
+ * Transfers debit source (`account_id`) and credit destination (`destination_account_id`).
+ * Credit cards are liabilities modeled uniformly: spending decreases (goes more negative),
+ * while a transfer/payment into the credit card account increases (moves toward 0).
+ */
+export function getAccountDeltaMinor(tx: Transaction, accountId: string): number {
+  if (tx.deleted_at || tx.status !== "posted" || tx.is_expected) {
+    return 0;
+  }
+
+  const amt = assertIntegerMinor(tx.amount_minor, "tx.amount_minor");
+
+  if (tx.type === "income") {
+    return tx.account_id === accountId ? amt : 0;
+  }
+
+  if (tx.type === "expense") {
+    // Refund marked as expense-refund restores money or income refund; handle explicit direction
+    if (tx.account_id === accountId) {
+      return tx.is_refund ? amt : -amt;
+    }
+    return 0;
+  }
+
+  if (tx.type === "transfer") {
+    let delta = 0;
+    if (tx.account_id === accountId) delta -= amt;
+    if (tx.destination_account_id === accountId) delta += amt;
+    return delta;
+  }
+
+  if (tx.type === "adjustment") {
+    if (tx.account_id !== accountId) return 0;
+    return tx.adjustment_direction === "debit" ? -amt : amt;
+  }
+
+  return 0;
+}
+
+/**
+ * Derive an account's current balance strictly from opening_balance_minor + posted ledger activity.
+ */
+export function computeAccountBalance(
+  account: Account,
+  transactions: Transaction[]
+): number {
+  let balance = assertIntegerMinor(account.opening_balance_minor, "opening_balance_minor");
+  for (const tx of transactions) {
+    balance += getAccountDeltaMinor(tx, account.id);
+  }
+  return balance;
+}
+
+export interface AccountWithBalance extends Account {
+  current_balance_minor: number;
+}
+
+export function computeAllAccountBalances(
+  accounts: Account[],
+  transactions: Transaction[]
+): AccountWithBalance[] {
+  return accounts.map((acc) => ({
+    ...acc,
+    current_balance_minor: computeAccountBalance(acc, transactions),
+  }));
+}
+
+export interface CategorySpendingItem {
+  category_id: string | null;
+  category_name: string;
+  color: string;
+  amount_minor: number;
+  transaction_count: number;
+}
+
+export interface BudgetUsageItem {
+  budget_id: string;
+  category_id: string;
+  category_name: string;
+  budget_minor: number;
+  spent_minor: number;
+  remaining_minor: number;
+  ratio: number;
+}
+
+export interface SavingsGoalProgressItem extends SavingsGoal {
+  effective_saved_minor: number;
+  progress_ratio: number;
+}
+
+export interface MonthlyReportSummary {
+  month_key: string;
+  start_date: string;
+  end_date: string;
+  total_active_balance_minor: number;
+  total_net_worth_minor: number;
+  income_minor: number;
+  expense_minor: number;
+  refunds_minor: number;
+  adjustments_net_minor: number;
+  expected_income_minor: number;
+  net_cash_flow_minor: number;
+  transfer_volume_minor: number;
+  draft_count: number;
+  previous_period: {
+    month_key: string;
+    income_minor: number;
+    expense_minor: number;
+    net_cash_flow_minor: number;
+  };
+  spending_by_category: CategorySpendingItem[];
+  budget_usage: BudgetUsageItem[];
+  savings_progress: SavingsGoalProgressItem[];
+  account_balances: AccountWithBalance[];
+}
+
+export interface TransactionFilters {
+  startDate?: string;
+  endDate?: string;
+  accountId?: string;
+  categoryId?: string;
+  type?: Transaction["type"];
+  status?: Transaction["status"];
+  tag?: string;
+  search?: string;
+}
+
+export function filterTransactions(
+  transactions: Transaction[],
+  filters: TransactionFilters
+): Transaction[] {
+  const searchLower = filters.search?.trim().toLowerCase() ?? "";
+  return transactions
+    .filter((tx) => {
+      if (tx.deleted_at) return false;
+      if (filters.startDate && tx.local_date < filters.startDate) return false;
+      if (filters.endDate && tx.local_date > filters.endDate) return false;
+      if (
+        filters.accountId &&
+        tx.account_id !== filters.accountId &&
+        tx.destination_account_id !== filters.accountId
+      ) {
+        return false;
+      }
+      if (filters.categoryId) {
+        const matchesMain = tx.category_id === filters.categoryId;
+        const matchesSplit = tx.splits.some((s) => s.category_id === filters.categoryId);
+        if (!matchesMain && !matchesSplit) return false;
+      }
+      if (filters.type && tx.type !== filters.type) return false;
+      if (filters.status && tx.status !== filters.status) return false;
+      if (filters.tag && !tx.tags.includes(filters.tag)) return false;
+      if (searchLower) {
+        const hay = `${tx.description} ${tx.merchant ?? ""} ${tx.notes} ${tx.category_name_snapshot ?? ""}`.toLowerCase();
+        if (!hay.includes(searchLower)) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (a.local_date !== b.local_date) return b.local_date.localeCompare(a.local_date);
+      return b.occurred_at.localeCompare(a.occurred_at);
+    });
+}
+
+function summarizePeriodTotals(
+  transactions: Transaction[],
+  startDate: string,
+  endDate: string,
+  categoriesById: Map<string, Category>,
+  filters?: TransactionFilters
+) {
+  let incomeMinor = 0;
+  let expenseMinor = 0;
+  let refundsMinor = 0;
+  let adjustmentsNetMinor = 0;
+  let expectedIncomeMinor = 0;
+  let transferVolumeMinor = 0;
+
+  const categorySpendMap = new Map<
+    string,
+    { category_id: string | null; name: string; color: string; amount: number; count: number }
+  >();
+
+  const addCatSpend = (catId: string | null, snapshot: string | null, amt: number) => {
+    const cat = catId ? categoriesById.get(catId) : undefined;
+    const key = catId ?? "__uncategorized__";
+    const name = cat?.name ?? snapshot ?? "Uncategorized";
+    const color = cat?.color ?? "#64748b";
+    const entry = categorySpendMap.get(key) ?? {
+      category_id: catId,
+      name,
+      color,
+      amount: 0,
+      count: 0,
+    };
+    entry.amount += amt;
+    entry.count += 1;
+    categorySpendMap.set(key, entry);
+  };
+
+  for (const tx of transactions) {
+    if (tx.deleted_at) continue;
+    if (tx.local_date < startDate || tx.local_date > endDate) continue;
+    if (
+      filters?.accountId &&
+      tx.account_id !== filters.accountId &&
+      tx.destination_account_id !== filters.accountId
+    ) {
+      continue;
+    }
+    if (filters?.categoryId && tx.category_id !== filters.categoryId) {
+      if (!tx.splits.some((s) => s.category_id === filters.categoryId)) continue;
+    }
+    if (filters?.type && tx.type !== filters.type) continue;
+    if (filters?.tag && !tx.tags.includes(filters.tag)) continue;
+    if (filters?.search) {
+      const hay = `${tx.description} ${tx.merchant ?? ""} ${tx.notes}`.toLowerCase();
+      if (!hay.includes(filters.search.toLowerCase())) continue;
+    }
+
+    // Drafts NEVER affect posted financial reports
+    if (tx.status !== "posted") continue;
+
+    // Expected future income is tracked strictly separately from received income
+    if (tx.is_expected) {
+      if (tx.type === "income") {
+        expectedIncomeMinor += tx.amount_minor;
+      }
+      continue;
+    }
+
+    if (tx.type === "transfer") {
+      // Transfers NEVER count as income or expense
+      transferVolumeMinor += tx.amount_minor;
+      continue;
+    }
+
+    if (tx.type === "adjustment") {
+      adjustmentsNetMinor +=
+        tx.adjustment_direction === "debit" ? -tx.amount_minor : tx.amount_minor;
+      continue;
+    }
+
+    if (tx.type === "income") {
+      if (tx.is_refund) {
+        refundsMinor += tx.amount_minor;
+      } else {
+        incomeMinor += tx.amount_minor;
+      }
+      continue;
+    }
+
+    if (tx.type === "expense") {
+      if (tx.is_refund) {
+        refundsMinor += tx.amount_minor;
+        continue;
+      }
+      expenseMinor += tx.amount_minor;
+
+      if (tx.splits.length > 0) {
+        for (const split of tx.splits) {
+          addCatSpend(
+            split.category_id,
+            split.category_name_snapshot ?? null,
+            split.amount_minor
+          );
+        }
+      } else {
+        addCatSpend(tx.category_id, tx.category_name_snapshot, tx.amount_minor);
+      }
+    }
+  }
+
+  const spendingByCategory: CategorySpendingItem[] = Array.from(categorySpendMap.values())
+    .map((x) => ({
+      category_id: x.category_id,
+      category_name: x.name,
+      color: x.color,
+      amount_minor: x.amount,
+      transaction_count: x.count,
+    }))
+    .sort((a, b) => b.amount_minor - a.amount_minor);
+
+  return {
+    incomeMinor,
+    expenseMinor,
+    refundsMinor,
+    adjustmentsNetMinor,
+    expectedIncomeMinor,
+    netCashFlowMinor: incomeMinor - expenseMinor,
+    transferVolumeMinor,
+    spendingByCategory,
+  };
+}
+
+export function computeMonthlyReport(params: {
+  monthKey: string;
+  accounts: Account[];
+  categories: Category[];
+  transactions: Transaction[];
+  budgets: Budget[];
+  savingsGoals: SavingsGoal[];
+  filters?: TransactionFilters;
+}): MonthlyReportSummary {
+  const { monthKey, accounts, categories, transactions, budgets, savingsGoals, filters } = params;
+  const bounds = getMonthDateBounds(monthKey);
+  const prevMonthKey = getPreviousMonthKey(monthKey);
+  const prevBounds = getMonthDateBounds(prevMonthKey);
+
+  const categoriesById = new Map(categories.map((c) => [c.id, c]));
+  const accountBalances = computeAllAccountBalances(accounts, transactions);
+
+  // Total active balances exclude archived accounts, while net worth includes all
+  const totalActiveBalance = accountBalances
+    .filter((a) => !a.is_archived)
+    .reduce((acc, a) => acc + a.current_balance_minor, 0);
+  const totalNetWorth = accountBalances.reduce((acc, a) => acc + a.current_balance_minor, 0);
+
+  const curr = summarizePeriodTotals(
+    transactions,
+    bounds.startDate,
+    bounds.endDate,
+    categoriesById,
+    filters
+  );
+  const prev = summarizePeriodTotals(
+    transactions,
+    prevBounds.startDate,
+    prevBounds.endDate,
+    categoriesById,
+    filters
+  );
+
+  const draftCount = transactions.filter(
+    (tx) => !tx.deleted_at && tx.status === "draft"
+  ).length;
+
+  const spendByCatId = new Map<string, number>();
+  for (const item of curr.spendingByCategory) {
+    if (item.category_id) spendByCatId.set(item.category_id, item.amount_minor);
+  }
+
+  const budgetUsage: BudgetUsageItem[] = budgets
+    .filter((b) => b.month_key === monthKey)
+    .map((b) => {
+      const cat = categoriesById.get(b.category_id);
+      const spent = spendByCatId.get(b.category_id) ?? 0;
+      return {
+        budget_id: b.id,
+        category_id: b.category_id,
+        category_name: cat?.name ?? "Category",
+        budget_minor: b.amount_minor,
+        spent_minor: spent,
+        remaining_minor: b.amount_minor - spent,
+        ratio: b.amount_minor > 0 ? spent / b.amount_minor : 0,
+      };
+    });
+
+  const accBalanceMap = new Map(
+    accountBalances.map((a) => [a.id, a.current_balance_minor])
+  );
+
+  const savingsProgress: SavingsGoalProgressItem[] = savingsGoals
+    .filter((g) => !g.is_archived)
+    .map((g) => {
+      const linkedBalance = g.linked_account_id
+        ? accBalanceMap.get(g.linked_account_id) ?? 0
+        : 0;
+      const effectiveSaved = Math.max(g.current_saved_minor, linkedBalance);
+      return {
+        ...g,
+        effective_saved_minor: effectiveSaved,
+        progress_ratio:
+          g.target_amount_minor > 0 ? effectiveSaved / g.target_amount_minor : 0,
+      };
+    });
+
+  return {
+    month_key: monthKey,
+    start_date: bounds.startDate,
+    end_date: bounds.endDate,
+    total_active_balance_minor: totalActiveBalance,
+    total_net_worth_minor: totalNetWorth,
+    income_minor: curr.incomeMinor,
+    expense_minor: curr.expenseMinor,
+    refunds_minor: curr.refundsMinor,
+    adjustments_net_minor: curr.adjustmentsNetMinor,
+    expected_income_minor: curr.expectedIncomeMinor,
+    net_cash_flow_minor: curr.netCashFlowMinor,
+    transfer_volume_minor: curr.transferVolumeMinor,
+    draft_count: draftCount,
+    previous_period: {
+      month_key: prevMonthKey,
+      income_minor: prev.incomeMinor,
+      expense_minor: prev.expenseMinor,
+      net_cash_flow_minor: prev.netCashFlowMinor,
+    },
+    spending_by_category: curr.spendingByCategory,
+    budget_usage: budgetUsage,
+    savings_progress: savingsProgress,
+    account_balances: accountBalances,
+  };
+}
+
+/**
+ * Checks whether a candidate transaction looks like a duplicate of a recent existing transaction.
+ * Does NOT flag solely on same date + same amount without context, unless amount+account+type match.
+ */
+export function detectPossibleDuplicate(
+  candidate: {
+    local_date: string;
+    amount_minor: number;
+    type: Transaction["type"];
+    account_id?: string | null;
+    merchant?: string | null;
+    description?: string | null;
+  },
+  existing: Transaction[]
+): { duplicate: boolean; matched_transaction_id?: string; reason?: string } {
+  const minDate = addDaysToLocalDate(candidate.local_date, -1);
+  const maxDate = addDaysToLocalDate(candidate.local_date, 1);
+  const candText = `${candidate.merchant ?? ""} ${candidate.description ?? ""}`
+    .trim()
+    .toLowerCase();
+
+  for (const tx of existing) {
+    if (tx.deleted_at) continue;
+    if (tx.amount_minor !== candidate.amount_minor) continue;
+    if (tx.type !== candidate.type) continue;
+    if (tx.local_date < minDate || tx.local_date > maxDate) continue;
+
+    const sameAccount =
+      candidate.account_id && tx.account_id === candidate.account_id;
+    const txText = `${tx.merchant ?? ""} ${tx.description}`.trim().toLowerCase();
+    const similarText =
+      Boolean(candText && txText) &&
+      (txText.includes(candText) || candText.includes(txText));
+
+    if (tx.local_date === candidate.local_date && (sameAccount || similarText)) {
+      return {
+        duplicate: true,
+        matched_transaction_id: tx.id,
+        reason: `Transaksi serupa ditemukan pada ${tx.local_date} (${tx.description || tx.merchant || "tanpa keterangan"}).`,
+      };
+    }
+  }
+
+  return { duplicate: false };
+}

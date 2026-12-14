@@ -1,0 +1,144 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireSessionUser } from "@/lib/auth";
+import { getRepository } from "@/lib/data";
+import { detectPossibleDuplicate, filterTransactions } from "@/domain/ledger";
+import { toLocalDate } from "@/domain/dates";
+
+const SplitSchema = z.object({
+  category_id: z.string().nullable(),
+  amount_minor: z.number().int().positive(),
+  description: z.string().max(160).optional(),
+});
+
+const CreateTransactionSchema = z.object({
+  local_date: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .default(() => toLocalDate(new Date())),
+  occurred_at: z.string().optional(),
+  type: z.enum(["income", "expense", "transfer", "adjustment"]),
+  status: z.enum(["draft", "posted"]).default("posted"),
+  is_expected: z.boolean().optional(),
+  is_refund: z.boolean().optional(),
+  adjustment_direction: z.enum(["credit", "debit"]).nullable().optional(),
+  account_id: z.string().min(1),
+  destination_account_id: z.string().nullable().optional(),
+  amount_minor: z.number().int().positive(),
+  currency: z.enum(["IDR", "USD", "SGD", "JPY"]).default("IDR"),
+  category_id: z.string().nullable().optional(),
+  merchant: z.string().max(160).nullable().optional(),
+  description: z.string().max(240).default(""),
+  notes: z.string().max(1000).default(""),
+  input_source: z
+    .enum([
+      "manual",
+      "nlp",
+      "receipt",
+      "shortcut_text",
+      "shortcut_voice",
+      "shortcut_form",
+      "shortcut_image",
+      "csv_import",
+      "system",
+    ])
+    .default("manual"),
+  ai_confidence: z.number().min(0).max(1).nullable().optional(),
+  ai_field_confidence: z.record(z.string(), z.number()).nullable().optional(),
+  receipt_id: z.string().nullable().optional(),
+  idempotency_key: z.string().max(120).nullable().optional(),
+  tags: z.array(z.string().max(40)).optional(),
+  splits: z.array(SplitSchema).optional(),
+});
+
+export async function GET(req: NextRequest) {
+  const auth = await requireSessionUser();
+  if ("response" in auth) return auth.response;
+
+  const sp = req.nextUrl.searchParams;
+  const repo = await getRepository();
+  const all = await repo.listTransactions(auth.user.id);
+
+  const filtered = filterTransactions(all, {
+    startDate: sp.get("startDate") || undefined,
+    endDate: sp.get("endDate") || undefined,
+    accountId: sp.get("accountId") || undefined,
+    categoryId: sp.get("categoryId") || undefined,
+    type: (sp.get("type") as "income" | "expense" | "transfer" | "adjustment") || undefined,
+    status: (sp.get("status") as "draft" | "posted") || undefined,
+    tag: sp.get("tag") || undefined,
+    search: sp.get("search") || undefined,
+  });
+
+  return NextResponse.json({ transactions: filtered });
+}
+
+export async function POST(req: NextRequest) {
+  const auth = await requireSessionUser();
+  if ("response" in auth) return auth.response;
+
+  const parsed = CreateTransactionSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+  }
+
+  const data = parsed.data;
+  if (data.type === "adjustment" && !data.description.trim() && !data.notes.trim()) {
+    return NextResponse.json(
+      { error: "Transaksi penyesuaian (adjustment) wajib menyertakan alasan pada keterangan atau catatan." },
+      { status: 400 }
+    );
+  }
+  if (data.splits && data.splits.length > 0) {
+    const splitSum = data.splits.reduce((s, x) => s + x.amount_minor, 0);
+    if (splitSum !== data.amount_minor) {
+      return NextResponse.json(
+        { error: "Total split transaksi harus sama dengan nominal transaksi." },
+        { status: 400 }
+      );
+    }
+  }
+
+  const repo = await getRepository();
+  const existing = await repo.listTransactions(auth.user.id);
+  const dupCheck = detectPossibleDuplicate(
+    {
+      local_date: data.local_date,
+      amount_minor: data.amount_minor,
+      type: data.type,
+      account_id: data.account_id,
+      merchant: data.merchant,
+      description: data.description,
+    },
+    existing
+  );
+
+  try {
+    const { transaction, deduplicated } = await repo.createTransaction(
+      auth.user.id,
+      data
+    );
+
+    // Apply delete_after_confirm policy if posting with receipt
+    if (transaction.status === "posted" && transaction.receipt_id) {
+      const rec = await repo.getReceiptUpload(auth.user.id, transaction.receipt_id);
+      if (rec && rec.retention_policy === "delete_after_confirm") {
+        await repo.deleteReceiptBinary(auth.user.id, rec.id, "confirmed");
+      }
+    }
+
+    return NextResponse.json(
+      {
+        transaction,
+        deduplicated,
+        possible_duplicate_warning: dupCheck.duplicate ? dupCheck.reason : null,
+      },
+      { status: deduplicated ? 200 : 201 }
+    );
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Gagal menyimpan transaksi" },
+      { status: 400 }
+    );
+  }
+}

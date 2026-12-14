@@ -1,0 +1,38 @@
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+
+# build
+/.next/
+/out/
+/build
+
+# local data & secrets
+.env
+.env.*
+!.env.example
+.local-data
+.local-data/
+.local-data-e2e
+.local-data-e2e/
+.local-data-test*
+supabase/.temp
+supabase/.temp/
+supabase/.branches
+supabase/.branches/
+.supabase
+.supabase/
+*.token
+*credentials*.json
+
+# testing
+/coverage
+/playwright-report
+/test-results
+
+# misc
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts

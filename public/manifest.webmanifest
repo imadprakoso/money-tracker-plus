@@ -1,0 +1,18 @@
+{
+  "name": "Money Tracker+",
+  "short_name": "Money+",
+  "description": "Fast personal money tracker with integer IDR ledger, receipt drafts, and Apple Shortcut ingestion.",
+  "start_url": "/add",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

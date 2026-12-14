@@ -1,0 +1,159 @@
+import { test, expect } from "@playwright/test";
+
+test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
+  test("full end-to-end flow: login, account/category, manual draft->post, transfer, NLP, receipt, Shortcut idempotency, CSV import/export, and zero overflow/console errors", async ({
+    page,
+    request,
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => consoleErrors.push(err.message));
+
+    // 1. Login via UI (click dev/test demo filler button explicitly)
+    await page.goto("/login");
+    await expect(page.getByRole("heading", { name: "Money Tracker+" })).toBeVisible();
+    await page.getByRole("button", { name: /Isi Akun Demo Lokal/i }).click();
+    await page.getByRole("button", { name: "Masuk ke Ledger" }).click();
+    await page.waitForURL("**/");
+    await expect(page.getByTestId("kpi-total-balance")).toBeVisible();
+
+    // Verify seeded starting total balance = 10,000,000 (BCA opening) + 8,000,000 (salary) + 500,000 (GoPay) - 32,000 (kopi) + 350,000 (Cash) = 18,818,000
+    await expect(page.getByTestId("kpi-total-balance")).toContainText("18.818.000");
+
+    // 2. Create a new Account (Seabank 1,000,000) & Category (Investasi)
+    await page.goto("/accounts");
+    await page.getByPlaceholder(/Nama akun/i).fill("Seabank E2E");
+    await page.getByPlaceholder(/Saldo awal/i).fill("1000000");
+    await page.getByRole("button", { name: "Simpan Akun" }).click();
+    await expect(page.getByText("Seabank E2E")).toBeVisible();
+
+    await page.getByRole("button", { name: "Kategori" }).click();
+    await page.getByPlaceholder(/Nama kategori/i).fill("Gadget E2E");
+    await page.getByRole("button", { name: "Simpan Kategori" }).click();
+    await expect(page.getByText("Gadget E2E")).toBeVisible();
+
+    // 3. Create Manual Expense as DRAFT -> verify excluded from balance
+    await page.goto("/add");
+    await page.locator("#manual-amount").fill("250 ribu");
+    await page.locator("#manual-desc").fill("Draft Makan Malam");
+    await page.getByRole("button", { name: "Simpan Draft" }).click();
+    await expect(page.getByText(/Draft Rp 250\.000 disimpan/i)).toBeVisible();
+
+    await page.goto("/");
+    // Balance increased only by Seabank opening 1,000,000 -> 19,818,000 (draft 250k excluded!)
+    await expect(page.getByTestId("kpi-total-balance")).toContainText("19.818.000");
+    await expect(page.getByText("Draft Makan Malam")).toBeVisible();
+
+    // 4. Confirm Draft -> verify balance updates to 19,568,000 & monthly expense updates
+    await page.getByRole("button", { name: "Posting" }).first().click();
+    await expect(page.getByTestId("kpi-total-balance")).toContainText("19.568.000");
+    await expect(page.getByTestId("kpi-expense")).toContainText("282.000"); // 32,000 + 250,000
+
+    // 4b. Create Transfer -> verify total balance & expense remain unchanged
+    await page.goto("/add");
+    await page.getByRole("button", { name: "Transfer" }).click();
+    await page.locator("#manual-amount").fill("200000");
+    await page.locator("#manual-desc").fill("Transfer Uji E2E");
+    await page.getByRole("button", { name: "Catat & Posting" }).click();
+    await expect(page.getByText(/Transaksi Rp 200\.000 berhasil diposting/i)).toBeVisible();
+    await page.goto("/");
+    await expect(page.getByTestId("kpi-total-balance")).toContainText("19.568.000");
+    await expect(page.getByTestId("kpi-expense")).toContainText("282.000");
+
+    // 5. Natural Language input -> preview -> confirm & post (50 ribu from BCA)
+    await page.goto("/add?tab=nlp");
+    await page.locator("#nlp-input").fill("Makan siang 50 ribu pakai BCA hari ini");
+    await page.getByRole("button", { name: /Buat Preview Draft/i }).click();
+    await expect(page.getByText("Review Draft AI")).toBeVisible();
+    await page.getByRole("button", { name: /Konfirmasi & Posting/i }).click();
+    await expect(page.getByText(/Draft NLP dikonfirmasi/i)).toBeVisible();
+
+    // 6. Receipt Upload -> extract into draft -> confirm & post
+    await page.goto("/add?tab=receipt");
+    const png1x1 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x01]);
+    await page.locator("#receipt-file").setInputFiles({
+      name: "kopi-tuku-40000.png",
+      mimeType: "image/png",
+      buffer: png1x1,
+    });
+    await page.locator("#receipt-hint").fill("Kopi Tuku 40 ribu BCA");
+    await page.getByRole("button", { name: /Ekstrak ke Draft/i }).click();
+    await expect(page.getByText("Review Hasil Ekstraksi Struk")).toBeVisible();
+    await page.getByRole("button", { name: /Konfirmasi & Posting Struk/i }).click();
+    await expect(page.getByText(/Struk dikonfirmasi & diposting/i)).toBeVisible();
+
+    // 7. Apple Shortcut Personal Token creation + /api/shortcut/ingest + Idempotency retry
+    await page.goto("/settings");
+    await page.getByRole("button", { name: /Buat Token Baru/i }).click();
+    const tokenCode = page.locator("code").filter({ hasText: /^mtp_live_/ }).first();
+    await expect(tokenCode).toBeVisible();
+    const rawToken = (await tokenCode.innerText()).trim();
+
+    const sc1 = await request.post("/api/shortcut/ingest", {
+      headers: {
+        Authorization: `Bearer ${rawToken}`,
+        "Idempotency-Key": "ios-e2e-idem-1",
+      },
+      data: {
+        mode: "shortcut_voice",
+        text: "Beli bensin 150k cash hari ini",
+      },
+    });
+    expect(sc1.status()).toBe(201);
+    const sc1Json = await sc1.json();
+    expect(sc1Json.status).toBe("draft");
+    expect(sc1Json.amount_minor).toBe(150000);
+
+    // Retry with same idempotency key -> must deduplicate!
+    const scRetry = await request.post("/api/shortcut/ingest", {
+      headers: {
+        Authorization: `Bearer ${rawToken}`,
+        "Idempotency-Key": "ios-e2e-idem-1",
+      },
+      data: {
+        mode: "shortcut_voice",
+        text: "Beli bensin 150k cash hari ini",
+      },
+    });
+    expect(scRetry.status()).toBe(200);
+    const scRetryJson = await scRetry.json();
+    expect(scRetryJson.duplicate_retry).toBe(true);
+    expect(scRetryJson.transaction_id).toBe(sc1Json.transaction_id);
+
+    // 8. CSV Import Dry-Run & Confirm
+    await page.goto("/import");
+    await page.getByRole("button", { name: /Muat Contoh CSV Notion/i }).click();
+    await page.getByRole("button", { name: /Preview & Dry-Run/i }).click();
+    await expect(page.getByText(/Valid:\s*2/i)).toBeVisible();
+    await page.getByRole("button", { name: /Konfirmasi Import/i }).click();
+    await expect(page.getByText(/Berhasil diimport:\s*2/i)).toBeVisible();
+
+    // 9. Export CSV Check
+    const exportRes = await page.request.get("/api/export/csv");
+    expect(exportRes.status()).toBe(200);
+    const exportCsv = await exportRes.text();
+    expect(exportCsv).toContain("Kopi Kenangan Mantan");
+
+    // 10. Responsive layout check across 320px, 390px, 768px, 1280px viewports
+    for (const vp of [
+      { width: 320, height: 640 },
+      { width: 390, height: 844 },
+      { width: 768, height: 1024 },
+      { width: 1280, height: 800 },
+    ]) {
+      await page.setViewportSize(vp);
+      for (const route of ["/", "/add", "/transactions", "/accounts"]) {
+        await page.goto(route);
+        await page.waitForLoadState("networkidle");
+        const overflow = await page.evaluate(
+          () => document.documentElement.scrollWidth > window.innerWidth + 1
+        );
+        expect(overflow, `Overflow on ${route} at ${vp.width}px`).toBe(false);
+      }
+    }
+
+    expect(consoleErrors, `Browser console errors: ${consoleErrors.join("; ")}`).toEqual([]);
+  });
+});

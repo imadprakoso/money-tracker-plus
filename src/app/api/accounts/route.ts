@@ -1,0 +1,45 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { requireSessionUser } from "@/lib/auth";
+import { getRepository } from "@/lib/data";
+import { computeAllAccountBalances } from "@/domain/ledger";
+
+const CreateAccountSchema = z.object({
+  name: z.string().min(1).max(80),
+  type: z.enum(["cash", "bank", "ewallet", "savings", "credit_card", "other"]),
+  currency: z.enum(["IDR", "USD", "SGD", "JPY"]).default("IDR"),
+  opening_balance_minor: z.number().int().default(0),
+  institution: z.string().max(80).nullable().optional(),
+  icon: z.string().max(32).optional(),
+  color: z.string().max(24).optional(),
+});
+
+export async function GET(req: NextRequest) {
+  const auth = await requireSessionUser();
+  if ("response" in auth) return auth.response;
+
+  const includeArchived =
+    req.nextUrl.searchParams.get("includeArchived") !== "false";
+  const repo = await getRepository();
+  const [accounts, transactions] = await Promise.all([
+    repo.listAccounts(auth.user.id, includeArchived),
+    repo.listTransactions(auth.user.id),
+  ]);
+  return NextResponse.json({
+    accounts: computeAllAccountBalances(accounts, transactions),
+  });
+}
+
+export async function POST(req: NextRequest) {
+  const auth = await requireSessionUser();
+  if ("response" in auth) return auth.response;
+
+  const parsed = CreateAccountSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+  }
+
+  const repo = await getRepository();
+  const account = await repo.createAccount(auth.user.id, parsed.data);
+  return NextResponse.json({ account }, { status: 201 });
+}
