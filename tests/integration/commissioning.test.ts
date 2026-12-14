@@ -397,11 +397,16 @@ describe("2. Commissioning: Two-user isolation, Audit immutability, Idempotency 
     expect(computeAccountBalance(cc, txs)).toBe(0);
   });
 
-  it("verifies hardened SQL migration enforces immutable audits, triggers, no transaction hard deletes, and FK checks", () => {
+  it("verifies hardened SQL migrations enforce immutable audits, triggers, safe jsonb profile auditing, no transaction hard deletes, and FK checks", () => {
     const sql3 = fs.readFileSync(
       path.resolve(process.cwd(), "supabase/migrations/202612140003_security_hardening_and_atomicity.sql"),
       "utf8"
     );
+    const sql4 = fs.readFileSync(
+      path.resolve(process.cwd(), "supabase/migrations/202612140004_fix_audit_trigger_and_cascade.sql"),
+      "utf8"
+    );
+    const sql4Body = sql4.replace(/--.*$/gm, "");
     expect(sql3).toContain('DROP POLICY IF EXISTS "transactions_delete_own" ON public.transactions');
     expect(sql3).toContain('DROP POLICY IF EXISTS "audit_logs_insert_own" ON public.audit_logs');
     expect(sql3).toContain("prevent_audit_log_mutation");
@@ -409,6 +414,11 @@ describe("2. Commissioning: Two-user isolation, Audit immutability, Idempotency 
     expect(sql3).toContain("CREATE OR REPLACE FUNCTION public.post_draft_atomic");
     expect(sql3).toContain("CREATE OR REPLACE FUNCTION public.check_and_increment_rate_limit");
     expect(sql3).toContain("chk_adjustment_reason");
+    // Migration 0004 regression guards: audit_row_change uses to_jsonb(NEW) instead of NEW.owner_id
+    expect(sql4Body).toContain("to_jsonb(NEW)");
+    expect(sql4Body).not.toMatch(/NEW\.owner_id\b/);
+    expect(sql4Body).not.toMatch(/NEW\.status\b/);
+    expect(sql4Body).toContain("prevent_audit_log_mutation");
   });
 
   it("penalizes fabricated receipt values more heavily than honest unresolved nulls in eval harness", () => {

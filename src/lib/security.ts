@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { getLocalSessionSecret, isProduction } from "./config";
+import { getSupabaseSecretKey } from "./supabase/env";
 
 export const MAX_RECEIPT_SIZE_BYTES = 5 * 1024 * 1024; // 5 MiB
 export const MAX_SIGNED_URL_TTL_SECONDS = 120;
@@ -99,7 +100,7 @@ export function verifySessionToken(
 }
 
 function getReceiptSigningKey(): string {
-  return process.env.SUPABASE_SERVICE_ROLE_KEY || getLocalSessionSecret();
+  return getSupabaseSecretKey() || getLocalSessionSecret();
 }
 
 export function signReceiptDownloadToken(params: {

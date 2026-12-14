@@ -3,7 +3,7 @@
 // - Enforces 5MB file limit, MIME magic bytes, atomic RPC rate limit, and idempotency key deduplication
 // - Always creates a 'draft' transaction (never posts directly from AI)
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.120.0";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const ALLOWED_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
@@ -60,7 +60,8 @@ Deno.serve(async (req: Request) => {
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const serviceKey =
+    Deno.env.get("SHORTCUT_INGEST_SECRET_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!supabaseUrl || !serviceKey) {
     return Response.json({ code: "server_misconfigured", message: "Missing Supabase server env" }, { status: 500 });
   }
@@ -97,6 +98,12 @@ Deno.serve(async (req: Request) => {
     return Response.json({ code: "rate_limited", message: "Too many requests" }, { status: 429 });
   }
 
+  const ALLOWED_MODES = new Set([
+    "shortcut_text",
+    "shortcut_voice",
+    "shortcut_form",
+    "shortcut_image",
+  ]);
   const contentType = req.headers.get("content-type") ?? "";
   let idempotencyKey = req.headers.get("idempotency-key")?.trim() || null;
   let mode = "shortcut_text";
@@ -113,7 +120,18 @@ Deno.serve(async (req: Request) => {
   if (contentType.includes("multipart/form-data")) {
     const form = await req.formData();
     text = String(form.get("text") ?? "");
-    mode = String(form.get("mode") ?? "shortcut_image");
+    const rawMode = form.get("mode");
+    mode = typeof rawMode === "string" && rawMode.length > 0 ? rawMode : "shortcut_image";
+    if (!ALLOWED_MODES.has(mode)) {
+      return Response.json({ code: "missing_information", message: "Unsupported ingestion mode" }, { status: 400 });
+    }
+    const rawType = form.get("type");
+    if (rawType !== null && rawType !== "") {
+      if (rawType !== "income" && rawType !== "expense" && rawType !== "transfer" && rawType !== "adjustment") {
+        return Response.json({ code: "missing_information", message: "Unsupported transaction type" }, { status: 400 });
+      }
+      txType = rawType;
+    }
     idempotencyKey = idempotencyKey || (form.get("idempotency_key") ? String(form.get("idempotency_key")) : null);
     accountHint = String(form.get("account") ?? "");
     destAccountHint = String(form.get("destination_account") ?? "");
@@ -136,11 +154,16 @@ Deno.serve(async (req: Request) => {
     }
   } else {
     const body = await req.json().catch(() => null);
-    if (!body || typeof body !== "object") {
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
       return Response.json({ code: "missing_information", message: "Invalid JSON body" }, { status: 400 });
     }
     text = typeof body.text === "string" ? body.text : "";
-    mode = typeof body.mode === "string" ? body.mode : "shortcut_text";
+    if (body.mode !== undefined) {
+      if (typeof body.mode !== "string" || !ALLOWED_MODES.has(body.mode)) {
+        return Response.json({ code: "missing_information", message: "Unsupported ingestion mode" }, { status: 400 });
+      }
+      mode = body.mode;
+    }
     idempotencyKey = idempotencyKey || (typeof body.idempotency_key === "string" ? body.idempotency_key : null);
     accountHint = typeof body.account === "string" ? body.account : "";
     destAccountHint = typeof body.destination_account === "string" ? body.destination_account : "";
@@ -148,8 +171,12 @@ Deno.serve(async (req: Request) => {
     if (typeof body.amount_minor === "number" && Number.isSafeInteger(body.amount_minor) && body.amount_minor > 0) {
       amountMinor = body.amount_minor;
     }
-    if (body.type === "income" || body.type === "expense" || body.type === "transfer") {
-      txType = body.type;
+    if (body.type !== undefined) {
+      if (body.type === "income" || body.type === "expense" || body.type === "transfer" || body.type === "adjustment") {
+        txType = body.type;
+      } else {
+        return Response.json({ code: "missing_information", message: "Unsupported transaction type" }, { status: 400 });
+      }
     }
   }
 

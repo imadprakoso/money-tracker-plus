@@ -1,4 +1,9 @@
 import crypto from "node:crypto";
+import {
+  getSupabasePublishableKey,
+  getSupabaseSecretKey,
+  getSupabaseUrl,
+} from "./supabase/env";
 
 export type AppEnv = "development" | "test" | "production";
 
@@ -42,23 +47,25 @@ export function isProduction(env: NodeJS.ProcessEnv = process.env): boolean {
 export function resolveDataProvider(env: NodeJS.ProcessEnv = process.env): "local" | "supabase" {
   const prod = isProduction(env);
   const requested = env.DATA_PROVIDER?.trim().toLowerCase();
+  const hasUrl = Boolean(getSupabaseUrl(env));
+  const hasPub = Boolean(getSupabasePublishableKey(env));
 
   if (prod) {
     if (requested === "local") {
       throw new ConfigurationError("Local JSON repository is disabled in production.");
     }
-    if (!env.NEXT_PUBLIC_SUPABASE_URL || !env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+    if (!hasUrl || !hasPub) {
       throw new ConfigurationError(
-        "Supabase configuration (NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY) is required in production."
+        "Supabase configuration (NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY / NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) is required in production."
       );
     }
     return "supabase";
   }
 
   if (requested === "supabase") {
-    if (!env.NEXT_PUBLIC_SUPABASE_URL || !env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+    if (!hasUrl || !hasPub) {
       throw new ConfigurationError(
-        "DATA_PROVIDER=supabase requires NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY."
+        "DATA_PROVIDER=supabase requires NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY / NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY."
       );
     }
     return "supabase";
@@ -69,9 +76,9 @@ export function resolveDataProvider(env: NodeJS.ProcessEnv = process.env): "loca
 
 export function requireServiceRoleConfigured(env: NodeJS.ProcessEnv = process.env): void {
   if (resolveDataProvider(env) === "supabase") {
-    if (!env.SUPABASE_SERVICE_ROLE_KEY) {
+    if (!getSupabaseSecretKey(env)) {
       throw new ConfigurationError(
-        "SUPABASE_SERVICE_ROLE_KEY is required on the server when using Supabase."
+        "SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SECRET_KEY) is required on the server when using Supabase."
       );
     }
   }

@@ -2,6 +2,11 @@ import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { requireServiceRoleConfigured, resolveDataProvider } from "@/lib/config";
+import {
+  getSupabasePublishableKey,
+  getSupabaseSecretKey,
+  getSupabaseUrl,
+} from "./env";
 
 export function isSupabaseConfigured(): boolean {
   return resolveDataProvider() === "supabase";
@@ -11,10 +16,10 @@ export async function createSupabaseServerClient() {
   if (resolveDataProvider() !== "supabase") {
     throw new Error("Supabase data provider is not active");
   }
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
+  const url = getSupabaseUrl()!;
+  const publishableKey = getSupabasePublishableKey()!;
   const cookieStore = await cookies();
-  return createServerClient(url, anonKey, {
+  return createServerClient(url, publishableKey, {
     cookies: {
       getAll() {
         return cookieStore.getAll();
@@ -34,9 +39,9 @@ export async function createSupabaseServerClient() {
 
 export function createSupabaseServiceClient() {
   requireServiceRoleConfigured();
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-  return createClient(url, serviceKey, {
+  const url = getSupabaseUrl()!;
+  const secretKey = getSupabaseSecretKey()!;
+  return createClient(url, secretKey, {
     auth: { persistSession: false },
   });
 }

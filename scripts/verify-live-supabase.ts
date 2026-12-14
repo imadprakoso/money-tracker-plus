@@ -1,119 +1,192 @@
 /**
- * Live / Local Docker Supabase Commissioning Verification Script.
- * Run only when Docker local Supabase (`supabase start`) or an explicit staging Supabase project is running.
- * NEVER fabricates results: exits non-zero if required env vars are absent.
+ * Hosted / Live Supabase Commissioning Verification Runner.
+ * Loads `.env.local` safely without ever overwriting explicit env vars or printing secrets.
+ * Executes all 15 Phase-4 hosted checks using strictly synthetic identities and data.
  */
 
 import crypto from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
+import { loadLocalEnvFile } from "../src/lib/supabase/env-loader.ts";
+import {
+  getSupabasePublishableKey,
+  getSupabaseSecretKey,
+  getSupabaseUrl,
+  inspectHostedEnvReadiness,
+} from "../src/lib/supabase/env.ts";
+import {
+  cleanupSyntheticUsers,
+  formatSanitizedAuthError,
+  generateSyntheticUserIdentity,
+} from "./lib/commissioning-utils.ts";
 
 function assert(cond: unknown, message: string): asserts cond {
   if (!cond) {
-    throw new Error(`ASSERTION FAILED: ${message}`);
+    throw new Error(`COMMISSIONING_ASSERTION_FAILED: ${message}`);
   }
 }
 
-async function main() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+function hashSha256(val: string): string {
+  return crypto.createHash("sha256").update(val, "utf8").digest("hex");
+}
 
-  if (!url || !anonKey || !serviceKey) {
-    console.error(
-      "UNVERIFIED BOUNDARY: Missing NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, or SUPABASE_SERVICE_ROLE_KEY."
-    );
-    console.error("Start local Supabase (`supabase start`) and export env vars before running.");
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function main() {
+  const envLoad = loadLocalEnvFile(".env.local");
+  const readiness = inspectHostedEnvReadiness(process.env);
+
+  console.log(
+    "ENV_READINESS:",
+    JSON.stringify({
+      env_local_exists: envLoad.exists,
+      restrictive_permissions: envLoad.restrictivePermissions,
+      ...readiness,
+    })
+  );
+
+  if (!readiness.ready) {
+    console.error("ABORTED: Missing required hosted Supabase variables:", readiness.missing_variables);
     process.exit(2);
   }
 
-  const admin = createClient(url, serviceKey, { auth: { persistSession: false } });
-  const suffix = crypto.randomUUID().slice(0, 8);
-  const emailA = `comm-a-${suffix}@example.com`;
-  const emailB = `comm-b-${suffix}@example.com`;
-  const password = `CommPass_${suffix}!`;
+  const url = getSupabaseUrl()!;
+  const publishableKey = getSupabasePublishableKey()!;
+  const secretKey = getSupabaseSecretKey()!;
+
+  const admin = createClient(url, secretKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const userAIdent = generateSyntheticUserIdentity("a");
+  const userBIdent = generateSyntheticUserIdentity("b");
 
   let userAId = "";
   let userBId = "";
+  const uploadedPaths: string[] = [];
+  const rateLimitKeys: string[] = [];
 
   try {
+    // Phase 2 Diagnostic User Creation (A then B) with sanitized error reporting
     const resA = await admin.auth.admin.createUser({
-      email: emailA,
-      password,
+      email: userAIdent.email,
+      password: userAIdent.password,
       email_confirm: true,
     });
-    const resB = await admin.auth.admin.createUser({
-      email: emailB,
-      password,
-      email_confirm: true,
-    });
-    assert(resA.data.user && resB.data.user, "Created both isolated users");
+    if (resA.error || !resA.data.user) {
+      console.error(
+        "USER_CREATION_DIAGNOSTIC:",
+        JSON.stringify(formatSanitizedAuthError("create_user_a", resA.error ?? "Missing user object"))
+      );
+      process.exit(1);
+    }
     userAId = resA.data.user.id;
+
+    const resB = await admin.auth.admin.createUser({
+      email: userBIdent.email,
+      password: userBIdent.password,
+      email_confirm: true,
+    });
+    if (resB.error || !resB.data.user) {
+      console.error(
+        "USER_CREATION_DIAGNOSTIC:",
+        JSON.stringify(formatSanitizedAuthError("create_user_b", resB.error ?? "Missing user object"))
+      );
+      process.exit(1);
+    }
     userBId = resB.data.user.id;
+    console.log("CHECK 01 PASSED: Created both isolated synthetic users");
 
-    const clientA = createClient(url, anonKey, { auth: { persistSession: false } });
-    const clientB = createClient(url, anonKey, { auth: { persistSession: false } });
-    await clientA.auth.signInWithPassword({ email: emailA, password });
-    await clientB.auth.signInWithPassword({ email: emailB, password });
+    // Sign in both users via publishable key
+    const clientA = createClient(url, publishableKey, { auth: { persistSession: false } });
+    const clientB = createClient(url, publishableKey, { auth: { persistSession: false } });
 
-    // 1. User A creates account + transaction atomically
-    const accARes = await clientA
+    const signInA = await clientA.auth.signInWithPassword({
+      email: userAIdent.email,
+      password: userAIdent.password,
+    });
+    assert(!signInA.error && signInA.data.session, "User A signed in with publishable key");
+
+    const signInB = await clientB.auth.signInWithPassword({
+      email: userBIdent.email,
+      password: userBIdent.password,
+    });
+    assert(!signInB.error && signInB.data.session, "User B signed in with publishable key");
+
+    // 2-4. Create User A resources across accounts, categories, transactions, budgets, goals, import_jobs, tags, tokens
+    const { data: accA1, error: accErr } = await clientA
       .from("accounts")
-      .insert({ owner_id: userAId, name: "BCA A", type: "bank", opening_balance_minor: 5000000 })
+      .insert({ owner_id: userAId, name: "BCA Syn", type: "bank", opening_balance_minor: 5000000 })
       .select("*")
       .single();
-    assert(accARes.data, `User A created account: ${accARes.error?.message}`);
+    assert(!accErr && accA1, `User A created account 1: ${accErr?.message ?? ""}`);
 
-    const txRpc = await clientA.rpc("create_transaction_atomic", {
+    const { data: accA2 } = await clientA
+      .from("accounts")
+      .insert({ owner_id: userAId, name: "GoPay Syn", type: "ewallet", opening_balance_minor: 500000 })
+      .select("*")
+      .single();
+    assert(accA2, "User A created account 2");
+
+    const { data: catA } = await clientA
+      .from("categories")
+      .insert({ owner_id: userAId, name: "Coffee Syn", kind: "expense" })
+      .select("*")
+      .single();
+    assert(catA, "User A created category");
+
+    // 5. Atomic Transaction Creation RPC + Draft
+    const runTag = crypto.randomUUID().slice(0, 8);
+    const { data: atomicDraft, error: atomicErr } = await clientA.rpc("create_transaction_atomic", {
       p_payload: {
         owner_id: userAId,
         local_date: "2026-12-14",
         type: "expense",
         status: "draft",
-        account_id: accARes.data.id,
+        account_id: accA1.id,
+        category_id: catA.id,
         amount_minor: 45000,
-        description: "Commissioning test",
-        idempotency_key: `comm-${suffix}`,
+        description: "Synthetic Coffee Draft",
+        idempotency_key: `draft-${runTag}`,
       },
       p_splits: [],
     });
-    assert(!txRpc.error, `Atomic create_transaction_atomic: ${txRpc.error?.message}`);
-    const txId = (txRpc.data as { transaction_id: string }).transaction_id;
+    assert(!atomicErr && atomicDraft, `Atomic transaction RPC failed: ${atomicErr?.message ?? ""}`);
+    const draftId = (atomicDraft as { transaction_id: string }).transaction_id;
 
-    // 2. RLS Isolation: User B cannot read or mutate User A's accounts/transactions/audit_logs
-    const bReadAcc = await clientB.from("accounts").select("*").eq("id", accARes.data.id);
-    assert((bReadAcc.data ?? []).length === 0, "User B cannot read User A accounts");
+    // 6. Atomic Transfer Rollback (invalid same account + mismatched split)
+    const { error: badTransferErr } = await clientA.rpc("create_transaction_atomic", {
+      p_payload: {
+        owner_id: userAId,
+        local_date: "2026-12-14",
+        type: "transfer",
+        status: "posted",
+        account_id: accA1.id,
+        destination_account_id: accA1.id,
+        amount_minor: 100000,
+        description: "Invalid same account transfer",
+      },
+      p_splits: [],
+    });
+    assert(Boolean(badTransferErr), "Invalid same-account transfer rolled back");
 
-    const bReadTx = await clientB.from("transactions").select("*").eq("id", txId);
-    assert((bReadTx.data ?? []).length === 0, "User B cannot read User A transactions");
+    const { error: badSplitErr } = await clientA.rpc("create_transaction_atomic", {
+      p_payload: {
+        owner_id: userAId,
+        local_date: "2026-12-14",
+        type: "expense",
+        status: "posted",
+        account_id: accA1.id,
+        amount_minor: 100000,
+        description: "Mismatched split",
+      },
+      p_splits: [{ category_id: catA.id, amount_minor: 40000, description: "Half only" }],
+    });
+    assert(Boolean(badSplitErr), "Mismatched split sum rolled back");
 
-    // 3. Audit Log Immutability: even User A cannot UPDATE or DELETE audit_logs
-    const aAudit = await clientA.from("audit_logs").select("id").limit(1);
-    assert((aAudit.data ?? []).length > 0, "Trigger populated audit_logs automatically");
-    const auditId = aAudit.data![0].id;
-
-    const delAudit = await clientA.from("audit_logs").delete().eq("id", auditId);
-    assert(delAudit.error !== null || (await clientA.from("audit_logs").select("id").eq("id", auditId)).data?.length === 1, "User cannot delete audit_logs");
-
-    const updAudit = await clientA
-      .from("audit_logs")
-      .update({ action: "edit" })
-      .eq("id", auditId);
-    assert(updAudit.error !== null, "User cannot update audit_logs");
-
-    // 4. Private Storage isolation & signed URL retrieval
-    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const pathA = `${userAId}/test-${suffix}.png`;
-    const upA = await clientA.storage.from("receipts").upload(pathA, pngBytes, { contentType: "image/png" });
-    assert(!upA.error, `User A uploaded private receipt: ${upA.error?.message}`);
-
-    const signedA = await clientA.storage.from("receipts").createSignedUrl(pathA, 60);
-    assert(Boolean(signedA.data?.signedUrl), "User A created 60s signed URL");
-
-    const bDownloadA = await clientB.storage.from("receipts").download(pathA);
-    assert(bDownloadA.error !== null, "User B denied downloading User A private receipt");
-
-    // 5. Concurrent idempotency RPC (5 parallel calls -> same transaction_id)
-    const idemKey = `race-${suffix}`;
+    // 7. Concurrent Idempotency (5 parallel calls -> 1 transaction_id)
+    const raceKey = `race-${runTag}`;
     const parallel = await Promise.all(
       Array.from({ length: 5 }, () =>
         clientA.rpc("create_transaction_atomic", {
@@ -122,26 +195,292 @@ async function main() {
             local_date: "2026-12-14",
             type: "expense",
             status: "draft",
-            account_id: accARes.data.id,
-            amount_minor: 15000,
-            description: "Race check",
-            idempotency_key: idemKey,
+            account_id: accA1.id,
+            amount_minor: 20000,
+            description: "Concurrent retry test",
+            idempotency_key: raceKey,
           },
           p_splits: [],
         })
       )
     );
-    const ids = new Set(parallel.map((r) => (r.data as { transaction_id: string }).transaction_id));
-    assert(ids.size === 1, `Concurrent idempotency yielded single transaction (${ids.size})`);
+    const raceIds = new Set(parallel.map((r) => (r.data as { transaction_id: string }).transaction_id));
+    assert(raceIds.size === 1, `Concurrent idempotency created 1 row (got ${raceIds.size})`);
 
-    console.log("ALL LIVE SUPABASE COMMISSIONING CHECKS PASSED");
+    // 8. Idempotent Draft Posting
+    const post1 = await clientA.rpc("post_draft_atomic", { p_tx_id: draftId });
+    const post2 = await clientA.rpc("post_draft_atomic", { p_tx_id: draftId });
+    assert(!post1.error && !post2.error, "post_draft_atomic succeeded twice idempotently");
+    assert((post2.data as { status: string }).status === "posted", "Draft transitioned cleanly to posted");
+
+    // 9. Rate-limit RPC behavior
+    const rlBucket = `comm-rl:${userAId}:${runTag}`;
+    rateLimitKeys.push(rlBucket);
+    const rl1 = await admin.rpc("check_and_increment_rate_limit", { p_bucket_key: rlBucket, p_limit: 2, p_window_seconds: 60 });
+    const rl2 = await admin.rpc("check_and_increment_rate_limit", { p_bucket_key: rlBucket, p_limit: 2, p_window_seconds: 60 });
+    const rl3 = await admin.rpc("check_and_increment_rate_limit", { p_bucket_key: rlBucket, p_limit: 2, p_window_seconds: 60 });
+    assert(rl1.data === true && rl2.data === true && rl3.data === false, "Rate limit RPC allowed 2 and rejected 3rd");
+
+    // Create budget, goal, import_job, tag for User A to test cross-user RLS denial across ALL private tables
+    await clientA.from("budgets").insert({ owner_id: userAId, category_id: catA.id, month_key: "2026-12", amount_minor: 500000 });
+    await clientA.from("savings_goals").insert({ owner_id: userAId, name: "Goal Syn", target_amount_minor: 1000000, linked_account_id: accA1.id });
+    await clientA.from("import_jobs").insert({ owner_id: userAId, source_name: "notion_csv", filename: "syn.csv", dry_run: true });
+    await clientA.from("tags").insert({ owner_id: userAId, name: `tag-${runTag}` });
+
+    // 10. Audit trigger & immutability
+    const { data: auditRows } = await clientA.from("audit_logs").select("id, action").eq("owner_id", userAId);
+    assert((auditRows ?? []).length >= 3, "Audit triggers generated rows automatically");
+    const postAudits = (auditRows ?? []).filter((r) => r.action === "post");
+    assert(postAudits.length >= 1, "Draft post recorded audit log");
+    const targetAudit = auditRows![0];
+    const targetAuditId = targetAudit.id;
+
+    // 10a. RLS prevents authenticated user from updating or deleting audit_logs (0 rows affected)
+    const updAudit = await clientA.from("audit_logs").update({ action: "edit" }).eq("id", targetAuditId).select("id");
+    const delAudit = await clientA.from("audit_logs").delete().eq("id", targetAuditId).select("id");
+    assert(
+      (updAudit.error !== null || (updAudit.data ?? []).length === 0) &&
+        (delAudit.error !== null || (delAudit.data ?? []).length === 0),
+      "Authenticated user denied updating or deleting audit_logs"
+    );
+    const { data: verifyAuditStillIntact } = await clientA
+      .from("audit_logs")
+      .select("id, action")
+      .eq("id", targetAuditId)
+      .single();
+    assert(
+      verifyAuditStillIntact?.action === targetAudit.action,
+      "Audit row remained intact after authenticated update/delete attempts"
+    );
+
+    // 10b. DB trigger blocks mutation even under admin/service-role while owner exists
+    const adminUpd = await admin.from("audit_logs").update({ action: "edit" }).eq("id", targetAuditId);
+    const adminDel = await admin.from("audit_logs").delete().eq("id", targetAuditId);
+    assert(
+      Boolean(adminUpd.error) && Boolean(adminDel.error),
+      "Audit immutability trigger blocked even privileged update/delete while user exists"
+    );
+
+    // 11-13. Private Storage upload, owner-only access, and Signed URL expiration
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 1]);
+    const storagePath = `${userAId}/syn-${runTag}.png`;
+    uploadedPaths.push(storagePath);
+    const { error: upErr } = await clientA.storage.from("receipts").upload(storagePath, pngBytes, { contentType: "image/png" });
+    assert(!upErr, `Private storage upload succeeded: ${upErr?.message ?? ""}`);
+    await clientA.from("receipt_uploads").insert({
+      owner_id: userAId,
+      storage_path: storagePath,
+      mime_type: "image/png",
+      file_size_bytes: pngBytes.byteLength,
+      original_filename: "syn.png",
+      retention_policy: "keep",
+      status: "extracted",
+    });
+
+    const bDownload = await clientB.storage.from("receipts").download(storagePath);
+    assert(Boolean(bDownload.error), "User B denied downloading User A receipt from private storage");
+
+    const { data: signedData } = await clientA.storage.from("receipts").createSignedUrl(storagePath, 2);
+    assert(Boolean(signedData?.signedUrl), "Signed receipt URL issued");
+    const immediateFetch = await fetch(signedData!.signedUrl);
+    assert(immediateFetch.ok, "Short-lived signed receipt URL works before expiry");
+    await sleep(3200);
+    const expiredFetch = await fetch(signedData!.signedUrl);
+    assert(!expiredFetch.ok, `Signed receipt URL rejected after expiry (status=${expiredFetch.status})`);
+
+    // 14. Personal API token create, verify, revoke, reject after revocation
+    const rawPersonalToken = `mtp_live_${crypto.randomBytes(18).toString("base64url")}`;
+    const tokenHash = hashSha256(rawPersonalToken);
+    const { data: tokRow, error: tokErr } = await clientA
+      .from("personal_api_tokens")
+      .insert({
+        owner_id: userAId,
+        label: "Commissioning Shortcut",
+        token_hash: tokenHash,
+        token_prefix: rawPersonalToken.slice(0, 14),
+      })
+      .select("id")
+      .single();
+    assert(!tokErr && tokRow, `Personal API token created: ${tokErr?.message ?? ""}`);
+
+    // User B RLS denial checks across ALL private tables
+    const privateTables = [
+      "profiles",
+      "accounts",
+      "categories",
+      "transactions",
+      "transaction_splits",
+      "tags",
+      "transaction_tags",
+      "budgets",
+      "recurring_rules",
+      "savings_goals",
+      "receipt_uploads",
+      "ai_extraction_jobs",
+      "import_jobs",
+      "personal_api_tokens",
+      "audit_logs",
+    ];
+    for (const tbl of privateTables) {
+      const col = tbl === "profiles" ? "id" : "owner_id";
+      const { data: leakedRows } = await clientB.from(tbl).select("*").eq(col, userAId);
+      assert((leakedRows ?? []).length === 0, `RLS denied User B read on ${tbl}`);
+    }
+
+    // 15. Deployed shortcut-ingest Edge Function checks
+    const edgeUrl = `${url}/functions/v1/shortcut-ingest`;
+    const shortcutRlKey = `shortcut:${userAId}`;
+    rateLimitKeys.push(shortcutRlKey);
+
+    // 15a. No token -> 401
+    const edgeNoTok = await fetch(edgeUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": `edge-no-${runTag}` },
+      body: JSON.stringify({ mode: "shortcut_text", text: "Kopi 10 ribu" }),
+    });
+    assert(edgeNoTok.status === 401, `Edge Function rejected missing token (status=${edgeNoTok.status})`);
+
+    // 15b. Invalid token -> 401
+    const edgeBadTok = await fetch(edgeUrl, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer mtp_live_invalid_token_value",
+        "Content-Type": "application/json",
+        "Idempotency-Key": `edge-badtok-${runTag}`,
+      },
+      body: JSON.stringify({ mode: "shortcut_text", text: "Kopi 10 ribu" }),
+    });
+    assert(edgeBadTok.status === 401, `Edge Function rejected invalid token (status=${edgeBadTok.status})`);
+
+    // 15c. Malformed payload (missing Idempotency-Key + invalid JSON/mode) -> 4xx
+    const edgeMalformed = await fetch(edgeUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${rawPersonalToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ mode: "unsupported_mode", text: "Kopi 10 ribu" }),
+    });
+    assert(edgeMalformed.status >= 400 && edgeMalformed.status < 500, `Edge Function rejected malformed payload (status=${edgeMalformed.status})`);
+
+    // 15d. Valid token -> 201
+    const edgeKey = `edge-${runTag}`;
+    const edgeRes1 = await fetch(edgeUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${rawPersonalToken}`,
+        "Idempotency-Key": edgeKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ mode: "shortcut_text", text: "Kopi 35 ribu pakai BCA" }),
+    });
+    const edgeBody1 = (await edgeRes1.json().catch(() => ({}))) as Record<string, unknown>;
+    assert(edgeRes1.status === 201, `Edge shortcut-ingest create status=${edgeRes1.status} code=${String(edgeBody1.code ?? "")}`);
+
+    // 15e. Duplicate idempotency key -> no duplicate transaction
+    const edgeRetry = await fetch(edgeUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${rawPersonalToken}`,
+        "Idempotency-Key": edgeKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ mode: "shortcut_text", text: "Kopi 35 ribu pakai BCA" }),
+    });
+    const edgeRetryJson = (await edgeRetry.json().catch(() => ({}))) as Record<string, unknown>;
+    assert(
+      edgeRetry.ok && edgeRetryJson.duplicate_retry === true && edgeRetryJson.transaction_id === edgeBody1.transaction_id,
+      "Edge shortcut-ingest deduplicated retry with identical transaction_id"
+    );
+
+    // 15f. Rate limit enforced (advance bucket to 30 hits in window -> next call gets 429)
+    // Note: 15c, 15d, 15e already incremented `shortcut:${userAId}` 3 times; consume remaining 27 slots
+    for (let i = 0; i < 27; i++) {
+      await admin.rpc("check_and_increment_rate_limit", {
+        p_bucket_key: shortcutRlKey,
+        p_limit: 30,
+        p_window_seconds: 60,
+      });
+    }
+    const edgeRateLimited = await fetch(edgeUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${rawPersonalToken}`,
+        "Idempotency-Key": `edge-rl-${runTag}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ mode: "shortcut_text", text: "Teh 20 ribu" }),
+    });
+    assert(edgeRateLimited.status === 429, `Edge Function enforced rate limit (status=${edgeRateLimited.status})`);
+
+    // 15g. Revoke previously active token -> rejected with 401
+    await clientA.from("personal_api_tokens").update({ revoked_at: new Date().toISOString() }).eq("id", tokRow.id);
+    const edgeRevoked = await fetch(edgeUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${rawPersonalToken}`,
+        "Idempotency-Key": `edge-rev-${runTag}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ mode: "shortcut_text", text: "Teh 15 ribu" }),
+    });
+    assert(edgeRevoked.status === 401, `Revoked token rejected by Edge Function (status=${edgeRevoked.status})`);
+
+    console.log("ALL 15 HOSTED SUPABASE COMMISSIONING CHECKS PASSED");
   } finally {
-    if (userAId) await admin.auth.admin.deleteUser(userAId);
-    if (userBId) await admin.auth.admin.deleteUser(userBId);
+    const cleanup = await cleanupSyntheticUsers(
+      (uid) => admin.auth.admin.deleteUser(uid),
+      [userAId, userBId],
+      async () => {
+        if (uploadedPaths.length > 0) {
+          await admin.storage.from("receipts").remove(uploadedPaths);
+        }
+        for (const rlKey of rateLimitKeys) {
+          await admin.from("api_rate_limits").delete().eq("bucket_key", rlKey);
+        }
+      }
+    );
+    console.log("CLEANUP_SUMMARY:", JSON.stringify(cleanup));
+
+    const remainingUsers: string[] = [];
+    for (const uid of [userAId, userBId]) {
+      if (!uid) continue;
+      const chk = await admin.auth.admin.getUserById(uid);
+      if (chk.data?.user) {
+        remainingUsers.push(uid);
+      }
+    }
+    const remainingObjects: string[] = [];
+    if (userAId) {
+      const { data: objs } = await admin.storage.from("receipts").list(userAId);
+      if (objs && objs.length > 0) {
+        remainingObjects.push(...objs.map((o) => `${userAId}/${o.name}`));
+      }
+    }
+    const { data: remainingRateLimits } = rateLimitKeys.length
+      ? await admin.from("api_rate_limits").select("bucket_key").in("bucket_key", rateLimitKeys)
+      : { data: [] };
+
+    const cleanupVerified = {
+      remainingUsersCount: remainingUsers.length,
+      remainingStorageObjectsCount: remainingObjects.length,
+      remainingRateLimitRowsCount: (remainingRateLimits ?? []).length,
+    };
+    console.log("CLEANUP_VERIFIED:", JSON.stringify(cleanupVerified));
+
+    if (
+      cleanup.failedUserIds.length > 0 ||
+      cleanupVerified.remainingUsersCount > 0 ||
+      cleanupVerified.remainingStorageObjectsCount > 0 ||
+      cleanupVerified.remainingRateLimitRowsCount > 0
+    ) {
+      console.error("CLEANUP_FAILED_USER_IDS:", JSON.stringify(cleanup.failedUserIds));
+      process.exitCode = 1;
+    }
   }
 }
 
 main().catch((err) => {
-  console.error(err);
+  console.error("COMMISSIONING_ERROR:", JSON.stringify(formatSanitizedAuthError("verify_live_supabase", err)));
   process.exit(1);
 });
