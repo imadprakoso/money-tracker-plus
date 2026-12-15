@@ -21,11 +21,13 @@ import type {
 import { localDateToJakartaNoonIso, toLocalDate } from "@/domain/dates";
 import { ConflictError, NotFoundError, ValidationError } from "@/domain/errors";
 import {
+  assertCanDeleteSavingsGoal,
   assertCanDeleteTransaction,
   assertCanEditTransaction,
   assertCanPostTransaction,
   assertCanVoidTransaction,
   buildReversalTransactionInput,
+  validateSavingsGoalTransition,
 } from "@/domain/ledger";
 import { assertIntegerMinor } from "@/domain/money";
 import { ConfigurationError, isDemoAuthEnabled, isProduction } from "@/lib/config";
@@ -742,7 +744,7 @@ export class LocalLedgerRepository implements LedgerRepository {
         const parentOwned = store.categories.some(
           (c) => c.id === input.parent_id && c.owner_id === ownerId
         );
-        if (!parentOwned) throw new Error("Parent category not found");
+        if (!parentOwned) throw new ValidationError("Parent category not found");
       }
       const ts = nowIso();
       const cat: Category = {
@@ -1380,7 +1382,7 @@ export class LocalLedgerRepository implements LedgerRepository {
           if (recIdx >= 0) {
             const rec = store.receipt_uploads[recIdx];
             if (rec.storage_path) {
-              const resolved = path.resolve(this.receiptsDir, rec.storage_path);
+              const resolved = this.resolveSafeReceiptPath(ownerId, rec.storage_path);
               if (fs.existsSync(resolved)) {
                 fs.unlinkSync(resolved);
               }
@@ -1649,33 +1651,7 @@ export class LocalLedgerRepository implements LedgerRepository {
       }
 
       const ts = nowIso();
-      let nextStatus: SavingsGoalStatus = prev.status ?? (prev.is_archived ? "archived" : "active");
-      let nextArchived = prev.is_archived;
-      let nextCompletedAt = prev.completed_at ?? null;
-      let nextCancelledAt = prev.cancelled_at ?? null;
-
-      if (patch.status !== undefined) {
-        nextStatus = patch.status;
-        if (patch.status === "archived") {
-          nextArchived = true;
-        } else if (patch.status === "active") {
-          nextArchived = false;
-          nextCompletedAt = null;
-          nextCancelledAt = null;
-        } else if (patch.status === "completed") {
-          nextArchived = patch.is_archived ?? false;
-          nextCompletedAt = prev.completed_at ?? ts;
-          nextCancelledAt = null;
-        } else if (patch.status === "cancelled") {
-          nextArchived = patch.is_archived ?? false;
-          nextCancelledAt = prev.cancelled_at ?? ts;
-          nextCompletedAt = null;
-        }
-      } else if (patch.is_archived !== undefined) {
-        nextArchived = patch.is_archived;
-        if (patch.is_archived) nextStatus = "archived";
-        else if (nextStatus === "archived") nextStatus = "active";
-      }
+      const transition = validateSavingsGoalTransition(prev, patch, ts);
 
       const updated: SavingsGoal = {
         ...prev,
@@ -1689,17 +1665,17 @@ export class LocalLedgerRepository implements LedgerRepository {
           patch.current_saved_minor !== undefined
             ? assertIntegerMinor(patch.current_saved_minor, "current_saved_minor")
             : prev.current_saved_minor,
-        status: nextStatus,
-        is_archived: nextArchived,
-        completed_at: nextCompletedAt,
-        cancelled_at: nextCancelledAt,
+        status: transition.status,
+        is_archived: transition.is_archived,
+        completed_at: transition.completed_at,
+        cancelled_at: transition.cancelled_at,
         updated_at: ts,
       };
       store.savings_goals[idx] = updated;
       const action: AuditLog["action"] =
-        nextArchived && !prev.is_archived
+        updated.is_archived && !prev.is_archived
           ? "archive"
-          : !nextArchived && prev.is_archived
+          : !updated.is_archived && prev.is_archived
             ? "unarchive"
             : "edit";
       this.appendAudit(
@@ -1726,18 +1702,7 @@ export class LocalLedgerRepository implements LedgerRepository {
       );
       if (idx < 0) return false;
       const prev = store.savings_goals[idx];
-      const status = prev.status ?? (prev.is_archived ? "archived" : "active");
-      if (
-        prev.current_saved_minor > 0 ||
-        Boolean(prev.linked_account_id) ||
-        status === "completed" ||
-        status === "cancelled"
-      ) {
-        throw new ConflictError(
-          "Target tabungan yang sudah memiliki progres, akun tertaut, atau riwayat selesai/batal tidak dapat dihapus permanen. Gunakan arsip.",
-          "goal_in_use"
-        );
-      }
+      assertCanDeleteSavingsGoal(prev);
       store.savings_goals.splice(idx, 1);
       this.appendAudit(
         store,
@@ -1928,14 +1893,26 @@ export class LocalLedgerRepository implements LedgerRepository {
     };
   }
 
+  private resolveSafeReceiptPath(ownerId: string, storagePath: string): string {
+    if (storagePath.includes("\0") || storagePath.startsWith("/") || storagePath.includes("..")) {
+      throw new ValidationError("Invalid receipt storage path.", "invalid_storage_path");
+    }
+    const ownerBase = path.resolve(this.receiptsDir, ownerId);
+    const resolved = path.resolve(this.receiptsDir, storagePath);
+    if (!resolved.startsWith(ownerBase + path.sep)) {
+      throw new ValidationError("Invalid receipt storage path.", "invalid_storage_path");
+    }
+    return resolved;
+  }
+
   async readReceiptBytes(
     ownerId: string,
     receiptId: string
   ): Promise<{ bytes: Uint8Array; mimeType: string } | null> {
     const receipt = await this.getReceiptUpload(ownerId, receiptId);
     if (!receipt || !receipt.storage_path || receipt.deleted_at) return null;
-    const resolved = path.resolve(this.receiptsDir, receipt.storage_path);
     const ownerBase = path.resolve(this.receiptsDir, ownerId);
+    const resolved = path.resolve(this.receiptsDir, receipt.storage_path);
     if (!resolved.startsWith(ownerBase + path.sep)) {
       return null;
     }
@@ -1959,7 +1936,7 @@ export class LocalLedgerRepository implements LedgerRepository {
       if (idx < 0) return false;
       const receipt = store.receipt_uploads[idx];
       if (receipt.storage_path) {
-        const resolved = path.resolve(this.receiptsDir, receipt.storage_path);
+        const resolved = this.resolveSafeReceiptPath(ownerId, receipt.storage_path);
         if (fs.existsSync(resolved)) {
           fs.unlinkSync(resolved);
         }
@@ -2013,7 +1990,7 @@ export class LocalLedgerRepository implements LedgerRepository {
       });
 
       if (receipt.storage_path) {
-        const resolved = path.resolve(this.receiptsDir, receipt.storage_path);
+        const resolved = this.resolveSafeReceiptPath(ownerId, receipt.storage_path);
         if (fs.existsSync(resolved)) {
           fs.unlinkSync(resolved);
         }

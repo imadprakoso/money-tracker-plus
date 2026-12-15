@@ -351,6 +351,59 @@ describe("Batch 1 Integration: Transactions, Accounts, Categories CRUD + Invaria
     );
     expect(delRev.status).toBe(409);
 
+    const patchRev = await patchTxRoute(
+      jsonReq(`http://localhost/api/transactions/${reversal.id}`, "PATCH", { amount_minor: 1000 }),
+      { params: Promise.resolve({ id: reversal.id }) }
+    );
+    expect(patchRev.status).toBe(409);
+
+    const postRev = await postDraftRoute(
+      new NextRequest(`http://localhost/api/transactions/${reversal.id}/post`, { method: "POST" }),
+      { params: Promise.resolve({ id: reversal.id }) }
+    );
+    expect(postRev.status).toBe(409);
+
+    // Malformed FK UUIDs in request bodies return 400 (never unhandled 500)
+    const badFkTx = await createTxRoute(
+      jsonReq("http://localhost/api/transactions", "POST", {
+        local_date: "2026-12-15",
+        type: "expense",
+        status: "draft",
+        account_id: "not-a-uuid",
+        amount_minor: 10_000,
+      })
+    );
+    expect(badFkTx.status).toBe(400);
+
+    const badParentCat = await createCategoryRoute(
+      jsonReq("http://localhost/api/categories", "POST", {
+        name: "Orphan Child",
+        kind: "expense",
+        parent_id: "99999999-9999-4999-8999-999999999999",
+      })
+    );
+    expect(badParentCat.status).toBe(400);
+
+    // Cross-user PATCH & DELETE on account & category return 404
+    loginAs(userB);
+    expect(
+      (
+        await patchAccountRoute(
+          jsonReq(`http://localhost/api/accounts/${xfer.account_id}`, "PATCH", { name: "Stolen" }),
+          { params: Promise.resolve({ id: xfer.account_id }) }
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await deleteAccountRoute(
+          new NextRequest(`http://localhost/api/accounts/${xfer.account_id}`, { method: "DELETE" }),
+          { params: Promise.resolve({ id: xfer.account_id }) }
+        )
+      ).status
+    ).toBe(404);
+    loginAs(userA);
+
     // Void audit log recorded with reason & references
     const audits = await repo.listAuditLogs(userA.id);
     const voidAudit = audits.find((a) => a.entity_id === xfer.id && a.action === "void");

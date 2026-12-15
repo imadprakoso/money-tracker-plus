@@ -213,19 +213,88 @@ async function main() {
     assert(!post1.error && !post2.error, "post_draft_atomic succeeded twice idempotently");
     assert((post2.data as { status: string }).status === "posted", "Draft transitioned cleanly to posted");
 
-    // 8b. Posted Immutability & Delete Guard Trigger + RLS (migration 202612150001)
+    // 8b. Posted Immutability, Direct-Void Bypass Block, Reversal Immutability & Cross-User Forging Block (202612150002)
     const editPosted = await clientA.from("transactions").update({ amount_minor: 99999 }).eq("id", draftId);
+    const editPostedMeta = await clientA.from("transactions").update({ description: "Mutated posted desc", receipt_id: null }).eq("id", draftId);
+    const directFakeVoid = await clientA
+      .from("transactions")
+      .update({ voided_at: new Date().toISOString(), void_reason: "Direct bypass", reversal_transaction_id: null })
+      .eq("id", draftId);
     const softDelPosted = await clientA.from("transactions").update({ deleted_at: new Date().toISOString() }).eq("id", draftId);
     const hardDelRls = await clientA.from("transactions").delete().eq("id", draftId).select("id");
     const hardDelAdmin = await admin.from("transactions").delete().eq("id", draftId);
     assert(Boolean(editPosted.error), "DB trigger blocked financial edit on posted transaction");
+    assert(Boolean(editPostedMeta.error), "DB trigger blocked metadata/receipt_id edit on posted transaction");
+    assert(Boolean(directFakeVoid.error), "DB trigger blocked direct PostgREST void bypass");
     assert(Boolean(softDelPosted.error), "DB trigger blocked soft-delete on posted transaction");
     assert(
       (hardDelRls.error !== null || (hardDelRls.data ?? []).length === 0) && Boolean(hardDelAdmin.error),
       "RLS + DB trigger blocked hard-delete on posted transaction"
     );
 
-    // 8c. Atomic Void & Reversal RPC (transfer swaps source/dest, repeated void idempotent, cross-user denied)
+    // Cross-user INSERT forging reverses_transaction_id targeting User A tx must be denied
+    const { data: accB1 } = await clientB
+      .from("accounts")
+      .insert({ owner_id: userBId, name: "BCA Bob", type: "bank", opening_balance_minor: 100000 })
+      .select("id")
+      .single();
+    assert(Boolean(accB1), "User B created account");
+    const crossForge = await clientB.from("transactions").insert({
+      owner_id: userBId,
+      occurred_at: new Date().toISOString(),
+      local_date: "2026-12-15",
+      type: "expense",
+      status: "posted",
+      account_id: accB1!.id,
+      amount_minor: 45000,
+      reverses_transaction_id: draftId,
+    });
+    assert(Boolean(crossForge.error), "Cross-user reverses_transaction_id forging blocked");
+
+    // Same-owner direct INSERT with reverses_transaction_id must also be blocked outside void_transaction_atomic
+    const ownerForgeRev = await clientA.from("transactions").insert({
+      owner_id: userAId,
+      occurred_at: new Date().toISOString(),
+      local_date: "2026-12-15",
+      type: "expense",
+      status: "posted",
+      account_id: accA1.id,
+      amount_minor: 45000,
+      reverses_transaction_id: draftId,
+    });
+    assert(Boolean(ownerForgeRev.error), "Same-owner direct reversal INSERT without RPC blocked");
+
+    // Cross-owner categories.parent_id blocked
+    const crossParentCat = await clientB.from("categories").insert({
+      owner_id: userBId,
+      name: "Bob Cross Parent",
+      kind: "expense",
+      parent_id: catA.id,
+    });
+    assert(Boolean(crossParentCat.error), "Cross-owner categories.parent_id rejected by RLS");
+
+    // Posted transaction_splits protected against direct mutation
+    const { data: splitTxRes, error: splitTxErr } = await clientA.rpc("create_transaction_atomic", {
+      p_payload: {
+        owner_id: userAId,
+        local_date: "2026-12-15",
+        type: "expense",
+        status: "posted",
+        account_id: accA1.id,
+        amount_minor: 60000,
+        description: "Posted Split Immutable",
+      },
+      p_splits: [{ category_id: catA.id, amount_minor: 60000, description: "Full split" }],
+    });
+    assert(!splitTxErr && splitTxRes, "Created posted transaction with split");
+    const splitTxId = (splitTxRes as { transaction_id: string }).transaction_id;
+    const { data: splitRows } = await clientA.from("transaction_splits").select("id").eq("transaction_id", splitTxId);
+    assert((splitRows ?? []).length === 1, "Split created for posted tx");
+    const mutSplit = await clientA.from("transaction_splits").update({ amount_minor: 1000 }).eq("id", splitRows![0].id);
+    const delSplit = await clientA.from("transaction_splits").delete().eq("id", splitRows![0].id);
+    assert(Boolean(mutSplit.error) && Boolean(delSplit.error), "DB trigger blocked mutating/deleting splits of posted tx");
+
+    // 8c. Atomic Void & Reversal RPC (concurrent Promise.all, transfer swaps source/dest, cross-user & anon denied)
     const { data: xferCreated, error: xferErr } = await clientA.rpc("create_transaction_atomic", {
       p_payload: {
         owner_id: userAId,
@@ -242,41 +311,67 @@ async function main() {
     assert(!xferErr && xferCreated, "Created posted transfer for live void test");
     const xferId = (xferCreated as { transaction_id: string }).transaction_id;
 
+    const anonClient = createClient(url, publishableKey, { auth: { persistSession: false, autoRefreshToken: false } });
+    const anonVoid = await anonClient.rpc("void_transaction_atomic", { p_tx_id: xferId, p_reason: "Anon try" });
+    const anonAdj = await anonClient.rpc("adjust_account_opening_balance", {
+      p_account_id: accA2.id,
+      p_new_opening_balance_minor: 999,
+      p_reason: "Anon try",
+    });
+    assert(Boolean(anonVoid.error) && Boolean(anonAdj.error), "Anon role denied executing security-sensitive RPCs");
+
     const crossVoid = await clientB.rpc("void_transaction_atomic", {
       p_tx_id: xferId,
       p_reason: "Unauthorized cross user void",
     });
     assert(Boolean(crossVoid.error), "Cross-user void_transaction_atomic rejected");
 
-    const void1 = await clientA.rpc("void_transaction_atomic", {
-      p_tx_id: xferId,
-      p_reason: "Salah nominal transfer",
-    });
-    assert(!void1.error && void1.data, `void_transaction_atomic succeeded: ${void1.error?.message ?? ""}`);
-    const void1Obj = void1.data as { original_id: string; reversal_id: string; already_voided: boolean };
-    assert(void1Obj.already_voided === false && Boolean(void1Obj.reversal_id), "Void created one reversal row");
+    const [voidResA, voidResB] = await Promise.all([
+      clientA.rpc("void_transaction_atomic", { p_tx_id: xferId, p_reason: "Salah nominal transfer" }),
+      clientA.rpc("void_transaction_atomic", { p_tx_id: xferId, p_reason: "Salah nominal transfer" }),
+    ]);
+    assert(!voidResA.error && !voidResB.error, "Concurrent void_transaction_atomic handled safely without DB crash");
+    const vObjA = voidResA.data as { original_id: string; reversal_id: string; already_voided: boolean };
+    const vObjB = voidResB.data as { original_id: string; reversal_id: string; already_voided: boolean };
+    const createdVoid = !vObjA.already_voided ? vObjA : vObjB;
+    const dupVoid = vObjA.already_voided ? vObjA : vObjB;
+    assert(
+      !createdVoid.already_voided &&
+        dupVoid.already_voided &&
+        Boolean(createdVoid.reversal_id) &&
+        createdVoid.reversal_id === dupVoid.reversal_id,
+      "Concurrent void_transaction_atomic produced exactly ONE reversal"
+    );
 
-    const void2 = await clientA.rpc("void_transaction_atomic", {
-      p_tx_id: xferId,
-      p_reason: "Duplicate void attempt",
-    });
-    assert(!void2.error && void2.data, "Repeated void_transaction_atomic did not duplicate");
-    const void2Obj = void2.data as { reversal_id: string; already_voided: boolean };
-    assert(void2Obj.already_voided === true && void2Obj.reversal_id === void1Obj.reversal_id, "Repeated void returned existing reversal");
-
-    const { data: revRow } = await clientA.from("transactions").select("*").eq("id", void1Obj.reversal_id).single();
+    const { data: revRow } = await clientA.from("transactions").select("*").eq("id", createdVoid.reversal_id).single();
     assert(
       revRow && revRow.account_id === accA2.id && revRow.destination_account_id === accA1.id && revRow.reverses_transaction_id === xferId,
       "Transfer reversal swapped source and destination accounts"
     );
 
     const voidRev = await clientA.rpc("void_transaction_atomic", {
-      p_tx_id: void1Obj.reversal_id,
+      p_tx_id: createdVoid.reversal_id,
       p_reason: "Void reversal attempt",
     });
-    assert(Boolean(voidRev.error), "Reversal transaction cannot be voided");
+    const mutRev = await clientA.from("transactions").update({ description: "Edit rev" }).eq("id", createdVoid.reversal_id);
+    assert(Boolean(voidRev.error) && Boolean(mutRev.error), "Reversal transaction cannot be voided or edited");
 
-    // 8d. Explicit Opening Balance Adjustment RPC
+    // 8d. Explicit Opening Balance Adjustment RPC + direct update block
+    const directOpeningEdit = await clientA.from("accounts").update({ opening_balance_minor: 999999 }).eq("id", accA2.id);
+    assert(Boolean(directOpeningEdit.error), "DB trigger blocked direct accounts.opening_balance_minor edit without RPC");
+
+    const adjBlank = await clientA.rpc("adjust_account_opening_balance", {
+      p_account_id: accA2.id,
+      p_new_opening_balance_minor: 550000,
+      p_reason: "   ",
+    });
+    const adjCross = await clientB.rpc("adjust_account_opening_balance", {
+      p_account_id: accA2.id,
+      p_new_opening_balance_minor: 550000,
+      p_reason: "Cross user",
+    });
+    assert(Boolean(adjBlank.error) && Boolean(adjCross.error), "adjust_account_opening_balance rejected blank reason and cross-user");
+
     const adjBal = await clientA.rpc("adjust_account_opening_balance", {
       p_account_id: accA2.id,
       p_new_opening_balance_minor: 550000,
@@ -292,17 +387,36 @@ async function main() {
     const rl3 = await admin.rpc("check_and_increment_rate_limit", { p_bucket_key: rlBucket, p_limit: 2, p_window_seconds: 60 });
     assert(rl1.data === true && rl2.data === true && rl3.data === false, "Rate limit RPC allowed 2 and rejected 3rd");
 
-    // Create budget, goal, import_job, tag for User A to test cross-user RLS denial across ALL private tables
+    // Create budget, goal, import_job, tag for User A to test cross-user RLS denial, lifecycle & audit logs
     await clientA.from("budgets").insert({ owner_id: userAId, category_id: catA.id, month_key: "2026-12", amount_minor: 500000 });
-    await clientA.from("savings_goals").insert({ owner_id: userAId, name: "Goal Syn", target_amount_minor: 1000000, linked_account_id: accA1.id });
+    const { data: goalSyn } = await clientA
+      .from("savings_goals")
+      .insert({ owner_id: userAId, name: "Goal Syn", target_amount_minor: 1000000, linked_account_id: accA1.id })
+      .select("id")
+      .single();
+    assert(Boolean(goalSyn), "Created synthetic savings goal");
+    await clientA
+      .from("savings_goals")
+      .update({ status: "completed", completed_at: new Date().toISOString() })
+      .eq("id", goalSyn!.id);
+    const badGoalTrans = await clientA.from("savings_goals").update({ status: "active" }).eq("id", goalSyn!.id);
+    const badGoalDel = await clientA.from("savings_goals").delete().eq("id", goalSyn!.id);
+    assert(Boolean(badGoalTrans.error) && Boolean(badGoalDel.error), "DB trigger blocked invalid goal transition & unsafe delete");
+
     await clientA.from("import_jobs").insert({ owner_id: userAId, source_name: "notion_csv", filename: "syn.csv", dry_run: true });
     await clientA.from("tags").insert({ owner_id: userAId, name: `tag-${runTag}` });
 
-    // 10. Audit trigger & immutability
-    const { data: auditRows } = await clientA.from("audit_logs").select("id, action").eq("owner_id", userAId);
-    assert((auditRows ?? []).length >= 3, "Audit triggers generated rows automatically");
+    // 10. Audit trigger & immutability (transactions, void, accounts, budgets, savings_goals)
+    const { data: auditRows } = await clientA.from("audit_logs").select("id, entity_type, action, reason").eq("owner_id", userAId);
+    assert((auditRows ?? []).length >= 5, "Audit triggers generated rows automatically");
     const postAudits = (auditRows ?? []).filter((r) => r.action === "post");
-    assert(postAudits.length >= 1, "Draft post recorded audit log");
+    const voidAudits = (auditRows ?? []).filter((r) => r.action === "void" && r.reason === "Salah nominal transfer");
+    const budgetAudits = (auditRows ?? []).filter((r) => r.entity_type === "budgets");
+    const goalAudits = (auditRows ?? []).filter((r) => r.entity_type === "savings_goals");
+    assert(
+      postAudits.length >= 1 && voidAudits.length === 1 && budgetAudits.length >= 1 && goalAudits.length >= 1,
+      "Audit logs recorded post, void (with reason), budgets, and savings_goals"
+    );
     const targetAudit = auditRows![0];
     const targetAuditId = targetAudit.id;
 
@@ -338,15 +452,36 @@ async function main() {
     uploadedPaths.push(storagePath);
     const { error: upErr } = await clientA.storage.from("receipts").upload(storagePath, pngBytes, { contentType: "image/png" });
     assert(!upErr, `Private storage upload succeeded: ${upErr?.message ?? ""}`);
-    await clientA.from("receipt_uploads").insert({
-      owner_id: userAId,
-      storage_path: storagePath,
-      mime_type: "image/png",
-      file_size_bytes: pngBytes.byteLength,
-      original_filename: "syn.png",
-      retention_policy: "keep",
-      status: "extracted",
+    const { data: recIns } = await clientA
+      .from("receipt_uploads")
+      .insert({
+        owner_id: userAId,
+        storage_path: storagePath,
+        mime_type: "image/png",
+        file_size_bytes: pngBytes.byteLength,
+        original_filename: "syn.png",
+        retention_policy: "keep",
+        status: "extracted",
+      })
+      .select("id")
+      .single();
+    assert(Boolean(recIns), "Inserted synthetic receipt row");
+    const { error: recTxErr } = await clientA.rpc("create_transaction_atomic", {
+      p_payload: {
+        owner_id: userAId,
+        local_date: "2026-12-15",
+        type: "expense",
+        status: "posted",
+        account_id: accA1.id,
+        amount_minor: 12000,
+        description: "Posted tx with receipt",
+        receipt_id: recIns!.id,
+      },
+      p_splits: [],
     });
+    assert(!recTxErr, "Linked receipt to posted transaction");
+    const delPostedRec = await clientA.from("receipt_uploads").delete().eq("id", recIns!.id);
+    assert(Boolean(delPostedRec.error), "DB trigger blocked direct DELETE on receipt linked to posted tx");
 
     const bDownload = await clientB.storage.from("receipts").download(storagePath);
     assert(Boolean(bDownload.error), "User B denied downloading User A receipt from private storage");

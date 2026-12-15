@@ -5,8 +5,8 @@ import { getRepository } from "@/lib/data";
 import { generatePersonalToken } from "@/lib/security";
 
 const CreateTokenSchema = z.object({
-  label: z.string().min(1).max(60).default("iPhone Shortcut"),
-  rotate_token_id: z.string().optional(),
+  label: z.string().trim().min(1).max(60).default("iPhone Shortcut"),
+  rotate_token_id: z.string().uuid().optional(),
 });
 
 export async function GET() {

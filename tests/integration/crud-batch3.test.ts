@@ -120,21 +120,24 @@ describe("Batch 3 Integration: Receipts, Tokens, and Read-only Audit Logs", () =
       receipt_id: recDraft.id,
     });
 
-    // List receipts includes linked transaction refs
+    // List receipts includes linked transaction refs and NEVER leaks internal storage_path
     const listRes = await listReceiptsRoute();
     expect(listRes.status).toBe(200);
     const listJson = await listRes.json();
     const postedItem = listJson.receipts.find((r: { id: string }) => r.id === recPosted.id);
     expect(postedItem.linked_transaction_id).toBe(postedTx.id);
     expect(postedItem.linked_transaction_status).toBe("posted");
+    expect(postedItem.storage_path).toBeNull();
 
-    // Get metadata mode & non-financial metadata patch
+    // Get metadata mode & non-financial metadata patch never leak storage_path
     const metaRes = await getReceiptRoute(
       new NextRequest(`http://localhost/api/receipts/${recPosted.id}?mode=metadata`),
       { params: Promise.resolve({ id: recPosted.id }) }
     );
     expect(metaRes.status).toBe(200);
-    expect((await metaRes.json()).receipt.linked_transaction_id).toBe(postedTx.id);
+    const metaJson = await metaRes.json();
+    expect(metaJson.receipt.linked_transaction_id).toBe(postedTx.id);
+    expect(metaJson.receipt.storage_path).toBeNull();
 
     const patchRes = await patchReceiptRoute(
       jsonReq(`http://localhost/api/receipts/${recPosted.id}`, "PATCH", {
@@ -144,7 +147,9 @@ describe("Batch 3 Integration: Receipts, Tokens, and Read-only Audit Logs", () =
       { params: Promise.resolve({ id: recPosted.id }) }
     );
     expect(patchRes.status).toBe(200);
-    expect((await patchRes.json()).receipt.original_filename).toBe("kopi-struk-renamed.png");
+    const patchJson = await patchRes.json();
+    expect(patchJson.receipt.original_filename).toBe("kopi-struk-renamed.png");
+    expect(patchJson.receipt.storage_path).toBeNull();
 
     // Deleting receipt linked to posted transaction -> 409 Conflict
     const delPostedRec = await deleteReceiptRoute(
@@ -180,6 +185,53 @@ describe("Batch 3 Integration: Receipts, Tokens, and Read-only Audit Logs", () =
         })
       ).status
     ).toBe(404);
+    expect(
+      (
+        await patchReceiptRoute(
+          jsonReq(`http://localhost/api/receipts/${recPosted.id}`, "PATCH", { original_filename: "hack.png" }),
+          { params: Promise.resolve({ id: recPosted.id }) }
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await deleteReceiptRoute(
+          new NextRequest(`http://localhost/api/receipts/${recPosted.id}`, { method: "DELETE" }),
+          { params: Promise.resolve({ id: recPosted.id }) }
+        )
+      ).status
+    ).toBe(404);
+
+    // Token rotate_token_id must reject malformed UUIDs
+    loginAs(userA);
+    expect(
+      (
+        await tokensRoute.POST(
+          jsonReq("http://localhost/api/tokens", "POST", { label: "x", rotate_token_id: "not-a-uuid" })
+        )
+      ).status
+    ).toBe(400);
+
+    // Path traversal storage_path rejected during deleteReceiptSafe / deleteReceiptBinary
+    const traversalRec = await repo.createReceiptUpload(userA.id, {
+      mime_type: "image/png",
+      file_size_bytes: png.byteLength,
+      original_filename: "trav.png",
+      retention_policy: "keep",
+      bytes: png,
+      status: "extracted",
+      extracted_payload: null,
+    });
+    const storeFile = fs
+      .readdirSync(process.env.LOCAL_DATA_DIR!)
+      .find((f) => f.endsWith(".json"))!;
+    const storePath = path.join(process.env.LOCAL_DATA_DIR!, storeFile);
+    const rawStore = JSON.parse(fs.readFileSync(storePath, "utf8"));
+    const targetRec = rawStore.receipt_uploads.find((r: { id: string }) => r.id === traversalRec.id);
+    targetRec.storage_path = "../../outside.png";
+    fs.writeFileSync(storePath, JSON.stringify(rawStore), "utf8");
+    await expect(repo.deleteReceiptSafe(userA.id, traversalRec.id)).rejects.toThrow();
+    await expect(repo.deleteReceiptBinary(userA.id, traversalRec.id)).rejects.toThrow();
   });
 
   it("preserves create -> list metadata -> revoke token lifecycle and exposes read-only audit logs with void references", async () => {

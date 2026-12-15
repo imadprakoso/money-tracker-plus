@@ -6,7 +6,7 @@ import { detectPossibleDuplicate, filterTransactions } from "@/domain/ledger";
 import { toLocalDate } from "@/domain/dates";
 
 const SplitSchema = z.object({
-  category_id: z.string().nullable(),
+  category_id: z.string().uuid().nullable(),
   amount_minor: z.number().int().positive(),
   description: z.string().max(160).optional(),
 });
@@ -22,11 +22,11 @@ const CreateTransactionSchema = z.object({
   is_expected: z.boolean().optional(),
   is_refund: z.boolean().optional(),
   adjustment_direction: z.enum(["credit", "debit"]).nullable().optional(),
-  account_id: z.string().min(1),
-  destination_account_id: z.string().nullable().optional(),
+  account_id: z.string().uuid(),
+  destination_account_id: z.string().uuid().nullable().optional(),
   amount_minor: z.number().int().positive(),
   currency: z.enum(["IDR", "USD", "SGD", "JPY"]).default("IDR"),
-  category_id: z.string().nullable().optional(),
+  category_id: z.string().uuid().nullable().optional(),
   merchant: z.string().max(160).nullable().optional(),
   description: z.string().max(240).default(""),
   notes: z.string().max(1000).default(""),
@@ -45,7 +45,7 @@ const CreateTransactionSchema = z.object({
     .default("manual"),
   ai_confidence: z.number().min(0).max(1).nullable().optional(),
   ai_field_confidence: z.record(z.string(), z.number()).nullable().optional(),
-  receipt_id: z.string().nullable().optional(),
+  receipt_id: z.string().uuid().nullable().optional(),
   idempotency_key: z.string().max(120).nullable().optional(),
   tags: z.array(z.string().max(40)).optional(),
   splits: z.array(SplitSchema).optional(),

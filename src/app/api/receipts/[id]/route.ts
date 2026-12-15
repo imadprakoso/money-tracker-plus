@@ -32,7 +32,7 @@ export async function GET(
         throw new NotFoundError("Receipt not found or unauthorized");
       }
       return NextResponse.json(
-        { receipt },
+        { receipt: { ...receipt, storage_path: null } },
         { headers: { "Cache-Control": "private, no-store" } }
       );
     }
@@ -100,7 +100,7 @@ export async function PATCH(
     if (!receipt) {
       throw new NotFoundError("Receipt not found");
     }
-    return NextResponse.json({ receipt });
+    return NextResponse.json({ receipt: { ...receipt, storage_path: null } });
   } catch (err) {
     return toErrorResponse(err, 400);
   }

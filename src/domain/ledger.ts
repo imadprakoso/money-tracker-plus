@@ -3,6 +3,7 @@ import type {
   Budget,
   Category,
   SavingsGoal,
+  SavingsGoalStatus,
   Transaction,
 } from "./types";
 import { addDaysToLocalDate, getMonthDateBounds, getPreviousMonthKey } from "./dates";
@@ -307,7 +308,12 @@ function summarizePeriodTotals(
     { category_id: string | null; name: string; color: string; amount: number; count: number }
   >();
 
-  const addCatSpend = (catId: string | null, snapshot: string | null, amt: number) => {
+  const addCatSpend = (
+    catId: string | null,
+    snapshot: string | null,
+    amt: number,
+    countDelta = 1
+  ) => {
     const cat = catId ? categoriesById.get(catId) : undefined;
     const key = catId ?? "__uncategorized__";
     const name = cat?.name ?? snapshot ?? "Uncategorized";
@@ -320,7 +326,7 @@ function summarizePeriodTotals(
       count: 0,
     };
     entry.amount += amt;
-    entry.count += 1;
+    entry.count += countDelta;
     categorySpendMap.set(key, entry);
   };
 
@@ -347,15 +353,15 @@ function summarizePeriodTotals(
     // Drafts NEVER affect posted financial reports
     if (tx.status !== "posted") continue;
 
+    const sign = tx.reverses_transaction_id ? -1 : 1;
+
     // Expected future income is tracked strictly separately from received income
     if (tx.is_expected) {
       if (tx.type === "income") {
-        expectedIncomeMinor += tx.amount_minor;
+        expectedIncomeMinor += sign * tx.amount_minor;
       }
       continue;
     }
-
-    const sign = tx.reverses_transaction_id ? -1 : 1;
 
     if (tx.type === "transfer") {
       // Transfers NEVER count as income or expense
@@ -390,17 +396,18 @@ function summarizePeriodTotals(
           addCatSpend(
             split.category_id,
             split.category_name_snapshot ?? null,
-            sign * split.amount_minor
+            sign * split.amount_minor,
+            sign
           );
         }
       } else {
-        addCatSpend(tx.category_id, tx.category_name_snapshot, sign * tx.amount_minor);
+        addCatSpend(tx.category_id, tx.category_name_snapshot, sign * tx.amount_minor, sign);
       }
     }
   }
 
   const spendingByCategory: CategorySpendingItem[] = Array.from(categorySpendMap.values())
-    .filter((x) => x.amount > 0)
+    .filter((x) => x.amount > 0 && x.count > 0)
     .map((x) => ({
       category_id: x.category_id,
       category_name: x.name,
@@ -575,4 +582,100 @@ export function detectPossibleDuplicate(
   }
 
   return { duplicate: false };
+}
+
+export function validateSavingsGoalTransition(
+  prev: Pick<SavingsGoal, "status" | "is_archived" | "completed_at" | "cancelled_at">,
+  patch: { status?: SavingsGoalStatus; is_archived?: boolean },
+  nowIso: string = new Date().toISOString()
+): {
+  status: SavingsGoalStatus;
+  is_archived: boolean;
+  completed_at: string | null;
+  cancelled_at: string | null;
+} {
+  const currStatus: SavingsGoalStatus = prev.status ?? (prev.is_archived ? "archived" : "active");
+
+  if (patch.status !== undefined && patch.is_archived !== undefined) {
+    if (patch.status === "archived" && patch.is_archived === false) {
+      throw new ValidationError("Status archived tidak konsisten dengan is_archived=false.");
+    }
+    if (patch.status !== "archived" && patch.is_archived === true) {
+      throw new ValidationError("is_archived=true hanya valid bersama status='archived'.");
+    }
+  }
+
+  let nextStatus: SavingsGoalStatus = currStatus;
+  if (patch.status !== undefined) {
+    nextStatus = patch.status;
+  } else if (patch.is_archived === true) {
+    nextStatus = "archived";
+  } else if (patch.is_archived === false && currStatus === "archived") {
+    nextStatus = "active";
+  }
+
+  if (nextStatus !== currStatus) {
+    if (currStatus === "active") {
+      // active -> completed | cancelled | archived are all valid
+    } else if (currStatus === "completed" || currStatus === "cancelled") {
+      if (nextStatus !== "archived") {
+        throw new ConflictError(
+          `Target berstatus ${currStatus} hanya dapat diarsipkan, tidak dapat diubah ke ${nextStatus}.`,
+          "invalid_goal_transition"
+        );
+      }
+    } else if (currStatus === "archived") {
+      if (prev.completed_at || prev.cancelled_at) {
+        throw new ConflictError(
+          "Target yang sudah selesai atau dibatalkan sebelumnya tidak dapat dibuka kembali dari arsip.",
+          "invalid_goal_transition"
+        );
+      }
+      if (nextStatus !== "active") {
+        throw new ConflictError(
+          `Target arsip hanya dapat diaktifkan kembali ke status active.`,
+          "invalid_goal_transition"
+        );
+      }
+    }
+  }
+
+  let nextCompletedAt = prev.completed_at ?? null;
+  let nextCancelledAt = prev.cancelled_at ?? null;
+  if (nextStatus === "completed") {
+    nextCompletedAt = prev.completed_at ?? nowIso;
+    nextCancelledAt = null;
+  } else if (nextStatus === "cancelled") {
+    nextCancelledAt = prev.cancelled_at ?? nowIso;
+    nextCompletedAt = null;
+  }
+
+  return {
+    status: nextStatus,
+    is_archived: nextStatus === "archived",
+    completed_at: nextCompletedAt,
+    cancelled_at: nextCancelledAt,
+  };
+}
+
+export function assertCanDeleteSavingsGoal(
+  goal: Pick<
+    SavingsGoal,
+    "current_saved_minor" | "linked_account_id" | "status" | "is_archived" | "completed_at" | "cancelled_at"
+  >
+): void {
+  const status = goal.status ?? (goal.is_archived ? "archived" : "active");
+  if (
+    goal.current_saved_minor > 0 ||
+    Boolean(goal.linked_account_id) ||
+    status === "completed" ||
+    status === "cancelled" ||
+    Boolean(goal.completed_at) ||
+    Boolean(goal.cancelled_at)
+  ) {
+    throw new ConflictError(
+      "Target tabungan yang sudah memiliki progres, akun tertaut, atau riwayat selesai/batal tidak dapat dihapus permanen. Gunakan arsip.",
+      "goal_in_use"
+    );
+  }
 }

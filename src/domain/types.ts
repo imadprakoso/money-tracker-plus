@@ -202,11 +202,6 @@ export interface ReceiptUpload {
   status: "pending" | "extracted" | "confirmed" | "deleted" | "failed";
   extracted_payload: ReceiptExtractionPayload | null;
   deleted_at: string | null;
-  voided_at?: string | null;
-  voided_by?: string | null;
-  void_reason?: string | null;
-  reversal_transaction_id?: string | null;
-  reverses_transaction_id?: string | null;
   created_at: string;
   updated_at: string;
 }

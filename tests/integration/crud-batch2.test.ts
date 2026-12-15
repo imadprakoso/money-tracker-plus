@@ -267,13 +267,68 @@ describe("Batch 2 Integration: Budgets & Savings Goals CRUD", () => {
     const { goal: archivedGoal } = await archivedRes.json();
     expect(archivedGoal.status).toBe("archived");
     expect(archivedGoal.is_archived).toBe(true);
+    expect(archivedGoal.completed_at).toBeTruthy();
+
+    // Invalid state transitions must be rejected (409 / 400)
+    expect(
+      (
+        await patchGoalRoute(
+          jsonReq(`http://localhost/api/savings-goals/${activeGoal.id}`, "PATCH", { status: "active" }),
+          { params: Promise.resolve({ id: activeGoal.id }) }
+        )
+      ).status
+    ).toBe(409);
+    expect(
+      (
+        await patchGoalRoute(
+          jsonReq(`http://localhost/api/savings-goals/${activeGoal.id}`, "PATCH", { is_archived: false }),
+          { params: Promise.resolve({ id: activeGoal.id }) }
+        )
+      ).status
+    ).toBe(409);
+    expect(
+      (
+        await patchGoalRoute(
+          jsonReq(`http://localhost/api/savings-goals/${activeGoal.id}`, "PATCH", {
+            status: "completed",
+            is_archived: true,
+          }),
+          { params: Promise.resolve({ id: activeGoal.id }) }
+        )
+      ).status
+    ).toBe(400);
+
+    // Even a zero-saved completed->archived goal cannot be deleted once completed_at is recorded
+    const g2Res = await createGoalRoute(
+      jsonReq("http://localhost/api/savings-goals", "POST", {
+        name: "Zero Progress Completed",
+        target_amount_minor: 500_000,
+      })
+    );
+    const { goal: g2 } = await g2Res.json();
+    await patchGoalRoute(
+      jsonReq(`http://localhost/api/savings-goals/${g2.id}`, "PATCH", { status: "completed" }),
+      { params: Promise.resolve({ id: g2.id }) }
+    );
+    await patchGoalRoute(
+      jsonReq(`http://localhost/api/savings-goals/${g2.id}`, "PATCH", { status: "archived" }),
+      { params: Promise.resolve({ id: g2.id }) }
+    );
+    expect(
+      (
+        await deleteGoalRoute(
+          new NextRequest(`http://localhost/api/savings-goals/${g2.id}`, { method: "DELETE" }),
+          { params: Promise.resolve({ id: g2.id }) }
+        )
+      ).status
+    ).toBe(409);
 
     const activeList = await (await listGoalsRoute(new NextRequest("http://localhost/api/savings-goals"))).json();
     expect(activeList.goals.length).toBe(0);
     const allList = await (
       await listGoalsRoute(new NextRequest("http://localhost/api/savings-goals?includeArchived=true"))
     ).json();
-    expect(allList.goals.length).toBe(1);
+    expect(allList.goals.length).toBe(2);
 
     // Cross-user rejected
     loginAs(userB);
@@ -282,6 +337,22 @@ describe("Batch 2 Integration: Budgets & Savings Goals CRUD", () => {
         await getGoalRoute(new NextRequest(`http://localhost/api/savings-goals/${activeGoal.id}`), {
           params: Promise.resolve({ id: activeGoal.id }),
         })
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await patchGoalRoute(
+          jsonReq(`http://localhost/api/savings-goals/${activeGoal.id}`, "PATCH", { name: "Steal" }),
+          { params: Promise.resolve({ id: activeGoal.id }) }
+        )
+      ).status
+    ).toBe(404);
+    expect(
+      (
+        await deleteGoalRoute(
+          new NextRequest(`http://localhost/api/savings-goals/${activeGoal.id}`, { method: "DELETE" }),
+          { params: Promise.resolve({ id: activeGoal.id }) }
+        )
       ).status
     ).toBe(404);
   });

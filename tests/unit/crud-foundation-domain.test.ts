@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  assertCanDeleteSavingsGoal,
   assertCanDeleteTransaction,
   assertCanEditTransaction,
   assertCanPostTransaction,
@@ -8,6 +9,7 @@ import {
   computeAccountBalance,
   computeMonthlyReport,
   filterTransactions,
+  validateSavingsGoalTransition,
 } from "@/domain/ledger";
 import { assertValidUuid, ConflictError, isValidUuid, ValidationError } from "@/domain/errors";
 import type { Account, Category, Transaction } from "@/domain/types";
@@ -202,5 +204,145 @@ describe("CRUD Foundation Domain Rules (Batch 1)", () => {
       "tx-exp",
       "tx-xfer",
     ]);
+  });
+
+  it("nets expected_income_minor, category transaction_count, adjustments, and refunds to zero on reversal", () => {
+    const bca = makeAccount({ id: "acc-bca", opening_balance_minor: 1_000_000 });
+    const catFood: Category = {
+      id: "cat-food",
+      owner_id: bca.owner_id,
+      name: "Food",
+      kind: "expense",
+      parent_id: null,
+      icon: "tag",
+      color: "#ea580c",
+      is_archived: false,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+    };
+
+    const expInc = makeTx({
+      id: "tx-exp-inc",
+      type: "income",
+      is_expected: true,
+      account_id: bca.id,
+      category_id: null,
+      amount_minor: 500_000,
+    });
+    const expIncRev = makeTx({
+      ...expInc,
+      ...buildReversalTransactionInput(expInc, "Batal ekspektasi"),
+      id: "tx-exp-inc-rev",
+    });
+
+    const exp1 = makeTx({
+      id: "tx-food-1",
+      type: "expense",
+      account_id: bca.id,
+      category_id: catFood.id,
+      amount_minor: 40_000,
+    });
+    const exp1Rev = makeTx({
+      ...exp1,
+      ...buildReversalTransactionInput(exp1, "Batal"),
+      id: "tx-food-1-rev",
+    });
+    const exp2 = makeTx({
+      id: "tx-food-2",
+      type: "expense",
+      account_id: bca.id,
+      category_id: catFood.id,
+      amount_minor: 60_000,
+    });
+    const adj = makeTx({
+      id: "tx-adj",
+      type: "adjustment",
+      adjustment_direction: "debit",
+      account_id: bca.id,
+      category_id: null,
+      amount_minor: 15_000,
+      description: "Selisih kas",
+    });
+    const adjRev = makeTx({
+      ...adj,
+      ...buildReversalTransactionInput(adj, "Koreksi ulang"),
+      id: "tx-adj-rev",
+    });
+    const ref = makeTx({
+      id: "tx-ref",
+      type: "expense",
+      is_refund: true,
+      account_id: bca.id,
+      category_id: catFood.id,
+      amount_minor: 20_000,
+    });
+    const refRev = makeTx({
+      ...ref,
+      ...buildReversalTransactionInput(ref, "Refund batal"),
+      id: "tx-ref-rev",
+    });
+
+    const allTxs = [expInc, expIncRev, exp1, exp1Rev, exp2, adj, adjRev, ref, refRev];
+    expect(computeAccountBalance(bca, allTxs)).toBe(940_000);
+
+    const report = computeMonthlyReport({
+      monthKey: "2026-12",
+      accounts: [bca],
+      categories: [catFood],
+      transactions: allTxs,
+      budgets: [],
+      savingsGoals: [],
+    });
+
+    expect(report.expected_income_minor).toBe(0);
+    expect(report.adjustments_net_minor).toBe(0);
+    expect(report.refunds_minor).toBe(0);
+    expect(report.expense_minor).toBe(60_000);
+    expect(report.spending_by_category).toHaveLength(1);
+    expect(report.spending_by_category[0].amount_minor).toBe(60_000);
+    expect(report.spending_by_category[0].transaction_count).toBe(1);
+  });
+
+  it("enforces savings goal lifecycle transitions and delete protection even after archiving completed goals", () => {
+    const activeGoal = {
+      id: "g1",
+      owner_id: "u1",
+      name: "Dana",
+      linked_account_id: null,
+      target_amount_minor: 1_000_000,
+      current_saved_minor: 0,
+      target_date: null,
+      currency: "IDR" as const,
+      status: "active" as const,
+      completed_at: null,
+      cancelled_at: null,
+      is_archived: false,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+    };
+
+    const completed = {
+      ...activeGoal,
+      ...validateSavingsGoalTransition(activeGoal, { status: "completed" }, "2026-12-10T00:00:00Z"),
+    };
+    expect(completed.completed_at).toBe("2026-12-10T00:00:00Z");
+
+    expect(() => validateSavingsGoalTransition(completed, { status: "cancelled" })).toThrow(ConflictError);
+    expect(() => validateSavingsGoalTransition(completed, { status: "active" })).toThrow(ConflictError);
+    expect(() =>
+      validateSavingsGoalTransition(activeGoal, { status: "completed", is_archived: true })
+    ).toThrow(ValidationError);
+
+    const archivedCompleted = {
+      ...completed,
+      ...validateSavingsGoalTransition(completed, { status: "archived" }, "2026-12-11T00:00:00Z"),
+    };
+    expect(archivedCompleted.is_archived).toBe(true);
+    expect(archivedCompleted.completed_at).toBe("2026-12-10T00:00:00Z");
+
+    expect(() => validateSavingsGoalTransition(archivedCompleted, { is_archived: false })).toThrow(
+      ConflictError
+    );
+    expect(() => assertCanDeleteSavingsGoal(archivedCompleted)).toThrow(ConflictError);
   });
 });

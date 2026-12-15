@@ -8,5 +8,7 @@ export async function GET() {
 
   const repo = await getRepository();
   const receipts = await repo.listReceiptUploads(auth.user.id);
-  return NextResponse.json({ receipts });
+  return NextResponse.json({
+    receipts: receipts.map((r) => ({ ...r, storage_path: null })),
+  });
 }
