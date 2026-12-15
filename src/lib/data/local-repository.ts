@@ -15,9 +15,20 @@ import type {
   ReceiptUpload,
   RecurringRule,
   SavingsGoal,
+  SavingsGoalStatus,
   Transaction,
 } from "@/domain/types";
 import { localDateToJakartaNoonIso, toLocalDate } from "@/domain/dates";
+import { ConflictError, NotFoundError, ValidationError } from "@/domain/errors";
+import {
+  assertCanDeleteSavingsGoal,
+  assertCanDeleteTransaction,
+  assertCanEditTransaction,
+  assertCanPostTransaction,
+  assertCanVoidTransaction,
+  buildReversalTransactionInput,
+  validateSavingsGoalTransition,
+} from "@/domain/ledger";
 import { assertIntegerMinor } from "@/domain/money";
 import { ConfigurationError, isDemoAuthEnabled, isProduction } from "@/lib/config";
 import {
@@ -32,6 +43,7 @@ import type {
   CreateTransactionInput,
   LedgerRepository,
   LocalAuthUser,
+  ReceiptWithLink,
   UpdateAccountInput,
   UpdateCategoryInput,
   UpdateTransactionInput,
@@ -147,7 +159,8 @@ export class LocalLedgerRepository implements LedgerRepository {
     actor: string,
     metadata: Record<string, unknown> | null = null,
     beforeState: Record<string, unknown> | null = null,
-    afterState: Record<string, unknown> | null = null
+    afterState: Record<string, unknown> | null = null,
+    reason: string | null = null
   ) {
     store.audit_logs.unshift({
       id: crypto.randomUUID(),
@@ -156,6 +169,7 @@ export class LocalLedgerRepository implements LedgerRepository {
       entity_id: entityId,
       action,
       actor,
+      reason,
       before_state: sanitizeAuditMetadata(beforeState),
       after_state: sanitizeAuditMetadata(afterState),
       metadata: sanitizeAuditMetadata(metadata),
@@ -534,6 +548,24 @@ export class LocalLedgerRepository implements LedgerRepository {
     });
   }
 
+  async getAccountUsageCount(ownerId: string, accountId: string): Promise<number> {
+    const store = this.readStore();
+    return this.computeAccountUsage(store, ownerId, accountId);
+  }
+
+  private computeAccountUsage(store: LocalStoreData, ownerId: string, accountId: string): number {
+    const txRefs = store.transactions.filter(
+      (t) => t.owner_id === ownerId && (t.account_id === accountId || t.destination_account_id === accountId)
+    ).length;
+    const recRefs = store.recurring_rules.filter(
+      (r) => r.owner_id === ownerId && (r.account_id === accountId || r.destination_account_id === accountId)
+    ).length;
+    const goalRefs = store.savings_goals.filter(
+      (g) => g.owner_id === ownerId && g.linked_account_id === accountId
+    ).length;
+    return txRefs + recRefs + goalRefs;
+  }
+
   async updateAccount(
     ownerId: string,
     accountId: string,
@@ -547,25 +579,120 @@ export class LocalLedgerRepository implements LedgerRepository {
       );
       if (idx < 0) return null;
       const prev = store.accounts[idx];
+
+      if (input.is_archived === true && !prev.is_archived) {
+        const activeOthers = store.accounts.filter(
+          (a) => a.owner_id === ownerId && !a.is_archived && a.id !== accountId
+        );
+        if (activeOthers.length === 0) {
+          throw new ConflictError(
+            "Tidak dapat mengarsipkan akun aktif terakhir tanpa akun pengganti.",
+            "last_active_account"
+          );
+        }
+      }
+
+      let nextOpening = prev.opening_balance_minor;
+      const reason = input.opening_balance_reason?.trim() || input.reason?.trim() || null;
+      if (
+        input.opening_balance_minor !== undefined &&
+        input.opening_balance_minor !== prev.opening_balance_minor
+      ) {
+        nextOpening = assertIntegerMinor(input.opening_balance_minor, "opening_balance_minor");
+        if (!reason) {
+          throw new ValidationError(
+            "Perubahan saldo awal wajib menyertakan alasan eksplisit.",
+            "opening_balance_reason_required"
+          );
+        }
+      }
+
+      const patchClean: Partial<Account> = {};
+      if (input.name !== undefined) patchClean.name = input.name.trim();
+      if (input.type !== undefined) patchClean.type = input.type;
+      if (input.institution !== undefined) patchClean.institution = input.institution;
+      if (input.icon !== undefined) patchClean.icon = input.icon;
+      if (input.color !== undefined) patchClean.color = input.color;
+      if (input.is_archived !== undefined) patchClean.is_archived = input.is_archived;
+
       const updated: Account = {
         ...prev,
-        ...input,
+        ...patchClean,
+        opening_balance_minor: nextOpening,
         updated_at: nowIso(),
       };
       store.accounts[idx] = updated;
+
+      const action: AuditLog["action"] =
+        input.is_archived === true && !prev.is_archived
+          ? "archive"
+          : input.is_archived === false && prev.is_archived
+            ? "unarchive"
+            : "edit";
+
       this.appendAudit(
         store,
         ownerId,
         "account",
         accountId,
-        input.is_archived ? "archive" : "edit",
+        action,
         actor,
         input as Record<string, unknown>,
         prev as unknown as Record<string, unknown>,
-        updated as unknown as Record<string, unknown>
+        updated as unknown as Record<string, unknown>,
+        reason
       );
       this.writeStore(store);
       return updated;
+    });
+  }
+
+  async deleteAccount(
+    ownerId: string,
+    accountId: string,
+    actor = ownerId
+  ): Promise<boolean> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.accounts.findIndex(
+        (a) => a.owner_id === ownerId && a.id === accountId
+      );
+      if (idx < 0) return false;
+      const prev = store.accounts[idx];
+
+      if (this.computeAccountUsage(store, ownerId, accountId) > 0) {
+        throw new ConflictError(
+          "Akun yang pernah direferensikan transaksi/aturan/target tidak dapat dihapus permanen. Gunakan arsip.",
+          "account_in_use"
+        );
+      }
+
+      if (!prev.is_archived) {
+        const activeOthers = store.accounts.filter(
+          (a) => a.owner_id === ownerId && !a.is_archived && a.id !== accountId
+        );
+        if (activeOthers.length === 0) {
+          throw new ConflictError(
+            "Tidak dapat menghapus akun aktif terakhir.",
+            "last_active_account"
+          );
+        }
+      }
+
+      store.accounts.splice(idx, 1);
+      this.appendAudit(
+        store,
+        ownerId,
+        "account",
+        accountId,
+        "delete",
+        actor,
+        { name: prev.name },
+        prev as unknown as Record<string, unknown>,
+        null
+      );
+      this.writeStore(store);
+      return true;
     });
   }
 
@@ -574,6 +701,36 @@ export class LocalLedgerRepository implements LedgerRepository {
     return store.categories.filter(
       (c) => c.owner_id === ownerId && (includeArchived || !c.is_archived)
     );
+  }
+
+  async getCategory(ownerId: string, categoryId: string): Promise<Category | null> {
+    const store = this.readStore();
+    return (
+      store.categories.find((c) => c.owner_id === ownerId && c.id === categoryId) ?? null
+    );
+  }
+
+  async getCategoryUsageCount(ownerId: string, categoryId: string): Promise<number> {
+    const store = this.readStore();
+    return this.computeCategoryUsage(store, ownerId, categoryId);
+  }
+
+  private computeCategoryUsage(store: LocalStoreData, ownerId: string, categoryId: string): number {
+    const txRefs = store.transactions.filter(
+      (t) =>
+        t.owner_id === ownerId &&
+        (t.category_id === categoryId || t.splits.some((s) => s.category_id === categoryId))
+    ).length;
+    const budgetRefs = store.budgets.filter(
+      (b) => b.owner_id === ownerId && b.category_id === categoryId
+    ).length;
+    const recRefs = store.recurring_rules.filter(
+      (r) => r.owner_id === ownerId && r.category_id === categoryId
+    ).length;
+    const childRefs = store.categories.filter(
+      (c) => c.owner_id === ownerId && c.parent_id === categoryId
+    ).length;
+    return txRefs + budgetRefs + recRefs + childRefs;
   }
 
   async createCategory(
@@ -587,7 +744,7 @@ export class LocalLedgerRepository implements LedgerRepository {
         const parentOwned = store.categories.some(
           (c) => c.id === input.parent_id && c.owner_id === ownerId
         );
-        if (!parentOwned) throw new Error("Parent category not found");
+        if (!parentOwned) throw new ValidationError("Parent category not found");
       }
       const ts = nowIso();
       const cat: Category = {
@@ -632,25 +789,98 @@ export class LocalLedgerRepository implements LedgerRepository {
       );
       if (idx < 0) return null;
       const prev = store.categories[idx];
+
+      if (input.parent_id === categoryId) {
+        throw new ValidationError("Kategori tidak dapat menjadi parent dirinya sendiri.");
+      }
+      if (input.parent_id) {
+        const parentOwned = store.categories.some(
+          (c) => c.id === input.parent_id && c.owner_id === ownerId
+        );
+        if (!parentOwned) {
+          throw new ValidationError("Kategori induk tidak ditemukan.");
+        }
+      }
+      if (input.kind && input.kind !== prev.kind) {
+        if (this.computeCategoryUsage(store, ownerId, categoryId) > 0) {
+          throw new ConflictError(
+            "Jenis kategori yang sudah dipakai transaksi/budget tidak dapat diubah karena dapat merusak histori.",
+            "category_kind_locked"
+          );
+        }
+      }
+
+      const patchClean: Partial<Category> = {};
+      if (input.name !== undefined) patchClean.name = input.name.trim();
+      if (input.kind !== undefined) patchClean.kind = input.kind;
+      if (input.parent_id !== undefined) patchClean.parent_id = input.parent_id;
+      if (input.icon !== undefined) patchClean.icon = input.icon;
+      if (input.color !== undefined) patchClean.color = input.color;
+      if (input.is_archived !== undefined) patchClean.is_archived = input.is_archived;
+
       const updated: Category = {
         ...prev,
-        ...input,
+        ...patchClean,
         updated_at: nowIso(),
       };
       store.categories[idx] = updated;
+      const action: AuditLog["action"] =
+        input.is_archived === true && !prev.is_archived
+          ? "archive"
+          : input.is_archived === false && prev.is_archived
+            ? "unarchive"
+            : "edit";
       this.appendAudit(
         store,
         ownerId,
         "category",
         categoryId,
-        input.is_archived ? "archive" : "edit",
+        action,
         actor,
         input as Record<string, unknown>,
         prev as unknown as Record<string, unknown>,
-        updated as unknown as Record<string, unknown>
+        updated as unknown as Record<string, unknown>,
+        input.reason?.trim() || null
       );
       this.writeStore(store);
       return updated;
+    });
+  }
+
+  async deleteCategory(
+    ownerId: string,
+    categoryId: string,
+    actor = ownerId
+  ): Promise<boolean> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.categories.findIndex(
+        (c) => c.owner_id === ownerId && c.id === categoryId
+      );
+      if (idx < 0) return false;
+      const prev = store.categories[idx];
+
+      if (this.computeCategoryUsage(store, ownerId, categoryId) > 0) {
+        throw new ConflictError(
+          "Kategori yang sudah direferensikan tidak dapat dihapus permanen. Gunakan arsip.",
+          "category_in_use"
+        );
+      }
+
+      store.categories.splice(idx, 1);
+      this.appendAudit(
+        store,
+        ownerId,
+        "category",
+        categoryId,
+        "delete",
+        actor,
+        { name: prev.name },
+        prev as unknown as Record<string, unknown>,
+        null
+      );
+      this.writeStore(store);
+      return true;
     });
   }
 
@@ -835,6 +1065,14 @@ export class LocalLedgerRepository implements LedgerRepository {
     input: UpdateTransactionInput,
     actor = ownerId
   ): Promise<Transaction | null> {
+    const isSimplePost =
+      input.status === "posted" &&
+      Object.keys(input).every((k) => k === "status" || (input as Record<string, unknown>)[k] === undefined);
+
+    if (isSimplePost) {
+      return this.postDraft(ownerId, txId, actor);
+    }
+
     return this.withLock(() => {
       const store = this.readStore();
       const idx = store.transactions.findIndex(
@@ -842,6 +1080,8 @@ export class LocalLedgerRepository implements LedgerRepository {
       );
       if (idx < 0) return null;
       const prev = store.transactions[idx];
+
+      assertCanEditTransaction(prev);
 
       const nextType = input.type ?? prev.type;
       const nextDesc = input.description !== undefined ? input.description : prev.description;
@@ -989,6 +1229,7 @@ export class LocalLedgerRepository implements LedgerRepository {
       );
       if (idx < 0) return null;
       const prev = store.transactions[idx];
+      assertCanPostTransaction(prev);
       // Idempotent guard: already posted -> return unchanged without extra audit write
       if (prev.status === "posted") {
         return prev;
@@ -1015,6 +1256,97 @@ export class LocalLedgerRepository implements LedgerRepository {
     });
   }
 
+  async voidTransaction(
+    ownerId: string,
+    txId: string,
+    reason: string,
+    actor = ownerId
+  ): Promise<{ original: Transaction; reversal: Transaction }> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.transactions.findIndex(
+        (t) => t.owner_id === ownerId && t.id === txId && !t.deleted_at
+      );
+      if (idx < 0) {
+        throw new NotFoundError("Transaksi tidak ditemukan.");
+      }
+      const prev = store.transactions[idx];
+      const cleanReason = assertCanVoidTransaction(prev, reason);
+
+      const ts = nowIso();
+      const revId = crypto.randomUUID();
+      const revSpec = buildReversalTransactionInput(prev, cleanReason);
+
+      const reversal: Transaction = {
+        ...prev,
+        ...revSpec,
+        id: revId,
+        voided_at: null,
+        voided_by: null,
+        void_reason: null,
+        reversal_transaction_id: null,
+        reverses_transaction_id: prev.id,
+        idempotency_key: null,
+        external_id: null,
+        deleted_at: null,
+        splits: prev.splits.map((s) => ({
+          ...s,
+          id: crypto.randomUUID(),
+          transaction_id: revId,
+        })),
+        created_at: ts,
+        updated_at: ts,
+      };
+
+      const originalUpdated: Transaction = {
+        ...prev,
+        voided_at: ts,
+        voided_by: actor,
+        void_reason: cleanReason,
+        reversal_transaction_id: revId,
+        updated_at: ts,
+      };
+
+      store.transactions[idx] = originalUpdated;
+      store.transactions.push(reversal);
+
+      this.appendAudit(
+        store,
+        ownerId,
+        "transaction",
+        prev.id,
+        "void",
+        actor,
+        {
+          original_transaction_id: prev.id,
+          reversal_transaction_id: revId,
+          void_reason: cleanReason,
+        },
+        prev as unknown as Record<string, unknown>,
+        originalUpdated as unknown as Record<string, unknown>,
+        cleanReason
+      );
+      this.appendAudit(
+        store,
+        ownerId,
+        "transaction",
+        revId,
+        "post",
+        actor,
+        {
+          reverses_transaction_id: prev.id,
+          void_reason: cleanReason,
+        },
+        null,
+        reversal as unknown as Record<string, unknown>,
+        cleanReason
+      );
+
+      this.writeStore(store);
+      return { original: originalUpdated, reversal };
+    });
+  }
+
   async softDeleteTransaction(
     ownerId: string,
     txId: string,
@@ -1027,12 +1359,45 @@ export class LocalLedgerRepository implements LedgerRepository {
       );
       if (idx < 0) return false;
       const prev = store.transactions[idx];
+      assertCanDeleteTransaction(prev);
+
+      const ts = nowIso();
+      const linkedReceiptId = prev.receipt_id;
       const updated: Transaction = {
         ...prev,
-        deleted_at: nowIso(),
-        updated_at: nowIso(),
+        receipt_id: null,
+        deleted_at: ts,
+        updated_at: ts,
       };
       store.transactions[idx] = updated;
+
+      if (linkedReceiptId) {
+        const stillReferenced = store.transactions.some(
+          (t) => t.owner_id === ownerId && t.id !== txId && !t.deleted_at && t.receipt_id === linkedReceiptId
+        );
+        if (!stillReferenced) {
+          const recIdx = store.receipt_uploads.findIndex(
+            (r) => r.owner_id === ownerId && r.id === linkedReceiptId
+          );
+          if (recIdx >= 0) {
+            const rec = store.receipt_uploads[recIdx];
+            if (rec.storage_path) {
+              const resolved = this.resolveSafeReceiptPath(ownerId, rec.storage_path);
+              if (fs.existsSync(resolved)) {
+                fs.unlinkSync(resolved);
+              }
+            }
+            store.receipt_uploads[recIdx] = {
+              ...rec,
+              storage_path: null,
+              status: "deleted",
+              deleted_at: ts,
+              updated_at: ts,
+            };
+          }
+        }
+      }
+
       this.appendAudit(
         store,
         ownerId,
@@ -1040,7 +1405,7 @@ export class LocalLedgerRepository implements LedgerRepository {
         txId,
         "delete",
         actor,
-        null,
+        { status: "draft", receipt_unlinked: Boolean(linkedReceiptId) },
         prev as unknown as Record<string, unknown>,
         updated as unknown as Record<string, unknown>
       );
@@ -1056,6 +1421,11 @@ export class LocalLedgerRepository implements LedgerRepository {
     );
   }
 
+  async getBudget(ownerId: string, budgetId: string): Promise<Budget | null> {
+    const store = this.readStore();
+    return store.budgets.find((b) => b.owner_id === ownerId && b.id === budgetId) ?? null;
+  }
+
   async upsertBudget(
     ownerId: string,
     input: { category_id: string; month_key: string; amount_minor: number }
@@ -1065,8 +1435,9 @@ export class LocalLedgerRepository implements LedgerRepository {
       const cat = store.categories.find(
         (c) => c.id === input.category_id && c.owner_id === ownerId
       );
-      if (!cat) throw new Error("Category not found or unauthorized");
+      if (!cat) throw new ValidationError("Category not found or unauthorized");
       const amt = assertIntegerMinor(input.amount_minor, "amount_minor");
+      if (amt <= 0) throw new ValidationError("amount_minor must be > 0");
       const ts = nowIso();
       const idx = store.budgets.findIndex(
         (b) =>
@@ -1075,13 +1446,26 @@ export class LocalLedgerRepository implements LedgerRepository {
           b.month_key === input.month_key
       );
       if (idx >= 0) {
-        store.budgets[idx] = {
-          ...store.budgets[idx],
+        const prev = store.budgets[idx];
+        const updated: Budget = {
+          ...prev,
           amount_minor: amt,
           updated_at: ts,
         };
+        store.budgets[idx] = updated;
+        this.appendAudit(
+          store,
+          ownerId,
+          "budget",
+          updated.id,
+          "edit",
+          ownerId,
+          { month_key: updated.month_key, category_id: updated.category_id },
+          prev as unknown as Record<string, unknown>,
+          updated as unknown as Record<string, unknown>
+        );
         this.writeStore(store);
-        return store.budgets[idx];
+        return updated;
       }
       const created: Budget = {
         id: crypto.randomUUID(),
@@ -1094,8 +1478,76 @@ export class LocalLedgerRepository implements LedgerRepository {
         updated_at: ts,
       };
       store.budgets.push(created);
+      this.appendAudit(
+        store,
+        ownerId,
+        "budget",
+        created.id,
+        "create",
+        ownerId,
+        { month_key: created.month_key, category_id: created.category_id },
+        null,
+        created as unknown as Record<string, unknown>
+      );
       this.writeStore(store);
       return created;
+    });
+  }
+
+  async updateBudget(
+    ownerId: string,
+    budgetId: string,
+    amountMinor: number
+  ): Promise<Budget | null> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.budgets.findIndex((b) => b.owner_id === ownerId && b.id === budgetId);
+      if (idx < 0) return null;
+      const amt = assertIntegerMinor(amountMinor, "amount_minor");
+      if (amt <= 0) throw new ValidationError("amount_minor must be > 0");
+      const prev = store.budgets[idx];
+      const updated: Budget = {
+        ...prev,
+        amount_minor: amt,
+        updated_at: nowIso(),
+      };
+      store.budgets[idx] = updated;
+      this.appendAudit(
+        store,
+        ownerId,
+        "budget",
+        budgetId,
+        "edit",
+        ownerId,
+        { month_key: updated.month_key },
+        prev as unknown as Record<string, unknown>,
+        updated as unknown as Record<string, unknown>
+      );
+      this.writeStore(store);
+      return updated;
+    });
+  }
+
+  async deleteBudget(ownerId: string, budgetId: string): Promise<boolean> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.budgets.findIndex((b) => b.owner_id === ownerId && b.id === budgetId);
+      if (idx < 0) return false;
+      const prev = store.budgets[idx];
+      store.budgets.splice(idx, 1);
+      this.appendAudit(
+        store,
+        ownerId,
+        "budget",
+        budgetId,
+        "delete",
+        ownerId,
+        { month_key: prev.month_key, category_id: prev.category_id },
+        prev as unknown as Record<string, unknown>,
+        null
+      );
+      this.writeStore(store);
+      return true;
     });
   }
 
@@ -1104,9 +1556,16 @@ export class LocalLedgerRepository implements LedgerRepository {
     includeArchived = false
   ): Promise<SavingsGoal[]> {
     const store = this.readStore();
-    return store.savings_goals.filter(
-      (g) => g.owner_id === ownerId && (includeArchived || !g.is_archived)
-    );
+    return store.savings_goals
+      .filter((g) => g.owner_id === ownerId && (includeArchived || !g.is_archived))
+      .map((g) => ({ ...g, status: g.status ?? (g.is_archived ? "archived" : "active") }));
+  }
+
+  async getSavingsGoal(ownerId: string, goalId: string): Promise<SavingsGoal | null> {
+    const store = this.readStore();
+    const g = store.savings_goals.find((x) => x.owner_id === ownerId && x.id === goalId);
+    if (!g) return null;
+    return { ...g, status: g.status ?? (g.is_archived ? "archived" : "active") };
   }
 
   async createSavingsGoal(
@@ -1125,7 +1584,7 @@ export class LocalLedgerRepository implements LedgerRepository {
         const acc = store.accounts.find(
           (a) => a.id === input.linked_account_id && a.owner_id === ownerId
         );
-        if (!acc) throw new Error("Linked account not found");
+        if (!acc) throw new ValidationError("Linked account not found");
       }
       const ts = nowIso();
       const goal: SavingsGoal = {
@@ -1143,11 +1602,25 @@ export class LocalLedgerRepository implements LedgerRepository {
         ),
         target_date: input.target_date ?? null,
         currency: "IDR",
+        status: "active",
+        completed_at: null,
+        cancelled_at: null,
         is_archived: false,
         created_at: ts,
         updated_at: ts,
       };
       store.savings_goals.push(goal);
+      this.appendAudit(
+        store,
+        ownerId,
+        "savings_goal",
+        goal.id,
+        "create",
+        ownerId,
+        { name: goal.name },
+        null,
+        goal as unknown as Record<string, unknown>
+      );
       this.writeStore(store);
       return goal;
     });
@@ -1157,8 +1630,11 @@ export class LocalLedgerRepository implements LedgerRepository {
     ownerId: string,
     goalId: string,
     patch: Partial<
-      Pick<SavingsGoal, "name" | "target_amount_minor" | "current_saved_minor" | "is_archived">
-    >
+      Pick<
+        SavingsGoal,
+        "name" | "target_amount_minor" | "current_saved_minor" | "linked_account_id" | "target_date" | "status" | "is_archived"
+      >
+    > & { status?: SavingsGoalStatus }
   ): Promise<SavingsGoal | null> {
     return this.withLock(() => {
       const store = this.readStore();
@@ -1166,13 +1642,81 @@ export class LocalLedgerRepository implements LedgerRepository {
         (g) => g.owner_id === ownerId && g.id === goalId
       );
       if (idx < 0) return null;
-      store.savings_goals[idx] = {
-        ...store.savings_goals[idx],
+      const prev = store.savings_goals[idx];
+      if (patch.linked_account_id) {
+        const acc = store.accounts.find(
+          (a) => a.id === patch.linked_account_id && a.owner_id === ownerId
+        );
+        if (!acc) throw new ValidationError("Linked account not found or unauthorized");
+      }
+
+      const ts = nowIso();
+      const transition = validateSavingsGoalTransition(prev, patch, ts);
+
+      const updated: SavingsGoal = {
+        ...prev,
         ...patch,
-        updated_at: nowIso(),
+        name: patch.name !== undefined ? patch.name.trim() : prev.name,
+        target_amount_minor:
+          patch.target_amount_minor !== undefined
+            ? assertIntegerMinor(patch.target_amount_minor, "target_amount_minor")
+            : prev.target_amount_minor,
+        current_saved_minor:
+          patch.current_saved_minor !== undefined
+            ? assertIntegerMinor(patch.current_saved_minor, "current_saved_minor")
+            : prev.current_saved_minor,
+        status: transition.status,
+        is_archived: transition.is_archived,
+        completed_at: transition.completed_at,
+        cancelled_at: transition.cancelled_at,
+        updated_at: ts,
       };
+      store.savings_goals[idx] = updated;
+      const action: AuditLog["action"] =
+        updated.is_archived && !prev.is_archived
+          ? "archive"
+          : !updated.is_archived && prev.is_archived
+            ? "unarchive"
+            : "edit";
+      this.appendAudit(
+        store,
+        ownerId,
+        "savings_goal",
+        goalId,
+        action,
+        ownerId,
+        { status: updated.status },
+        prev as unknown as Record<string, unknown>,
+        updated as unknown as Record<string, unknown>
+      );
       this.writeStore(store);
-      return store.savings_goals[idx];
+      return updated;
+    });
+  }
+
+  async deleteSavingsGoal(ownerId: string, goalId: string): Promise<boolean> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.savings_goals.findIndex(
+        (g) => g.owner_id === ownerId && g.id === goalId
+      );
+      if (idx < 0) return false;
+      const prev = store.savings_goals[idx];
+      assertCanDeleteSavingsGoal(prev);
+      store.savings_goals.splice(idx, 1);
+      this.appendAudit(
+        store,
+        ownerId,
+        "savings_goal",
+        goalId,
+        "delete",
+        ownerId,
+        { name: prev.name },
+        prev as unknown as Record<string, unknown>,
+        null
+      );
+      this.writeStore(store);
+      return true;
     });
   }
 
@@ -1244,6 +1788,23 @@ export class LocalLedgerRepository implements LedgerRepository {
     });
   }
 
+  async listReceiptUploads(ownerId: string): Promise<ReceiptWithLink[]> {
+    const store = this.readStore();
+    return store.receipt_uploads
+      .filter((r) => r.owner_id === ownerId && !r.deleted_at)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .map((r) => {
+        const linked = store.transactions.find(
+          (t) => t.owner_id === ownerId && !t.deleted_at && t.receipt_id === r.id
+        );
+        return {
+          ...r,
+          linked_transaction_id: linked?.id ?? null,
+          linked_transaction_status: linked?.status ?? null,
+        };
+      });
+  }
+
   async getReceiptUpload(
     ownerId: string,
     receiptId: string
@@ -1254,6 +1815,64 @@ export class LocalLedgerRepository implements LedgerRepository {
         (r) => r.owner_id === ownerId && r.id === receiptId
       ) ?? null
     );
+  }
+
+  async getReceiptWithLink(
+    ownerId: string,
+    receiptId: string
+  ): Promise<ReceiptWithLink | null> {
+    const store = this.readStore();
+    const rec = store.receipt_uploads.find(
+      (r) => r.owner_id === ownerId && r.id === receiptId
+    );
+    if (!rec) return null;
+    const linked = store.transactions.find(
+      (t) => t.owner_id === ownerId && !t.deleted_at && t.receipt_id === rec.id
+    );
+    return {
+      ...rec,
+      linked_transaction_id: linked?.id ?? null,
+      linked_transaction_status: linked?.status ?? null,
+    };
+  }
+
+  async updateReceiptMetadata(
+    ownerId: string,
+    receiptId: string,
+    patch: { original_filename?: string; retention_policy?: ReceiptRetentionPolicy }
+  ): Promise<ReceiptUpload | null> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.receipt_uploads.findIndex(
+        (r) => r.owner_id === ownerId && r.id === receiptId && !r.deleted_at
+      );
+      if (idx < 0) return null;
+      const prev = store.receipt_uploads[idx];
+      const updated: ReceiptUpload = {
+        ...prev,
+        ...(patch.original_filename !== undefined
+          ? { original_filename: patch.original_filename.trim() }
+          : {}),
+        ...(patch.retention_policy !== undefined
+          ? { retention_policy: patch.retention_policy }
+          : {}),
+        updated_at: nowIso(),
+      };
+      store.receipt_uploads[idx] = updated;
+      this.appendAudit(
+        store,
+        ownerId,
+        "receipt",
+        receiptId,
+        "edit",
+        ownerId,
+        patch as Record<string, unknown>,
+        prev as unknown as Record<string, unknown>,
+        updated as unknown as Record<string, unknown>
+      );
+      this.writeStore(store);
+      return updated;
+    });
   }
 
   async createSignedReceiptUrl(
@@ -1274,14 +1893,26 @@ export class LocalLedgerRepository implements LedgerRepository {
     };
   }
 
+  private resolveSafeReceiptPath(ownerId: string, storagePath: string): string {
+    if (storagePath.includes("\0") || storagePath.startsWith("/") || storagePath.includes("..")) {
+      throw new ValidationError("Invalid receipt storage path.", "invalid_storage_path");
+    }
+    const ownerBase = path.resolve(this.receiptsDir, ownerId);
+    const resolved = path.resolve(this.receiptsDir, storagePath);
+    if (!resolved.startsWith(ownerBase + path.sep)) {
+      throw new ValidationError("Invalid receipt storage path.", "invalid_storage_path");
+    }
+    return resolved;
+  }
+
   async readReceiptBytes(
     ownerId: string,
     receiptId: string
   ): Promise<{ bytes: Uint8Array; mimeType: string } | null> {
     const receipt = await this.getReceiptUpload(ownerId, receiptId);
     if (!receipt || !receipt.storage_path || receipt.deleted_at) return null;
-    const resolved = path.resolve(this.receiptsDir, receipt.storage_path);
     const ownerBase = path.resolve(this.receiptsDir, ownerId);
+    const resolved = path.resolve(this.receiptsDir, receipt.storage_path);
     if (!resolved.startsWith(ownerBase + path.sep)) {
       return null;
     }
@@ -1305,7 +1936,7 @@ export class LocalLedgerRepository implements LedgerRepository {
       if (idx < 0) return false;
       const receipt = store.receipt_uploads[idx];
       if (receipt.storage_path) {
-        const resolved = path.resolve(this.receiptsDir, receipt.storage_path);
+        const resolved = this.resolveSafeReceiptPath(ownerId, receipt.storage_path);
         if (fs.existsSync(resolved)) {
           fs.unlinkSync(resolved);
         }
@@ -1320,6 +1951,63 @@ export class LocalLedgerRepository implements LedgerRepository {
       this.appendAudit(store, ownerId, "receipt", receiptId, "delete", ownerId, {
         status,
       });
+      this.writeStore(store);
+      return true;
+    });
+  }
+
+  async deleteReceiptSafe(ownerId: string, receiptId: string): Promise<boolean> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.receipt_uploads.findIndex(
+        (r) => r.owner_id === ownerId && r.id === receiptId
+      );
+      if (idx < 0) return false;
+      const receipt = store.receipt_uploads[idx];
+
+      const linkedPosted = store.transactions.some(
+        (t) =>
+          t.owner_id === ownerId &&
+          !t.deleted_at &&
+          t.receipt_id === receiptId &&
+          t.status === "posted"
+      );
+      if (linkedPosted) {
+        throw new ConflictError(
+          "Struk terhubung ke transaksi posted dan tidak dapat dihapus.",
+          "receipt_linked_to_posted"
+        );
+      }
+
+      const ts = nowIso();
+      let unlinkedDraftCount = 0;
+      store.transactions = store.transactions.map((t) => {
+        if (t.owner_id === ownerId && !t.deleted_at && t.receipt_id === receiptId && t.status === "draft") {
+          unlinkedDraftCount += 1;
+          return { ...t, receipt_id: null, updated_at: ts };
+        }
+        return t;
+      });
+
+      if (receipt.storage_path) {
+        const resolved = this.resolveSafeReceiptPath(ownerId, receipt.storage_path);
+        if (fs.existsSync(resolved)) {
+          fs.unlinkSync(resolved);
+        }
+      }
+
+      store.receipt_uploads.splice(idx, 1);
+      this.appendAudit(
+        store,
+        ownerId,
+        "receipt",
+        receiptId,
+        "delete",
+        ownerId,
+        { unlinked_drafts: unlinkedDraftCount, storage_removed: Boolean(receipt.storage_path) },
+        receipt as unknown as Record<string, unknown>,
+        null
+      );
       this.writeStore(store);
       return true;
     });
@@ -1480,10 +2168,19 @@ export class LocalLedgerRepository implements LedgerRepository {
     });
   }
 
-  async listAuditLogs(ownerId: string, limit = 50): Promise<AuditLog[]> {
+  async listAuditLogs(
+    ownerId: string,
+    limit = 50,
+    filters?: { entityType?: string; entityId?: string }
+  ): Promise<AuditLog[]> {
     const store = this.readStore();
     return store.audit_logs
-      .filter((l) => l.owner_id === ownerId)
+      .filter((l) => {
+        if (l.owner_id !== ownerId) return false;
+        if (filters?.entityType && l.entity_type !== filters.entityType) return false;
+        if (filters?.entityId && l.entity_id !== filters.entityId) return false;
+        return true;
+      })
       .slice(0, limit)
       .map((l) => Object.freeze({ ...l }));
   }

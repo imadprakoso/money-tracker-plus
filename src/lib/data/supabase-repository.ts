@@ -14,9 +14,19 @@ import type {
   ReceiptUpload,
   RecurringRule,
   SavingsGoal,
+  SavingsGoalStatus,
   Transaction,
 } from "@/domain/types";
 import { localDateToJakartaNoonIso } from "@/domain/dates";
+import { assertValidUuid, ConflictError, NotFoundError, ValidationError } from "@/domain/errors";
+import {
+  assertCanDeleteSavingsGoal,
+  assertCanDeleteTransaction,
+  assertCanEditTransaction,
+  assertCanPostTransaction,
+  assertCanVoidTransaction,
+  validateSavingsGoalTransition,
+} from "@/domain/ledger";
 import { assertIntegerMinor } from "@/domain/money";
 import { MAX_SIGNED_URL_TTL_SECONDS } from "@/lib/security";
 import type {
@@ -24,6 +34,7 @@ import type {
   CreateCategoryInput,
   CreateTransactionInput,
   LedgerRepository,
+  ReceiptWithLink,
   UpdateAccountInput,
   UpdateCategoryInput,
   UpdateTransactionInput,
@@ -182,14 +193,89 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     } as Account;
   }
 
+  async getAccountUsageCount(ownerId: string, accountId: string): Promise<number> {
+    const validAccId = assertValidUuid(accountId, "account_id");
+    const [txRes, recRes, goalRes] = await Promise.all([
+      this.client
+        .from("transactions")
+        .select("id", { count: "exact", head: true })
+        .eq("owner_id", ownerId)
+        .or(`account_id.eq.${validAccId},destination_account_id.eq.${validAccId}`),
+      this.client
+        .from("recurring_rules")
+        .select("id", { count: "exact", head: true })
+        .eq("owner_id", ownerId)
+        .or(`account_id.eq.${validAccId},destination_account_id.eq.${validAccId}`),
+      this.client
+        .from("savings_goals")
+        .select("id", { count: "exact", head: true })
+        .eq("owner_id", ownerId)
+        .eq("linked_account_id", validAccId),
+    ]);
+    if (txRes.error || recRes.error || goalRes.error) {
+      throw new Error(txRes.error?.message || recRes.error?.message || goalRes.error?.message || "Usage query failed");
+    }
+    return (txRes.count ?? 0) + (recRes.count ?? 0) + (goalRes.count ?? 0);
+  }
+
   async updateAccount(
     ownerId: string,
     accountId: string,
     input: UpdateAccountInput
   ): Promise<Account | null> {
+    const prev = await this.getAccount(ownerId, accountId);
+    if (!prev) return null;
+
+    if (input.is_archived === true && !prev.is_archived) {
+      const { count } = await this.client
+        .from("accounts")
+        .select("id", { count: "exact", head: true })
+        .eq("owner_id", ownerId)
+        .eq("is_archived", false)
+        .neq("id", accountId);
+      if ((count ?? 0) === 0) {
+        throw new ConflictError(
+          "Tidak dapat mengarsipkan akun aktif terakhir tanpa akun pengganti.",
+          "last_active_account"
+        );
+      }
+    }
+
+    if (
+      input.opening_balance_minor !== undefined &&
+      input.opening_balance_minor !== prev.opening_balance_minor
+    ) {
+      const nextOpening = assertIntegerMinor(input.opening_balance_minor, "opening_balance_minor");
+      const reason = (input.opening_balance_reason ?? input.reason ?? "").trim();
+      if (!reason) {
+        throw new ValidationError(
+          "Perubahan saldo awal wajib menyertakan alasan eksplisit.",
+          "opening_balance_reason_required"
+        );
+      }
+      const { error: adjErr } = await this.client.rpc("adjust_account_opening_balance", {
+        p_account_id: accountId,
+        p_new_opening_balance_minor: nextOpening,
+        p_reason: reason,
+      });
+      if (adjErr) throw new Error(adjErr.message);
+    }
+
+    const patch: Record<string, unknown> = {};
+    if (input.name !== undefined) patch.name = input.name.trim();
+    if (input.type !== undefined) patch.type = input.type;
+    if (input.institution !== undefined) patch.institution = input.institution;
+    if (input.icon !== undefined) patch.icon = input.icon;
+    if (input.color !== undefined) patch.color = input.color;
+    if (input.is_archived !== undefined) patch.is_archived = input.is_archived;
+
+    if (Object.keys(patch).length === 0) {
+      return this.getAccount(ownerId, accountId);
+    }
+
     const { data, error } = await this.client
       .from("accounts")
-      .update(input)
+      .update(patch)
       .eq("owner_id", ownerId)
       .eq("id", accountId)
       .select("*")
@@ -202,6 +288,44 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     } as Account;
   }
 
+  async deleteAccount(ownerId: string, accountId: string): Promise<boolean> {
+    const prev = await this.getAccount(ownerId, accountId);
+    if (!prev) return false;
+
+    const usage = await this.getAccountUsageCount(ownerId, accountId);
+    if (usage > 0) {
+      throw new ConflictError(
+        "Akun yang pernah direferensikan transaksi/aturan/target tidak dapat dihapus permanen. Gunakan arsip.",
+        "account_in_use"
+      );
+    }
+
+    if (!prev.is_archived) {
+      const { count } = await this.client
+        .from("accounts")
+        .select("id", { count: "exact", head: true })
+        .eq("owner_id", ownerId)
+        .eq("is_archived", false)
+        .neq("id", accountId);
+      if ((count ?? 0) === 0) {
+        throw new ConflictError(
+          "Tidak dapat menghapus akun aktif terakhir.",
+          "last_active_account"
+        );
+      }
+    }
+
+    const { error } = await this.client
+      .from("accounts")
+      .delete()
+      .eq("owner_id", ownerId)
+      .eq("id", accountId);
+    if (error) {
+      throw new ConflictError(error.message, "account_delete_blocked");
+    }
+    return true;
+  }
+
   async listCategories(ownerId: string, includeArchived = true): Promise<Category[]> {
     let q = this.client.from("categories").select("*").eq("owner_id", ownerId);
     if (!includeArchived) q = q.eq("is_archived", false);
@@ -210,7 +334,71 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     return (data ?? []) as Category[];
   }
 
+  async getCategory(ownerId: string, categoryId: string): Promise<Category | null> {
+    const { data } = await this.client
+      .from("categories")
+      .select("*")
+      .eq("owner_id", ownerId)
+      .eq("id", categoryId)
+      .maybeSingle();
+    return (data as Category) ?? null;
+  }
+
+  async getCategoryUsageCount(ownerId: string, categoryId: string): Promise<number> {
+    const validCatId = assertValidUuid(categoryId, "category_id");
+    const [txRes, splitRes, budgetRes, recRes, childRes] = await Promise.all([
+      this.client
+        .from("transactions")
+        .select("id", { count: "exact", head: true })
+        .eq("owner_id", ownerId)
+        .eq("category_id", validCatId),
+      this.client
+        .from("transaction_splits")
+        .select("id", { count: "exact", head: true })
+        .eq("owner_id", ownerId)
+        .eq("category_id", validCatId),
+      this.client
+        .from("budgets")
+        .select("id", { count: "exact", head: true })
+        .eq("owner_id", ownerId)
+        .eq("category_id", validCatId),
+      this.client
+        .from("recurring_rules")
+        .select("id", { count: "exact", head: true })
+        .eq("owner_id", ownerId)
+        .eq("category_id", validCatId),
+      this.client
+        .from("categories")
+        .select("id", { count: "exact", head: true })
+        .eq("owner_id", ownerId)
+        .eq("parent_id", validCatId),
+    ]);
+    if (txRes.error || splitRes.error || budgetRes.error || recRes.error || childRes.error) {
+      throw new Error(
+        txRes.error?.message ||
+          splitRes.error?.message ||
+          budgetRes.error?.message ||
+          recRes.error?.message ||
+          childRes.error?.message ||
+          "Category usage query failed"
+      );
+    }
+    return (
+      (txRes.count ?? 0) +
+      (splitRes.count ?? 0) +
+      (budgetRes.count ?? 0) +
+      (recRes.count ?? 0) +
+      (childRes.count ?? 0)
+    );
+  }
+
   async createCategory(ownerId: string, input: CreateCategoryInput): Promise<Category> {
+    if (input.parent_id) {
+      const parentCat = await this.getCategory(ownerId, input.parent_id);
+      if (!parentCat) {
+        throw new ValidationError("Parent category not found");
+      }
+    }
     const { data, error } = await this.client
       .from("categories")
       .insert({
@@ -232,15 +420,70 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     categoryId: string,
     input: UpdateCategoryInput
   ): Promise<Category | null> {
+    const prev = await this.getCategory(ownerId, categoryId);
+    if (!prev) return null;
+
+    if (input.parent_id === categoryId) {
+      throw new ValidationError("Kategori tidak dapat menjadi parent dirinya sendiri.");
+    }
+    if (input.parent_id) {
+      const parentCat = await this.getCategory(ownerId, input.parent_id);
+      if (!parentCat) {
+        throw new ValidationError("Kategori induk tidak ditemukan.");
+      }
+    }
+    if (input.kind && input.kind !== prev.kind) {
+      const usage = await this.getCategoryUsageCount(ownerId, categoryId);
+      if (usage > 0) {
+        throw new ConflictError(
+          "Jenis kategori yang sudah dipakai transaksi/budget tidak dapat diubah karena dapat merusak histori.",
+          "category_kind_locked"
+        );
+      }
+    }
+
+    const patch: Record<string, unknown> = {};
+    if (input.name !== undefined) patch.name = input.name.trim();
+    if (input.kind !== undefined) patch.kind = input.kind;
+    if (input.parent_id !== undefined) patch.parent_id = input.parent_id;
+    if (input.icon !== undefined) patch.icon = input.icon;
+    if (input.color !== undefined) patch.color = input.color;
+    if (input.is_archived !== undefined) patch.is_archived = input.is_archived;
+
+    if (Object.keys(patch).length === 0) return prev;
+
     const { data, error } = await this.client
       .from("categories")
-      .update(input)
+      .update(patch)
       .eq("owner_id", ownerId)
       .eq("id", categoryId)
       .select("*")
       .maybeSingle();
     if (error) throw new Error(error.message);
     return (data as Category) ?? null;
+  }
+
+  async deleteCategory(ownerId: string, categoryId: string): Promise<boolean> {
+    const prev = await this.getCategory(ownerId, categoryId);
+    if (!prev) return false;
+
+    const usage = await this.getCategoryUsageCount(ownerId, categoryId);
+    if (usage > 0) {
+      throw new ConflictError(
+        "Kategori yang sudah direferensikan tidak dapat dihapus permanen. Gunakan arsip.",
+        "category_in_use"
+      );
+    }
+
+    const { error } = await this.client
+      .from("categories")
+      .delete()
+      .eq("owner_id", ownerId)
+      .eq("id", categoryId);
+    if (error) {
+      throw new ConflictError(error.message, "category_delete_blocked");
+    }
+    return true;
   }
 
   private mapTx(row: Record<string, unknown>): Transaction {
@@ -252,6 +495,11 @@ export class SupabaseLedgerRepository implements LedgerRepository {
         row.ai_confidence !== null && row.ai_confidence !== undefined
           ? Number(row.ai_confidence)
           : null,
+      voided_at: (row.voided_at as string | null | undefined) ?? null,
+      voided_by: (row.voided_by as string | null | undefined) ?? null,
+      void_reason: (row.void_reason as string | null | undefined) ?? null,
+      reversal_transaction_id: (row.reversal_transaction_id as string | null | undefined) ?? null,
+      reverses_transaction_id: (row.reverses_transaction_id as string | null | undefined) ?? null,
       tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
       splits: rawSplits.map((s) => ({
         ...(s as Record<string, unknown>),
@@ -374,36 +622,121 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     txId: string,
     input: UpdateTransactionInput
   ): Promise<Transaction | null> {
+    const isSimplePost =
+      input.status === "posted" &&
+      Object.keys(input).every((k) => k === "status" || (input as Record<string, unknown>)[k] === undefined);
+
+    if (isSimplePost) {
+      return this.postDraft(ownerId, txId);
+    }
+
     const prev = await this.getTransaction(ownerId, txId);
     if (!prev) return null;
+
+    assertCanEditTransaction(prev);
 
     const nextType = input.type ?? prev.type;
     const nextDesc = input.description !== undefined ? input.description : prev.description;
     const nextNotes = input.notes !== undefined ? input.notes : prev.notes;
     if (nextType === "adjustment" && !nextDesc.trim() && !nextNotes.trim()) {
-      throw new Error("Adjustment transaction requires an explicit reason.");
+      throw new ValidationError("Adjustment transaction requires an explicit reason.");
+    }
+
+    const nextAccountId = input.account_id ?? prev.account_id;
+    const nextDestId =
+      input.destination_account_id !== undefined
+        ? input.destination_account_id
+        : prev.destination_account_id;
+    if (nextType === "transfer" && (!nextDestId || nextDestId === nextAccountId)) {
+      throw new ValidationError("Transfer requires a distinct destination account");
+    }
+
+    const nextAmount =
+      input.amount_minor !== undefined
+        ? assertIntegerMinor(input.amount_minor, "amount_minor")
+        : prev.amount_minor;
+    if (nextAmount <= 0) {
+      throw new ValidationError("amount_minor must be > 0");
+    }
+
+    if (input.splits && input.splits.length > 0) {
+      const splitSum = input.splits.reduce(
+        (acc, s) => acc + assertIntegerMinor(s.amount_minor, "split.amount_minor"),
+        0
+      );
+      if (splitSum !== nextAmount) {
+        throw new ValidationError("Total split harus sama dengan nominal transaksi.");
+      }
     }
 
     const patch: Record<string, unknown> = { ...input };
     delete patch.splits;
     delete patch.tags;
 
+    if (nextType === "transfer") {
+      patch.transfer_group_id = prev.transfer_group_id ?? crypto.randomUUID();
+      patch.category_id = null;
+      patch.category_name_snapshot = null;
+      patch.adjustment_direction = null;
+    } else {
+      patch.destination_account_id = null;
+      patch.transfer_group_id = null;
+      if (nextType !== "adjustment") {
+        patch.adjustment_direction = null;
+      } else {
+        patch.adjustment_direction = input.adjustment_direction ?? prev.adjustment_direction ?? "credit";
+      }
+      if (input.category_id !== undefined) {
+        if (input.category_id === null) {
+          patch.category_name_snapshot = null;
+        } else {
+          const cat = await this.getCategory(ownerId, input.category_id);
+          if (!cat) throw new ValidationError("Category not found or unauthorized");
+          patch.category_name_snapshot = cat.name;
+        }
+      }
+    }
+
     if (input.local_date && !input.occurred_at) {
       patch.occurred_at = localDateToJakartaNoonIso(input.local_date);
     }
 
-    const { error } = await this.client
+    const { data: updatedRow, error } = await this.client
       .from("transactions")
       .update(patch)
       .eq("owner_id", ownerId)
       .eq("id", txId)
-      .is("deleted_at", null);
-    if (error) throw new Error(error.message);
+      .eq("status", "draft")
+      .is("deleted_at", null)
+      .select("id")
+      .maybeSingle();
+    if (error) {
+      if (
+        error.message.includes("POSTED_IMMUTABLE") ||
+        error.message.includes("REVERSAL_IMMUTABLE") ||
+        error.message.includes("VOID_DIRECT_MUTATION_FORBIDDEN")
+      ) {
+        throw new ConflictError("Transaksi tidak dapat diubah pada status ini.", "posted_immutable");
+      }
+      throw new Error(error.message);
+    }
+    if (!updatedRow) {
+      throw new ConflictError(
+        "Transaksi sudah diposting atau tidak lagi berstatus draft.",
+        "posted_immutable"
+      );
+    }
 
     if (input.splits) {
-      await this.client.from("transaction_splits").delete().eq("transaction_id", txId);
+      const { error: delSplitErr } = await this.client
+        .from("transaction_splits")
+        .delete()
+        .eq("owner_id", ownerId)
+        .eq("transaction_id", txId);
+      if (delSplitErr) throw new Error(delSplitErr.message);
+
       if (input.splits.length > 0) {
-        await this.client.from("transaction_splits").insert(
+        const { error: insSplitErr } = await this.client.from("transaction_splits").insert(
           input.splits.map((s) => ({
             owner_id: ownerId,
             transaction_id: txId,
@@ -412,6 +745,7 @@ export class SupabaseLedgerRepository implements LedgerRepository {
             description: s.description ?? "",
           }))
         );
+        if (insSplitErr) throw new Error(insSplitErr.message);
       }
     }
 
@@ -419,6 +753,9 @@ export class SupabaseLedgerRepository implements LedgerRepository {
   }
 
   async postDraft(ownerId: string, txId: string): Promise<Transaction | null> {
+    const prev = await this.getTransaction(ownerId, txId);
+    if (!prev) return null;
+    assertCanPostTransaction(prev);
     const { data, error } = await this.client.rpc("post_draft_atomic", {
       p_tx_id: txId,
     });
@@ -426,16 +763,95 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     return this.getTransaction(ownerId, txId);
   }
 
+  async voidTransaction(
+    ownerId: string,
+    txId: string,
+    reason: string
+  ): Promise<{ original: Transaction; reversal: Transaction }> {
+    const prev = await this.getTransaction(ownerId, txId);
+    if (!prev) {
+      throw new NotFoundError("Transaksi tidak ditemukan.");
+    }
+    const cleanReason = assertCanVoidTransaction(prev, reason);
+
+    const { data: rpcRes, error } = await this.client.rpc("void_transaction_atomic", {
+      p_tx_id: txId,
+      p_reason: cleanReason,
+    });
+    if (error) {
+      if (error.message.includes("VOID_REASON_REQUIRED")) {
+        throw new ValidationError("Alasan pembatalan (void) wajib diisi.", "void_reason_required");
+      }
+      if (error.message.includes("TX_NOT_FOUND")) {
+        throw new NotFoundError("Transaksi tidak ditemukan.");
+      }
+      if (error.message.includes("TX_NOT_POSTED")) {
+        throw new ConflictError("Hanya transaksi berstatus posted yang dapat di-void.", "cannot_void_draft");
+      }
+      if (error.message.includes("CANNOT_VOID_REVERSAL")) {
+        throw new ConflictError("Transaksi reversal tidak dapat di-void ulang.", "cannot_void_reversal");
+      }
+      throw new Error(error.message);
+    }
+
+    const resObj = rpcRes as {
+      original_id: string;
+      reversal_id: string;
+      already_voided?: boolean;
+    };
+    if (resObj.already_voided) {
+      throw new ConflictError("Transaksi ini sudah dibatalkan sebelumnya.", "already_voided", {
+        reversal_transaction_id: resObj.reversal_id,
+      });
+    }
+
+    const [original, reversal] = await Promise.all([
+      this.getTransaction(ownerId, resObj.original_id),
+      this.getTransaction(ownerId, resObj.reversal_id),
+    ]);
+    if (!original || !reversal) {
+      throw new Error("Voided transaction or reversal could not be loaded");
+    }
+    return { original, reversal };
+  }
+
   async softDeleteTransaction(ownerId: string, txId: string): Promise<boolean> {
+    const prev = await this.getTransaction(ownerId, txId);
+    if (!prev) return false;
+    assertCanDeleteTransaction(prev);
+
     const { data, error } = await this.client
       .from("transactions")
-      .update({ deleted_at: new Date().toISOString() })
+      .update({ receipt_id: null, deleted_at: new Date().toISOString() })
       .eq("owner_id", ownerId)
       .eq("id", txId)
       .is("deleted_at", null)
+      .eq("status", "draft")
       .select("id")
       .maybeSingle();
-    return !error && Boolean(data);
+    if (error) {
+      if (error.message.includes("POSTED_DELETE_FORBIDDEN")) {
+        throw new ConflictError(
+          "Transaksi posted tidak dapat dihapus langsung. Gunakan Void untuk membuat pembalikan dengan audit trail.",
+          "cannot_delete_posted"
+        );
+      }
+      throw new Error(error.message);
+    }
+    if (!data) return false;
+
+    if (prev.receipt_id) {
+      const { count } = await this.client
+        .from("transactions")
+        .select("id", { count: "exact", head: true })
+        .eq("owner_id", ownerId)
+        .eq("receipt_id", prev.receipt_id)
+        .is("deleted_at", null);
+      if ((count ?? 0) === 0) {
+        await this.deleteReceiptBinary(ownerId, prev.receipt_id, "deleted");
+      }
+    }
+    return true;
   }
 
   async listBudgets(ownerId: string, monthKey?: string): Promise<Budget[]> {
@@ -446,6 +862,20 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       ...b,
       amount_minor: toSafeInt(b.amount_minor, "budget.amount_minor"),
     })) as Budget[];
+  }
+
+  async getBudget(ownerId: string, budgetId: string): Promise<Budget | null> {
+    const { data } = await this.client
+      .from("budgets")
+      .select("*")
+      .eq("owner_id", ownerId)
+      .eq("id", budgetId)
+      .maybeSingle();
+    if (!data) return null;
+    return {
+      ...data,
+      amount_minor: toSafeInt(data.amount_minor, "budget.amount_minor"),
+    } as Budget;
   }
 
   async upsertBudget(
@@ -472,15 +902,66 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     } as Budget;
   }
 
+  async updateBudget(
+    ownerId: string,
+    budgetId: string,
+    amountMinor: number
+  ): Promise<Budget | null> {
+    const amt = assertIntegerMinor(amountMinor, "amount_minor");
+    if (amt <= 0) throw new ValidationError("amount_minor must be > 0");
+    const { data, error } = await this.client
+      .from("budgets")
+      .update({ amount_minor: amt })
+      .eq("owner_id", ownerId)
+      .eq("id", budgetId)
+      .select("*")
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) return null;
+    return {
+      ...data,
+      amount_minor: toSafeInt(data.amount_minor, "budget.amount_minor"),
+    } as Budget;
+  }
+
+  async deleteBudget(ownerId: string, budgetId: string): Promise<boolean> {
+    const { data, error } = await this.client
+      .from("budgets")
+      .delete()
+      .eq("owner_id", ownerId)
+      .eq("id", budgetId)
+      .select("id")
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return Boolean(data);
+  }
+
   async listSavingsGoals(ownerId: string, includeArchived = false): Promise<SavingsGoal[]> {
     let q = this.client.from("savings_goals").select("*").eq("owner_id", ownerId);
     if (!includeArchived) q = q.eq("is_archived", false);
     const { data } = await q;
     return (data ?? []).map((g) => ({
       ...g,
+      status: (g.status as SavingsGoalStatus | undefined) ?? (g.is_archived ? "archived" : "active"),
       target_amount_minor: toSafeInt(g.target_amount_minor, "target_amount_minor"),
       current_saved_minor: toSafeInt(g.current_saved_minor, "current_saved_minor"),
     })) as SavingsGoal[];
+  }
+
+  async getSavingsGoal(ownerId: string, goalId: string): Promise<SavingsGoal | null> {
+    const { data } = await this.client
+      .from("savings_goals")
+      .select("*")
+      .eq("owner_id", ownerId)
+      .eq("id", goalId)
+      .maybeSingle();
+    if (!data) return null;
+    return {
+      ...data,
+      status: (data.status as SavingsGoalStatus | undefined) ?? (data.is_archived ? "archived" : "active"),
+      target_amount_minor: toSafeInt(data.target_amount_minor, "target_amount_minor"),
+      current_saved_minor: toSafeInt(data.current_saved_minor, "current_saved_minor"),
+    } as SavingsGoal;
   }
 
   async createSavingsGoal(
@@ -508,12 +989,14 @@ export class SupabaseLedgerRepository implements LedgerRepository {
           "current_saved_minor"
         ),
         target_date: input.target_date ?? null,
+        status: "active",
       })
       .select("*")
       .single();
     if (error) throw new Error(error.message);
     return {
       ...data,
+      status: (data.status as SavingsGoalStatus | undefined) ?? "active",
       target_amount_minor: toSafeInt(data.target_amount_minor, "target_amount_minor"),
       current_saved_minor: toSafeInt(data.current_saved_minor, "current_saved_minor"),
     } as SavingsGoal;
@@ -523,22 +1006,82 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     ownerId: string,
     goalId: string,
     patch: Partial<
-      Pick<SavingsGoal, "name" | "target_amount_minor" | "current_saved_minor" | "is_archived">
-    >
+      Pick<
+        SavingsGoal,
+        "name" | "target_amount_minor" | "current_saved_minor" | "linked_account_id" | "target_date" | "status" | "is_archived"
+      >
+    > & { status?: SavingsGoalStatus }
   ): Promise<SavingsGoal | null> {
-    const { data } = await this.client
+    const prev = await this.getSavingsGoal(ownerId, goalId);
+    if (!prev) return null;
+
+    if (patch.linked_account_id) {
+      const acc = await this.getAccount(ownerId, patch.linked_account_id);
+      if (!acc) throw new ValidationError("Linked account not found or unauthorized");
+    }
+
+    const dbPatch: Record<string, unknown> = { ...patch };
+    if (patch.name !== undefined) dbPatch.name = patch.name.trim();
+    if (patch.target_amount_minor !== undefined) {
+      dbPatch.target_amount_minor = assertIntegerMinor(
+        patch.target_amount_minor,
+        "target_amount_minor"
+      );
+    }
+    if (patch.current_saved_minor !== undefined) {
+      dbPatch.current_saved_minor = assertIntegerMinor(
+        patch.current_saved_minor,
+        "current_saved_minor"
+      );
+    }
+
+    const now = new Date().toISOString();
+    const transition = validateSavingsGoalTransition(prev, patch, now);
+    dbPatch.status = transition.status;
+    dbPatch.is_archived = transition.is_archived;
+    dbPatch.completed_at = transition.completed_at;
+    dbPatch.cancelled_at = transition.cancelled_at;
+
+    const { data, error } = await this.client
       .from("savings_goals")
-      .update(patch)
+      .update(dbPatch)
       .eq("owner_id", ownerId)
       .eq("id", goalId)
       .select("*")
       .maybeSingle();
+    if (error) {
+      if (error.message.includes("INVALID_GOAL_TRANSITION")) {
+        throw new ConflictError("Transisi status target tabungan tidak valid.", "invalid_goal_transition");
+      }
+      throw new Error(error.message);
+    }
     if (!data) return null;
     return {
       ...data,
+      status: (data.status as SavingsGoalStatus | undefined) ?? (data.is_archived ? "archived" : "active"),
       target_amount_minor: toSafeInt(data.target_amount_minor, "target_amount_minor"),
       current_saved_minor: toSafeInt(data.current_saved_minor, "current_saved_minor"),
     } as SavingsGoal;
+  }
+
+  async deleteSavingsGoal(ownerId: string, goalId: string): Promise<boolean> {
+    const prev = await this.getSavingsGoal(ownerId, goalId);
+    if (!prev) return false;
+    assertCanDeleteSavingsGoal(prev);
+    const { data, error } = await this.client
+      .from("savings_goals")
+      .delete()
+      .eq("owner_id", ownerId)
+      .eq("id", goalId)
+      .select("id")
+      .maybeSingle();
+    if (error) {
+      if (error.message.includes("GOAL_DELETE_FORBIDDEN")) {
+        throw new ConflictError("Target tabungan tidak dapat dihapus permanen.", "goal_in_use");
+      }
+      throw new Error(error.message);
+    }
+    return Boolean(data);
   }
 
   async listRecurringRules(ownerId: string): Promise<RecurringRule[]> {
@@ -608,6 +1151,40 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     return data as ReceiptUpload;
   }
 
+  async listReceiptUploads(ownerId: string): Promise<ReceiptWithLink[]> {
+    const [recRes, txRes] = await Promise.all([
+      this.client
+        .from("receipt_uploads")
+        .select("*")
+        .eq("owner_id", ownerId)
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false }),
+      this.client
+        .from("transactions")
+        .select("id, receipt_id, status")
+        .eq("owner_id", ownerId)
+        .not("receipt_id", "is", null)
+        .is("deleted_at", null),
+    ]);
+    const txByReceipt = new Map<string, { id: string; status: Transaction["status"] }>();
+    for (const t of txRes.data ?? []) {
+      if (t.receipt_id) {
+        txByReceipt.set(t.receipt_id as string, {
+          id: t.id as string,
+          status: t.status as Transaction["status"],
+        });
+      }
+    }
+    return ((recRes.data ?? []) as ReceiptUpload[]).map((r) => {
+      const linked = txByReceipt.get(r.id);
+      return {
+        ...r,
+        linked_transaction_id: linked?.id ?? null,
+        linked_transaction_status: linked?.status ?? null,
+      };
+    });
+  }
+
   async getReceiptUpload(ownerId: string, receiptId: string): Promise<ReceiptUpload | null> {
     const { data } = await this.client
       .from("receipt_uploads")
@@ -618,6 +1195,63 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     return (data as ReceiptUpload) ?? null;
   }
 
+  async getReceiptWithLink(ownerId: string, receiptId: string): Promise<ReceiptWithLink | null> {
+    const receipt = await this.getReceiptUpload(ownerId, receiptId);
+    if (!receipt) return null;
+    const { data: linked } = await this.client
+      .from("transactions")
+      .select("id, status")
+      .eq("owner_id", ownerId)
+      .eq("receipt_id", receiptId)
+      .is("deleted_at", null)
+      .limit(1)
+      .maybeSingle();
+    return {
+      ...receipt,
+      linked_transaction_id: (linked?.id as string | undefined) ?? null,
+      linked_transaction_status: (linked?.status as Transaction["status"] | undefined) ?? null,
+    };
+  }
+
+  async updateReceiptMetadata(
+    ownerId: string,
+    receiptId: string,
+    patch: { original_filename?: string; retention_policy?: ReceiptRetentionPolicy }
+  ): Promise<ReceiptUpload | null> {
+    const updateBody: Record<string, unknown> = {};
+    if (patch.original_filename !== undefined) {
+      updateBody.original_filename = patch.original_filename.trim();
+    }
+    if (patch.retention_policy !== undefined) {
+      updateBody.retention_policy = patch.retention_policy;
+    }
+    if (Object.keys(updateBody).length === 0) {
+      return this.getReceiptUpload(ownerId, receiptId);
+    }
+    const { data, error } = await this.client
+      .from("receipt_uploads")
+      .update(updateBody)
+      .eq("owner_id", ownerId)
+      .eq("id", receiptId)
+      .is("deleted_at", null)
+      .select("*")
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return (data as ReceiptUpload) ?? null;
+  }
+
+  private assertOwnerStoragePath(ownerId: string, storagePath: string): string {
+    if (
+      !storagePath ||
+      storagePath.includes("\0") ||
+      storagePath.includes("..") ||
+      !storagePath.startsWith(`${ownerId}/`)
+    ) {
+      throw new ValidationError("Invalid receipt storage path.", "invalid_storage_path");
+    }
+    return storagePath;
+  }
+
   async createSignedReceiptUrl(
     ownerId: string,
     receiptId: string,
@@ -625,10 +1259,11 @@ export class SupabaseLedgerRepository implements LedgerRepository {
   ): Promise<{ signed_url: string; expires_in_seconds: number } | null> {
     const receipt = await this.getReceiptUpload(ownerId, receiptId);
     if (!receipt || !receipt.storage_path || receipt.deleted_at) return null;
+    const safePath = this.assertOwnerStoragePath(ownerId, receipt.storage_path);
     const ttl = Math.max(1, Math.min(MAX_SIGNED_URL_TTL_SECONDS, expiresInSeconds));
     const { data, error } = await this.client.storage
       .from("receipts")
-      .createSignedUrl(receipt.storage_path, ttl);
+      .createSignedUrl(safePath, ttl);
     if (error || !data?.signedUrl) return null;
     return {
       signed_url: data.signedUrl,
@@ -639,9 +1274,10 @@ export class SupabaseLedgerRepository implements LedgerRepository {
   async readReceiptBytes(ownerId: string, receiptId: string) {
     const receipt = await this.getReceiptUpload(ownerId, receiptId);
     if (!receipt || !receipt.storage_path || receipt.deleted_at) return null;
+    const safePath = this.assertOwnerStoragePath(ownerId, receipt.storage_path);
     const { data, error } = await this.client.storage
       .from("receipts")
-      .download(receipt.storage_path);
+      .download(safePath);
     if (error || !data) return null;
     return {
       bytes: new Uint8Array(await data.arrayBuffer()),
@@ -657,13 +1293,76 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     const receipt = await this.getReceiptUpload(ownerId, receiptId);
     if (!receipt) return false;
     if (receipt.storage_path) {
-      await this.client.storage.from("receipts").remove([receipt.storage_path]);
+      const safePath = this.assertOwnerStoragePath(ownerId, receipt.storage_path);
+      const { error: rmErr } = await this.client.storage.from("receipts").remove([safePath]);
+      if (rmErr) throw new Error(rmErr.message);
     }
-    await this.client
+    const { error: updErr } = await this.client
       .from("receipt_uploads")
       .update({ storage_path: null, status, deleted_at: new Date().toISOString() })
       .eq("owner_id", ownerId)
       .eq("id", receiptId);
+    if (updErr) throw new Error(updErr.message);
+    return true;
+  }
+
+  async deleteReceiptSafe(ownerId: string, receiptId: string): Promise<boolean> {
+    const receipt = await this.getReceiptUpload(ownerId, receiptId);
+    if (!receipt) return false;
+
+    const { count, error: cntErr } = await this.client
+      .from("transactions")
+      .select("id", { count: "exact", head: true })
+      .eq("owner_id", ownerId)
+      .eq("receipt_id", receiptId)
+      .eq("status", "posted")
+      .is("deleted_at", null);
+
+    if (cntErr) throw new Error(cntErr.message);
+    if ((count ?? 0) > 0) {
+      throw new ConflictError(
+        "Struk terhubung ke transaksi posted dan tidak dapat dihapus.",
+        "receipt_linked_to_posted"
+      );
+    }
+
+    const { error: unlinkErr } = await this.client
+      .from("transactions")
+      .update({ receipt_id: null })
+      .eq("owner_id", ownerId)
+      .eq("receipt_id", receiptId)
+      .eq("status", "draft")
+      .is("deleted_at", null);
+    if (unlinkErr) throw new Error(unlinkErr.message);
+
+    const storagePath = receipt.storage_path
+      ? this.assertOwnerStoragePath(ownerId, receipt.storage_path)
+      : null;
+
+    // Delete DB row FIRST (protected by BEFORE DELETE trigger if a concurrent postDraft linked it);
+    // only remove Storage object after DB delete succeeds so failed DB delete never orphans a broken DB ref.
+    const { data, error } = await this.client
+      .from("receipt_uploads")
+      .delete()
+      .eq("owner_id", ownerId)
+      .eq("id", receiptId)
+      .select("id")
+      .maybeSingle();
+    if (error) {
+      if (error.message.includes("RECEIPT_LINKED_TO_POSTED")) {
+        throw new ConflictError(
+          "Struk terhubung ke transaksi posted dan tidak dapat dihapus.",
+          "receipt_linked_to_posted"
+        );
+      }
+      throw new Error(error.message);
+    }
+    if (!data) return false;
+
+    if (storagePath) {
+      const { error: rmErr } = await this.client.storage.from("receipts").remove([storagePath]);
+      if (rmErr) throw new Error(rmErr.message);
+    }
     return true;
   }
 
@@ -766,13 +1465,18 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     return Boolean(data);
   }
 
-  async listAuditLogs(ownerId: string, limit = 50): Promise<AuditLog[]> {
-    const { data } = await this.client
+  async listAuditLogs(
+    ownerId: string,
+    limit = 50,
+    filters?: { entityType?: string; entityId?: string }
+  ): Promise<AuditLog[]> {
+    let q = this.client
       .from("audit_logs")
       .select("*")
-      .eq("owner_id", ownerId)
-      .order("created_at", { ascending: false })
-      .limit(limit);
+      .eq("owner_id", ownerId);
+    if (filters?.entityType) q = q.eq("entity_type", filters.entityType);
+    if (filters?.entityId) q = q.eq("entity_id", filters.entityId);
+    const { data } = await q.order("created_at", { ascending: false }).limit(limit);
     return (data ?? []) as AuditLog[];
   }
 }

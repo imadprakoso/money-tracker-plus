@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
 import { computeAllAccountBalances } from "@/domain/ledger";
+import { toErrorResponse } from "@/lib/http";
 
 const CreateAccountSchema = z.object({
   name: z.string().min(1).max(80),
@@ -34,12 +35,16 @@ export async function POST(req: NextRequest) {
   const auth = await requireSessionUser();
   if ("response" in auth) return auth.response;
 
-  const parsed = CreateAccountSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
-  }
+  try {
+    const parsed = CreateAccountSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+    }
 
-  const repo = await getRepository();
-  const account = await repo.createAccount(auth.user.id, parsed.data);
-  return NextResponse.json({ account }, { status: 201 });
+    const repo = await getRepository();
+    const account = await repo.createAccount(auth.user.id, parsed.data);
+    return NextResponse.json({ account }, { status: 201 });
+  } catch (err) {
+    return toErrorResponse(err, 400);
+  }
 }

@@ -1,16 +1,53 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { assertValidUuid, NotFoundError } from "@/domain/errors";
+import { computeAccountBalance } from "@/domain/ledger";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
+import { toErrorResponse } from "@/lib/http";
 
 const PatchAccountSchema = z.object({
-  name: z.string().min(1).max(80).optional(),
+  name: z.string().trim().min(1).max(80).optional(),
   type: z.enum(["cash", "bank", "ewallet", "savings", "credit_card", "other"]).optional(),
   institution: z.string().max(80).nullable().optional(),
   icon: z.string().max(32).optional(),
   color: z.string().max(24).optional(),
   is_archived: z.boolean().optional(),
+  opening_balance_minor: z.number().int().optional(),
+  opening_balance_reason: z.string().trim().max(240).optional(),
+  reason: z.string().trim().max(240).optional(),
 });
+
+export async function GET(
+  _req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireSessionUser();
+  if ("response" in auth) return auth.response;
+
+  try {
+    const { id } = await context.params;
+    const validId = assertValidUuid(id, "account_id");
+    const repo = await getRepository();
+    const account = await repo.getAccount(auth.user.id, validId);
+    if (!account) {
+      throw new NotFoundError("Account not found");
+    }
+    const [transactions, usageCount] = await Promise.all([
+      repo.listTransactions(auth.user.id),
+      repo.getAccountUsageCount(auth.user.id, validId),
+    ]);
+    return NextResponse.json({
+      account: {
+        ...account,
+        current_balance_minor: computeAccountBalance(account, transactions),
+        usage_count: usageCount,
+      },
+    });
+  } catch (err) {
+    return toErrorResponse(err, 400);
+  }
+}
 
 export async function PATCH(
   req: NextRequest,
@@ -19,16 +56,42 @@ export async function PATCH(
   const auth = await requireSessionUser();
   if ("response" in auth) return auth.response;
 
-  const { id } = await context.params;
-  const parsed = PatchAccountSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
-  }
+  try {
+    const { id } = await context.params;
+    const validId = assertValidUuid(id, "account_id");
+    const parsed = PatchAccountSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+    }
 
-  const repo = await getRepository();
-  const account = await repo.updateAccount(auth.user.id, id, parsed.data);
-  if (!account) {
-    return NextResponse.json({ error: "Account not found" }, { status: 404 });
+    const repo = await getRepository();
+    const account = await repo.updateAccount(auth.user.id, validId, parsed.data, auth.user.id);
+    if (!account) {
+      throw new NotFoundError("Account not found");
+    }
+    return NextResponse.json({ account });
+  } catch (err) {
+    return toErrorResponse(err, 400);
   }
-  return NextResponse.json({ account });
+}
+
+export async function DELETE(
+  _req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireSessionUser();
+  if ("response" in auth) return auth.response;
+
+  try {
+    const { id } = await context.params;
+    const validId = assertValidUuid(id, "account_id");
+    const repo = await getRepository();
+    const ok = await repo.deleteAccount(auth.user.id, validId, auth.user.id);
+    if (!ok) {
+      throw new NotFoundError("Account not found");
+    }
+    return NextResponse.json({ deleted: true });
+  } catch (err) {
+    return toErrorResponse(err, 400);
+  }
 }
