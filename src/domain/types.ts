@@ -112,6 +112,11 @@ export interface Transaction {
   tags: string[];
   splits: TransactionSplit[];
   deleted_at: string | null;
+  voided_at?: string | null;
+  voided_by?: string | null;
+  void_reason?: string | null;
+  reversal_transaction_id?: string | null;
+  reverses_transaction_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -144,6 +149,8 @@ export interface RecurringRule {
   updated_at: string;
 }
 
+export type SavingsGoalStatus = "active" | "completed" | "cancelled" | "archived";
+
 export interface SavingsGoal {
   id: string;
   owner_id: string;
@@ -153,6 +160,9 @@ export interface SavingsGoal {
   current_saved_minor: number;
   target_date: string | null;
   currency: CurrencyCode;
+  status?: SavingsGoalStatus;
+  completed_at?: string | null;
+  cancelled_at?: string | null;
   is_archived: boolean;
   created_at: string;
   updated_at: string;
@@ -192,6 +202,11 @@ export interface ReceiptUpload {
   status: "pending" | "extracted" | "confirmed" | "deleted" | "failed";
   extracted_payload: ReceiptExtractionPayload | null;
   deleted_at: string | null;
+  voided_at?: string | null;
+  voided_by?: string | null;
+  void_reason?: string | null;
+  reversal_transaction_id?: string | null;
+  reverses_transaction_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -239,8 +254,19 @@ export interface AuditLog {
   owner_id: string;
   entity_type: string;
   entity_id: string;
-  action: "create" | "edit" | "post" | "archive" | "delete" | "revoke" | "rotate" | "import";
+  action:
+    | "create"
+    | "edit"
+    | "post"
+    | "void"
+    | "archive"
+    | "unarchive"
+    | "delete"
+    | "revoke"
+    | "rotate"
+    | "import";
   actor: string;
+  reason?: string | null;
   before_state?: Record<string, unknown> | null;
   after_state?: Record<string, unknown> | null;
   metadata: Record<string, unknown> | null;

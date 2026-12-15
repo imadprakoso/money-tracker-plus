@@ -16,10 +16,16 @@ import type {
   ReceiptUpload,
   RecurringRule,
   SavingsGoal,
+  SavingsGoalStatus,
   Transaction,
   TransactionStatus,
   TransactionType,
 } from "@/domain/types";
+
+export interface ReceiptWithLink extends ReceiptUpload {
+  linked_transaction_id: string | null;
+  linked_transaction_status: TransactionStatus | null;
+}
 
 export interface LocalAuthUser {
   id: string;
@@ -45,6 +51,9 @@ export interface UpdateAccountInput {
   icon?: string;
   color?: string;
   is_archived?: boolean;
+  opening_balance_minor?: number;
+  opening_balance_reason?: string;
+  reason?: string;
 }
 
 export interface CreateCategoryInput {
@@ -57,10 +66,12 @@ export interface CreateCategoryInput {
 
 export interface UpdateCategoryInput {
   name?: string;
+  kind?: CategoryKind;
   parent_id?: string | null;
   icon?: string;
   color?: string;
   is_archived?: boolean;
+  reason?: string;
 }
 
 export interface CreateTransactionInput {
@@ -150,6 +161,7 @@ export interface LedgerRepository {
   // Accounts
   listAccounts(ownerId: string, includeArchived?: boolean): Promise<Account[]>;
   getAccount(ownerId: string, accountId: string): Promise<Account | null>;
+  getAccountUsageCount(ownerId: string, accountId: string): Promise<number>;
   createAccount(ownerId: string, input: CreateAccountInput, actor?: string): Promise<Account>;
   updateAccount(
     ownerId: string,
@@ -157,9 +169,12 @@ export interface LedgerRepository {
     input: UpdateAccountInput,
     actor?: string
   ): Promise<Account | null>;
+  deleteAccount(ownerId: string, accountId: string, actor?: string): Promise<boolean>;
 
   // Categories
   listCategories(ownerId: string, includeArchived?: boolean): Promise<Category[]>;
+  getCategory(ownerId: string, categoryId: string): Promise<Category | null>;
+  getCategoryUsageCount(ownerId: string, categoryId: string): Promise<number>;
   createCategory(ownerId: string, input: CreateCategoryInput, actor?: string): Promise<Category>;
   updateCategory(
     ownerId: string,
@@ -167,6 +182,7 @@ export interface LedgerRepository {
     input: UpdateCategoryInput,
     actor?: string
   ): Promise<Category | null>;
+  deleteCategory(ownerId: string, categoryId: string, actor?: string): Promise<boolean>;
 
   // Transactions
   listTransactions(ownerId: string): Promise<Transaction[]>;
@@ -191,15 +207,25 @@ export interface LedgerRepository {
     txId: string,
     actor?: string
   ): Promise<Transaction | null>;
+  voidTransaction(
+    ownerId: string,
+    txId: string,
+    reason: string,
+    actor?: string
+  ): Promise<{ original: Transaction; reversal: Transaction }>;
   softDeleteTransaction(ownerId: string, txId: string, actor?: string): Promise<boolean>;
 
   // Budgets & Savings Goals & Recurring
   listBudgets(ownerId: string, monthKey?: string): Promise<Budget[]>;
+  getBudget(ownerId: string, budgetId: string): Promise<Budget | null>;
   upsertBudget(
     ownerId: string,
     input: { category_id: string; month_key: string; amount_minor: number }
   ): Promise<Budget>;
+  updateBudget(ownerId: string, budgetId: string, amountMinor: number): Promise<Budget | null>;
+  deleteBudget(ownerId: string, budgetId: string): Promise<boolean>;
   listSavingsGoals(ownerId: string, includeArchived?: boolean): Promise<SavingsGoal[]>;
+  getSavingsGoal(ownerId: string, goalId: string): Promise<SavingsGoal | null>;
   createSavingsGoal(
     ownerId: string,
     input: {
@@ -214,9 +240,13 @@ export interface LedgerRepository {
     ownerId: string,
     goalId: string,
     patch: Partial<
-      Pick<SavingsGoal, "name" | "target_amount_minor" | "current_saved_minor" | "is_archived">
-    >
+      Pick<
+        SavingsGoal,
+        "name" | "target_amount_minor" | "current_saved_minor" | "linked_account_id" | "target_date" | "status" | "is_archived"
+      >
+    > & { status?: SavingsGoalStatus }
   ): Promise<SavingsGoal | null>;
+  deleteSavingsGoal(ownerId: string, goalId: string): Promise<boolean>;
   listRecurringRules(ownerId: string): Promise<RecurringRule[]>;
 
   // Receipts & Storage
@@ -232,7 +262,14 @@ export interface LedgerRepository {
       extracted_payload: ReceiptExtractionPayload | null;
     }
   ): Promise<ReceiptUpload>;
+  listReceiptUploads(ownerId: string): Promise<ReceiptWithLink[]>;
   getReceiptUpload(ownerId: string, receiptId: string): Promise<ReceiptUpload | null>;
+  getReceiptWithLink(ownerId: string, receiptId: string): Promise<ReceiptWithLink | null>;
+  updateReceiptMetadata(
+    ownerId: string,
+    receiptId: string,
+    patch: { original_filename?: string; retention_policy?: ReceiptRetentionPolicy }
+  ): Promise<ReceiptUpload | null>;
   createSignedReceiptUrl(
     ownerId: string,
     receiptId: string,
@@ -240,6 +277,7 @@ export interface LedgerRepository {
   ): Promise<{ signed_url: string; expires_in_seconds: number } | null>;
   readReceiptBytes(ownerId: string, receiptId: string): Promise<{ bytes: Uint8Array; mimeType: string } | null>;
   deleteReceiptBinary(ownerId: string, receiptId: string, status?: ReceiptUpload["status"]): Promise<boolean>;
+  deleteReceiptSafe(ownerId: string, receiptId: string): Promise<boolean>;
 
   // AI Extraction Jobs & Import Jobs
   logAiExtractionJob(
@@ -265,5 +303,9 @@ export interface LedgerRepository {
   checkAndIncrementRateLimit(bucketKey: string, limit: number, windowSeconds: number): Promise<boolean>;
 
   // Audit logs
-  listAuditLogs(ownerId: string, limit?: number): Promise<AuditLog[]>;
+  listAuditLogs(
+    ownerId: string,
+    limit?: number,
+    filters?: { entityType?: string; entityId?: string }
+  ): Promise<AuditLog[]>;
 }

@@ -264,7 +264,7 @@ describe("2. Commissioning: Two-user isolation, Audit immutability, Idempotency 
     expect(computeAccountBalance(acc1, txs)).toBe(1_000_000);
   });
 
-  it("posts drafts idempotently and excludes soft-deleted transactions from balances & reports while preserving audits", async () => {
+  it("posts drafts idempotently, rejects posted deletion, supports void reversals, and excludes deleted drafts from balances while preserving audits", async () => {
     const acc = await repo.createAccount(userA, {
       name: "Cash",
       type: "cash",
@@ -279,6 +279,18 @@ describe("2. Commissioning: Two-user isolation, Audit immutability, Idempotency 
       description: "Sarapan",
     });
 
+    // Another draft can be soft-deleted cleanly before posting
+    const { transaction: disposableDraft } = await repo.createTransaction(userA, {
+      local_date: "2026-12-10",
+      type: "expense",
+      status: "draft",
+      account_id: acc.id,
+      amount_minor: 20_000,
+      description: "Draft batal",
+    });
+    expect(await repo.softDeleteTransaction(userA, disposableDraft.id)).toBe(true);
+    expect(await repo.postDraft(userA, disposableDraft.id)).toBeNull();
+
     const p1 = await repo.postDraft(userA, draft.id);
     const p2 = await repo.postDraft(userA, draft.id);
     expect(p1?.status).toBe("posted");
@@ -289,19 +301,29 @@ describe("2. Commissioning: Two-user isolation, Audit immutability, Idempotency 
     );
     expect(postAudits.length).toBe(1);
 
-    // Delete -> excluded from balances and reports, cannot re-post, audit retained
-    expect(await repo.softDeleteTransaction(userA, draft.id)).toBe(true);
-    expect(await repo.postDraft(userA, draft.id)).toBeNull();
+    // Posted transaction CANNOT be deleted directly; must use void + reversal
+    await expect(repo.softDeleteTransaction(userA, draft.id)).rejects.toThrow();
+
+    const { original, reversal } = await repo.voidTransaction(userA, draft.id, "Salah nominal");
+    expect(original.voided_at).toBeTruthy();
+    expect(original.reversal_transaction_id).toBe(reversal.id);
+    expect(reversal.reverses_transaction_id).toBe(draft.id);
 
     const activeTxs = await repo.listTransactions(userA);
     expect(computeAccountBalance(acc, activeTxs)).toBe(500_000);
 
     const deleteAudits = (await repo.listAuditLogs(userA)).filter(
-      (l) => l.entity_id === draft.id && l.action === "delete"
+      (l) => l.entity_id === disposableDraft.id && l.action === "delete"
     );
     expect(deleteAudits.length).toBe(1);
     expect(deleteAudits[0].before_state).toBeTruthy();
     expect(deleteAudits[0].after_state).toBeTruthy();
+
+    const voidAudits = (await repo.listAuditLogs(userA)).filter(
+      (l) => l.entity_id === draft.id && l.action === "void"
+    );
+    expect(voidAudits.length).toBe(1);
+    expect(voidAudits[0].reason).toBe("Salah nominal");
   });
 
   it("enforces audit-log immutability and strips sensitive secrets from audit metadata", async () => {

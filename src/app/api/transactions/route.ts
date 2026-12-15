@@ -65,7 +65,7 @@ export async function GET(req: NextRequest) {
     accountId: sp.get("accountId") || undefined,
     categoryId: sp.get("categoryId") || undefined,
     type: (sp.get("type") as "income" | "expense" | "transfer" | "adjustment") || undefined,
-    status: (sp.get("status") as "draft" | "posted") || undefined,
+    status: (sp.get("status") as "draft" | "posted" | "voided") || undefined,
     tag: sp.get("tag") || undefined,
     search: sp.get("search") || undefined,
   });

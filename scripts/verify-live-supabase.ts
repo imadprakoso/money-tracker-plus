@@ -213,6 +213,77 @@ async function main() {
     assert(!post1.error && !post2.error, "post_draft_atomic succeeded twice idempotently");
     assert((post2.data as { status: string }).status === "posted", "Draft transitioned cleanly to posted");
 
+    // 8b. Posted Immutability & Delete Guard Trigger + RLS (migration 202612150001)
+    const editPosted = await clientA.from("transactions").update({ amount_minor: 99999 }).eq("id", draftId);
+    const softDelPosted = await clientA.from("transactions").update({ deleted_at: new Date().toISOString() }).eq("id", draftId);
+    const hardDelRls = await clientA.from("transactions").delete().eq("id", draftId).select("id");
+    const hardDelAdmin = await admin.from("transactions").delete().eq("id", draftId);
+    assert(Boolean(editPosted.error), "DB trigger blocked financial edit on posted transaction");
+    assert(Boolean(softDelPosted.error), "DB trigger blocked soft-delete on posted transaction");
+    assert(
+      (hardDelRls.error !== null || (hardDelRls.data ?? []).length === 0) && Boolean(hardDelAdmin.error),
+      "RLS + DB trigger blocked hard-delete on posted transaction"
+    );
+
+    // 8c. Atomic Void & Reversal RPC (transfer swaps source/dest, repeated void idempotent, cross-user denied)
+    const { data: xferCreated, error: xferErr } = await clientA.rpc("create_transaction_atomic", {
+      p_payload: {
+        owner_id: userAId,
+        local_date: "2026-12-15",
+        type: "transfer",
+        status: "posted",
+        account_id: accA1.id,
+        destination_account_id: accA2.id,
+        amount_minor: 200000,
+        description: "Synthetic Transfer Void Test",
+      },
+      p_splits: [],
+    });
+    assert(!xferErr && xferCreated, "Created posted transfer for live void test");
+    const xferId = (xferCreated as { transaction_id: string }).transaction_id;
+
+    const crossVoid = await clientB.rpc("void_transaction_atomic", {
+      p_tx_id: xferId,
+      p_reason: "Unauthorized cross user void",
+    });
+    assert(Boolean(crossVoid.error), "Cross-user void_transaction_atomic rejected");
+
+    const void1 = await clientA.rpc("void_transaction_atomic", {
+      p_tx_id: xferId,
+      p_reason: "Salah nominal transfer",
+    });
+    assert(!void1.error && void1.data, `void_transaction_atomic succeeded: ${void1.error?.message ?? ""}`);
+    const void1Obj = void1.data as { original_id: string; reversal_id: string; already_voided: boolean };
+    assert(void1Obj.already_voided === false && Boolean(void1Obj.reversal_id), "Void created one reversal row");
+
+    const void2 = await clientA.rpc("void_transaction_atomic", {
+      p_tx_id: xferId,
+      p_reason: "Duplicate void attempt",
+    });
+    assert(!void2.error && void2.data, "Repeated void_transaction_atomic did not duplicate");
+    const void2Obj = void2.data as { reversal_id: string; already_voided: boolean };
+    assert(void2Obj.already_voided === true && void2Obj.reversal_id === void1Obj.reversal_id, "Repeated void returned existing reversal");
+
+    const { data: revRow } = await clientA.from("transactions").select("*").eq("id", void1Obj.reversal_id).single();
+    assert(
+      revRow && revRow.account_id === accA2.id && revRow.destination_account_id === accA1.id && revRow.reverses_transaction_id === xferId,
+      "Transfer reversal swapped source and destination accounts"
+    );
+
+    const voidRev = await clientA.rpc("void_transaction_atomic", {
+      p_tx_id: void1Obj.reversal_id,
+      p_reason: "Void reversal attempt",
+    });
+    assert(Boolean(voidRev.error), "Reversal transaction cannot be voided");
+
+    // 8d. Explicit Opening Balance Adjustment RPC
+    const adjBal = await clientA.rpc("adjust_account_opening_balance", {
+      p_account_id: accA2.id,
+      p_new_opening_balance_minor: 550000,
+      p_reason: "Koreksi saldo awal syn",
+    });
+    assert(!adjBal.error && (adjBal.data as { opening_balance_minor: number }).opening_balance_minor === 550000, "adjust_account_opening_balance updated opening balance");
+
     // 9. Rate-limit RPC behavior
     const rlBucket = `comm-rl:${userAId}:${runTag}`;
     rateLimitKeys.push(rlBucket);

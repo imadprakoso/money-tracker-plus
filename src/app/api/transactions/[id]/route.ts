@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { assertValidUuid, NotFoundError } from "@/domain/errors";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
+import { toErrorResponse } from "@/lib/http";
 
 const PatchTransactionSchema = z.object({
   local_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -20,6 +22,27 @@ const PatchTransactionSchema = z.object({
   tags: z.array(z.string().max(40)).optional(),
 });
 
+export async function GET(
+  _req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireSessionUser();
+  if ("response" in auth) return auth.response;
+
+  try {
+    const { id } = await context.params;
+    const validId = assertValidUuid(id, "transaction_id");
+    const repo = await getRepository();
+    const tx = await repo.getTransaction(auth.user.id, validId);
+    if (!tx) {
+      throw new NotFoundError("Transaction not found");
+    }
+    return NextResponse.json({ transaction: tx });
+  } catch (err) {
+    return toErrorResponse(err, 400);
+  }
+}
+
 export async function PATCH(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
@@ -27,21 +50,22 @@ export async function PATCH(
   const auth = await requireSessionUser();
   if ("response" in auth) return auth.response;
 
-  const { id } = await context.params;
-  const parsed = PatchTransactionSchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
-  }
-
-  const repo = await getRepository();
   try {
+    const { id } = await context.params;
+    const validId = assertValidUuid(id, "transaction_id");
+    const parsed = PatchTransactionSchema.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) {
+      return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+    }
+
+    const repo = await getRepository();
     const isSimplePost =
       parsed.data.status === "posted" && Object.keys(parsed.data).length === 1;
     const updated = isSimplePost
-      ? await repo.postDraft(auth.user.id, id)
-      : await repo.updateTransaction(auth.user.id, id, parsed.data);
+      ? await repo.postDraft(auth.user.id, validId, auth.user.id)
+      : await repo.updateTransaction(auth.user.id, validId, parsed.data, auth.user.id);
     if (!updated) {
-      return NextResponse.json({ error: "Transaction not found" }, { status: 404 });
+      throw new NotFoundError("Transaction not found");
     }
 
     if (updated.status === "posted" && updated.receipt_id) {
@@ -53,10 +77,7 @@ export async function PATCH(
 
     return NextResponse.json({ transaction: updated });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to update transaction" },
-      { status: 400 }
-    );
+    return toErrorResponse(err, 400);
   }
 }
 
@@ -67,11 +88,16 @@ export async function DELETE(
   const auth = await requireSessionUser();
   if ("response" in auth) return auth.response;
 
-  const { id } = await context.params;
-  const repo = await getRepository();
-  const ok = await repo.softDeleteTransaction(auth.user.id, id);
-  if (!ok) {
-    return NextResponse.json({ error: "Transaction not found" }, { status: 404 });
+  try {
+    const { id } = await context.params;
+    const validId = assertValidUuid(id, "transaction_id");
+    const repo = await getRepository();
+    const ok = await repo.softDeleteTransaction(auth.user.id, validId, auth.user.id);
+    if (!ok) {
+      throw new NotFoundError("Transaction not found");
+    }
+    return NextResponse.json({ deleted: true });
+  } catch (err) {
+    return toErrorResponse(err, 400);
   }
-  return NextResponse.json({ deleted: true });
 }

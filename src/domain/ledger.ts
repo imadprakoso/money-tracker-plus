@@ -6,13 +6,121 @@ import type {
   Transaction,
 } from "./types";
 import { addDaysToLocalDate, getMonthDateBounds, getPreviousMonthKey } from "./dates";
+import { ConflictError, ValidationError } from "./errors";
 import { assertIntegerMinor } from "./money";
+
+export function isVoidedTransaction(tx: Pick<Transaction, "voided_at">): boolean {
+  return Boolean(tx.voided_at);
+}
+
+export function isReversalTransaction(tx: Pick<Transaction, "reverses_transaction_id">): boolean {
+  return Boolean(tx.reverses_transaction_id);
+}
+
+export function assertCanEditTransaction(
+  tx: Pick<Transaction, "status" | "voided_at" | "reverses_transaction_id">
+): void {
+  if (tx.reverses_transaction_id) {
+    throw new ConflictError("Transaksi reversal tidak dapat diubah.", "cannot_edit_reversal");
+  }
+  if (tx.voided_at) {
+    throw new ConflictError("Transaksi yang sudah dibatalkan tidak dapat diubah.", "cannot_edit_voided");
+  }
+  if (tx.status !== "draft") {
+    throw new ConflictError(
+      "Transaksi yang sudah diposting bersifat immutable. Gunakan Void jika perlu membatalkan.",
+      "posted_immutable"
+    );
+  }
+}
+
+export function assertCanDeleteTransaction(
+  tx: Pick<Transaction, "status" | "voided_at" | "reverses_transaction_id">
+): void {
+  if (tx.reverses_transaction_id) {
+    throw new ConflictError("Transaksi reversal tidak dapat dihapus.", "cannot_delete_reversal");
+  }
+  if (tx.voided_at) {
+    throw new ConflictError("Transaksi yang sudah dibatalkan tidak dapat dihapus.", "cannot_delete_voided");
+  }
+  if (tx.status !== "draft") {
+    throw new ConflictError(
+      "Transaksi posted tidak dapat dihapus langsung. Gunakan Void untuk membuat pembalikan dengan audit trail.",
+      "cannot_delete_posted"
+    );
+  }
+}
+
+export function assertCanPostTransaction(
+  tx: Pick<Transaction, "status" | "voided_at" | "reverses_transaction_id">
+): void {
+  if (tx.reverses_transaction_id) {
+    throw new ConflictError("Transaksi reversal tidak dapat diposting ulang.", "cannot_post_reversal");
+  }
+  if (tx.voided_at) {
+    throw new ConflictError("Transaksi yang sudah dibatalkan tidak dapat diposting.", "cannot_post_voided");
+  }
+}
+
+export function assertCanVoidTransaction(
+  tx: Pick<Transaction, "status" | "voided_at" | "reverses_transaction_id" | "reversal_transaction_id">,
+  reason: string
+): string {
+  const trimmed = (reason ?? "").trim();
+  if (!trimmed) {
+    throw new ValidationError("Alasan pembatalan (void) wajib diisi.", "void_reason_required");
+  }
+  if (tx.reverses_transaction_id) {
+    throw new ConflictError("Transaksi reversal tidak dapat di-void ulang.", "cannot_void_reversal");
+  }
+  if (tx.voided_at || tx.reversal_transaction_id) {
+    throw new ConflictError("Transaksi ini sudah dibatalkan sebelumnya.", "already_voided", {
+      reversal_transaction_id: tx.reversal_transaction_id ?? null,
+    });
+  }
+  if (tx.status !== "posted") {
+    throw new ConflictError("Hanya transaksi berstatus posted yang dapat di-void.", "cannot_void_draft");
+  }
+  return trimmed;
+}
+
+export function buildReversalTransactionInput(original: Transaction, reason: string) {
+  const isTransfer = original.type === "transfer";
+  const baseDesc = original.description || original.merchant || original.type;
+  return {
+    occurred_at: new Date().toISOString(),
+    local_date: original.local_date,
+    type: original.type,
+    status: "posted" as const,
+    is_expected: original.is_expected,
+    is_refund: original.is_refund,
+    adjustment_direction: original.adjustment_direction,
+    account_id: isTransfer && original.destination_account_id ? original.destination_account_id : original.account_id,
+    destination_account_id: isTransfer ? original.account_id : null,
+    transfer_group_id: isTransfer ? original.transfer_group_id : null,
+    amount_minor: original.amount_minor,
+    currency: original.currency,
+    category_id: isTransfer ? null : original.category_id,
+    category_name_snapshot: isTransfer ? null : original.category_name_snapshot,
+    merchant: original.merchant,
+    description: `Reversal: ${baseDesc}`.slice(0, 240),
+    notes: `Void reason: ${reason.trim()}`.slice(0, 1000),
+    input_source: "system" as const,
+    receipt_id: null,
+    voided_at: null,
+    voided_by: null,
+    void_reason: null,
+    reversal_transaction_id: null,
+    reverses_transaction_id: original.id,
+  };
+}
 
 /**
  * Signed ledger effect of a single posted transaction on a given account.
  * Transfers debit source (`account_id`) and credit destination (`destination_account_id`).
  * Credit cards are liabilities modeled uniformly: spending decreases (goes more negative),
  * while a transfer/payment into the credit card account increases (moves toward 0).
+ * Both voided originals and reversals stay `posted` so original + reversal net to 0.
  */
 export function getAccountDeltaMinor(tx: Transaction, accountId: string): number {
   if (tx.deleted_at || tx.status !== "posted" || tx.is_expected) {
@@ -20,20 +128,22 @@ export function getAccountDeltaMinor(tx: Transaction, accountId: string): number
   }
 
   const amt = assertIntegerMinor(tx.amount_minor, "tx.amount_minor");
+  const sign = tx.reverses_transaction_id ? -1 : 1;
 
   if (tx.type === "income") {
-    return tx.account_id === accountId ? amt : 0;
+    return tx.account_id === accountId ? sign * amt : 0;
   }
 
   if (tx.type === "expense") {
-    // Refund marked as expense-refund restores money or income refund; handle explicit direction
     if (tx.account_id === accountId) {
-      return tx.is_refund ? amt : -amt;
+      const base = tx.is_refund ? amt : -amt;
+      return sign * base;
     }
     return 0;
   }
 
   if (tx.type === "transfer") {
+    // Transfer reversals already swap account_id and destination_account_id
     let delta = 0;
     if (tx.account_id === accountId) delta -= amt;
     if (tx.destination_account_id === accountId) delta += amt;
@@ -42,7 +152,8 @@ export function getAccountDeltaMinor(tx: Transaction, accountId: string): number
 
   if (tx.type === "adjustment") {
     if (tx.account_id !== accountId) return 0;
-    return tx.adjustment_direction === "debit" ? -amt : amt;
+    const base = tx.adjustment_direction === "debit" ? -amt : amt;
+    return sign * base;
   }
 
   return 0;
@@ -131,7 +242,7 @@ export interface TransactionFilters {
   accountId?: string;
   categoryId?: string;
   type?: Transaction["type"];
-  status?: Transaction["status"];
+  status?: Transaction["status"] | "voided";
   tag?: string;
   search?: string;
 }
@@ -159,7 +270,11 @@ export function filterTransactions(
         if (!matchesMain && !matchesSplit) return false;
       }
       if (filters.type && tx.type !== filters.type) return false;
-      if (filters.status && tx.status !== filters.status) return false;
+      if (filters.status === "voided") {
+        if (!tx.voided_at) return false;
+      } else if (filters.status && tx.status !== filters.status) {
+        return false;
+      }
       if (filters.tag && !tx.tags.includes(filters.tag)) return false;
       if (searchLower) {
         const hay = `${tx.description} ${tx.merchant ?? ""} ${tx.notes} ${tx.category_name_snapshot ?? ""}`.toLowerCase();
@@ -240,49 +355,52 @@ function summarizePeriodTotals(
       continue;
     }
 
+    const sign = tx.reverses_transaction_id ? -1 : 1;
+
     if (tx.type === "transfer") {
       // Transfers NEVER count as income or expense
-      transferVolumeMinor += tx.amount_minor;
+      transferVolumeMinor += sign * tx.amount_minor;
       continue;
     }
 
     if (tx.type === "adjustment") {
       adjustmentsNetMinor +=
-        tx.adjustment_direction === "debit" ? -tx.amount_minor : tx.amount_minor;
+        sign * (tx.adjustment_direction === "debit" ? -tx.amount_minor : tx.amount_minor);
       continue;
     }
 
     if (tx.type === "income") {
       if (tx.is_refund) {
-        refundsMinor += tx.amount_minor;
+        refundsMinor += sign * tx.amount_minor;
       } else {
-        incomeMinor += tx.amount_minor;
+        incomeMinor += sign * tx.amount_minor;
       }
       continue;
     }
 
     if (tx.type === "expense") {
       if (tx.is_refund) {
-        refundsMinor += tx.amount_minor;
+        refundsMinor += sign * tx.amount_minor;
         continue;
       }
-      expenseMinor += tx.amount_minor;
+      expenseMinor += sign * tx.amount_minor;
 
       if (tx.splits.length > 0) {
         for (const split of tx.splits) {
           addCatSpend(
             split.category_id,
             split.category_name_snapshot ?? null,
-            split.amount_minor
+            sign * split.amount_minor
           );
         }
       } else {
-        addCatSpend(tx.category_id, tx.category_name_snapshot, tx.amount_minor);
+        addCatSpend(tx.category_id, tx.category_name_snapshot, sign * tx.amount_minor);
       }
     }
   }
 
   const spendingByCategory: CategorySpendingItem[] = Array.from(categorySpendMap.values())
+    .filter((x) => x.amount > 0)
     .map((x) => ({
       category_id: x.category_id,
       category_name: x.name,
@@ -372,7 +490,7 @@ export function computeMonthlyReport(params: {
   );
 
   const savingsProgress: SavingsGoalProgressItem[] = savingsGoals
-    .filter((g) => !g.is_archived)
+    .filter((g) => !g.is_archived && (g.status ?? "active") === "active")
     .map((g) => {
       const linkedBalance = g.linked_account_id
         ? accBalanceMap.get(g.linked_account_id) ?? 0
