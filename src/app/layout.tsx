@@ -6,7 +6,7 @@ import { AppShell } from "@/components/AppShell";
 
 export const metadata: Metadata = {
   title: "Money Tracker+",
-  description: "Personal ledger-based money tracker with fast entry, receipt drafts, and Apple Shortcut ingestion.",
+  description: "Pencatatan keuangan pribadi yang rapi, cepat, dan mudah dipantau.",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
@@ -18,6 +18,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
   themeColor: "#0f766e",
 };
 

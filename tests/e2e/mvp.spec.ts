@@ -13,9 +13,9 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
 
     // 1. Login via UI (click dev/test demo filler button explicitly)
     await page.goto("/login");
-    await expect(page.getByRole("heading", { name: "Money Tracker+" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Kelola keuanganmu dengan lebih rapi" })).toBeVisible();
     await page.getByRole("button", { name: /Isi Akun Demo Lokal/i }).click();
-    await page.getByRole("button", { name: "Masuk ke Ledger" }).click();
+    await page.locator('form button[type="submit"]').click();
     await page.waitForURL("**/");
     await expect(page.getByTestId("kpi-total-balance")).toBeVisible();
 
@@ -29,7 +29,7 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
     await page.getByRole("button", { name: "Simpan Akun" }).click();
     await expect(page.getByText("Seabank E2E")).toBeVisible();
 
-    await page.getByRole("button", { name: "Kategori" }).click();
+    await page.getByRole("tab", { name: "Kategori" }).click();
     await page.getByPlaceholder(/Nama kategori/i).fill("Gadget E2E");
     await page.getByRole("button", { name: "Simpan Kategori" }).click();
     await expect(page.getByText("Gadget E2E")).toBeVisible();
@@ -47,7 +47,7 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
     await expect(page.getByText("Draft Makan Malam")).toBeVisible();
 
     // 4. Confirm Draft -> verify balance updates to 19,568,000 & monthly expense updates
-    await page.getByRole("button", { name: "Posting" }).first().click();
+    await page.getByRole("button", { name: "Catat Sekarang" }).first().click();
     await expect(page.getByTestId("kpi-total-balance")).toContainText("19.568.000");
     await expect(page.getByTestId("kpi-expense")).toContainText("282.000"); // 32,000 + 250,000
 
@@ -56,8 +56,8 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
     await page.getByRole("button", { name: "Transfer" }).click();
     await page.locator("#manual-amount").fill("200000");
     await page.locator("#manual-desc").fill("Transfer Uji E2E");
-    await page.getByRole("button", { name: "Catat & Posting" }).click();
-    await expect(page.getByText(/Transaksi Rp 200\.000 berhasil diposting/i)).toBeVisible();
+    await page.getByRole("button", { name: "Catat Sekarang" }).click();
+    await expect(page.getByText(/Transaksi Rp 200\.000 berhasil dicatat/i)).toBeVisible();
     await page.goto("/");
     await expect(page.getByTestId("kpi-total-balance")).toContainText("19.568.000");
     await expect(page.getByTestId("kpi-expense")).toContainText("282.000");
@@ -66,9 +66,9 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
     await page.goto("/add?tab=nlp");
     await page.locator("#nlp-input").fill("Makan siang 50 ribu pakai BCA hari ini");
     await page.getByRole("button", { name: /Buat Preview Draft/i }).click();
-    await expect(page.getByText("Review Draft AI")).toBeVisible();
-    await page.getByRole("button", { name: /Konfirmasi & Posting/i }).click();
-    await expect(page.getByText(/Draft NLP dikonfirmasi/i)).toBeVisible();
+    await expect(page.getByText("Tinjau Draft")).toBeVisible();
+    await page.getByRole("button", { name: /Konfirmasi & Catat/i }).click();
+    await expect(page.getByText(/Draft berhasil dikonfirmasi/i)).toBeVisible();
 
     // 6. Receipt Upload -> extract into draft -> confirm & post
     await page.goto("/add?tab=receipt");
@@ -81,8 +81,8 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
     await page.locator("#receipt-hint").fill("Kopi Tuku 40 ribu BCA");
     await page.getByRole("button", { name: /Ekstrak ke Draft/i }).click();
     await expect(page.getByText("Review Hasil Ekstraksi Struk")).toBeVisible();
-    await page.getByRole("button", { name: /Konfirmasi & Posting Struk/i }).click();
-    await expect(page.getByText(/Struk dikonfirmasi & diposting/i)).toBeVisible();
+    await page.getByRole("button", { name: /Konfirmasi & Catat Struk/i }).click();
+    await expect(page.getByText(/Struk dikonfirmasi & dicatat/i)).toBeVisible();
 
     // 7. Apple Shortcut Personal Token creation + /api/shortcut/ingest + Idempotency retry
     await page.goto("/settings");
