@@ -10,8 +10,7 @@ const STYLES: Record<FeedbackVariant, string> = {
     "border-red-300 bg-red-50 text-red-900 dark:bg-red-950/40 dark:border-red-800 dark:text-red-200",
   warning:
     "border-amber-300 bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:border-amber-800 dark:text-amber-200",
-  info:
-    "border-cardBorder bg-muted text-foreground",
+  info: "border-cardBorder bg-muted text-foreground",
 };
 
 interface InlineFeedbackProps {
@@ -35,7 +34,7 @@ export function InlineFeedback({ variant, message, onDismiss }: InlineFeedbackPr
     <div
       role={isAlert ? "alert" : "status"}
       aria-live={isAlert ? "assertive" : "polite"}
-      className={`px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm flex items-center justify-between gap-2 ${STYLES[variant]}`}
+      className={`px-4 py-3 rounded-badge border text-xs sm:text-sm flex items-center justify-between gap-2 ${STYLES[variant]}`}
     >
       <div className="flex items-center gap-2 min-w-0">
         <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -46,7 +45,7 @@ export function InlineFeedback({ variant, message, onDismiss }: InlineFeedbackPr
           type="button"
           onClick={onDismiss}
           aria-label="Tutup pesan"
-          className="inline-flex items-center justify-center rounded-lg p-1.5 hover:bg-black/5 dark:hover:bg-white/10 touch-target shrink-0"
+          className="inline-flex items-center justify-center rounded-full p-1.5 hover:bg-black/5 dark:hover:bg-white/10 touch-target shrink-0"
         >
           <X className="w-4 h-4" aria-hidden="true" />
         </button>

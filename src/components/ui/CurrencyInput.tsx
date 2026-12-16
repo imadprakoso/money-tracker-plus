@@ -35,13 +35,13 @@ export function CurrencyInput({
         : null;
 
   return (
-    <div className="space-y-1">
+    <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
-        <label htmlFor={id} className="block text-xs font-medium text-foreground">
+        <label htmlFor={id} className="block text-xs font-medium text-mutedForeground">
           {label}
         </label>
         {parsed !== null && trimmed !== "" && (
-          <span className="text-xs font-semibold text-primary tabular-nums">
+          <span className="text-xs font-semibold text-foreground tabular-nums">
             = {formatMoney(parsed)}
           </span>
         )}
@@ -49,7 +49,9 @@ export function CurrencyInput({
       <div className="relative flex items-center">
         <span
           aria-hidden="true"
-          className="absolute left-3.5 text-sm font-semibold text-mutedForeground select-none"
+          className={`absolute left-4 font-semibold text-mutedForeground select-none ${
+            large ? "text-lg" : "text-sm"
+          }`}
         >
           Rp
         </span>
@@ -62,13 +64,17 @@ export function CurrencyInput({
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
           aria-invalid={Boolean(error)}
-          className={`w-full pl-10 pr-3 rounded-xl border bg-background tabular-nums touch-target ${
+          className={`w-full pr-4 rounded-2xl border bg-card tabular-nums touch-target ${
             error ? "border-red-500" : "border-cardBorder"
-          } ${large ? "py-3 text-lg sm:text-xl font-bold" : "py-2.5 text-sm font-semibold"}`}
+          } ${
+            large
+              ? "pl-12 py-3.5 text-xl sm:text-2xl font-bold"
+              : "pl-11 py-2.5 text-sm font-semibold"
+          }`}
         />
       </div>
       {error ? (
-        <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+        <p role="alert" className="text-xs text-expense">
           {error}
         </p>
       ) : hint ? (

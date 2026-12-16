@@ -16,6 +16,7 @@ import {
   Settings,
   Sun,
   Wallet,
+  WalletCards,
   X,
 } from "lucide-react";
 import { useTheme } from "./Providers";
@@ -26,6 +27,17 @@ interface SessionInfo {
   ai_provider: string;
   ai_available?: boolean;
   user?: { id: string; email: string };
+}
+
+export function BrandMark({ className = "" }: { className?: string }) {
+  return (
+    <span
+      className={`brand-mark grid size-10 shrink-0 place-items-center rounded-[14px] ${className}`}
+      aria-hidden="true"
+    >
+      <WalletCards className="w-5 h-5" />
+    </span>
+  );
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -84,14 +96,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   ];
 
   const secondaryDesktopNav = [
-    { href: "/add?tab=receipt", label: "Upload Struk", icon: Camera, active: pathname === "/add" && tab === "receipt" },
+    {
+      href: "/add?tab=receipt",
+      label: "Upload Struk",
+      icon: Camera,
+      active: pathname === "/add" && tab === "receipt",
+    },
     { href: "/import", label: "Import CSV", icon: FileSpreadsheet, active: pathname === "/import" },
     { href: "/settings", label: "Pengaturan", icon: Settings, active: pathname === "/settings" },
   ];
 
   const mobileNav = [
-    { href: "/", label: "Ringkasan", icon: LayoutDashboard, active: pathname === "/" },
-    { href: "/add", label: "Catat", icon: PlusCircle, active: isAddPage && tab !== "receipt" },
+    { href: "/", label: "Ringkas", icon: LayoutDashboard, active: pathname === "/" },
+    { href: "/add", label: "Catat", icon: PlusCircle, active: isAddPage && tab !== "receipt", featured: true },
     { href: "/transactions", label: "Riwayat", icon: History, active: pathname === "/transactions" },
     { href: "/accounts", label: "Akun", icon: Wallet, active: pathname === "/accounts" },
   ];
@@ -101,59 +118,59 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="min-h-screen flex flex-col md:flex-row bg-background text-foreground">
-      {/* Desktop Sidebar */}
-      <aside className="hidden md:flex md:w-64 md:flex-col md:border-r md:border-cardBorder md:bg-card md:p-4 md:justify-between shrink-0">
+    <div className="min-h-screen flex flex-col bg-background text-foreground">
+      {/* Desktop Sidebar (240px / w-60) */}
+      <aside
+        className="hidden md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:w-60 md:flex-col md:justify-between bg-card px-4 py-6 border-r border-cardBorder/60"
+        style={{ boxShadow: "8px 0 32px rgba(33, 33, 33, 0.04)" }}
+      >
         <div className="space-y-6">
-          <div className="px-2 pt-1">
-            <Link href="/" className="inline-block rounded-lg">
-              <span className="text-base font-bold tracking-tight text-foreground">
-                Money Tracker+
-              </span>
-            </Link>
-            <p className="text-xs text-mutedForeground mt-0.5">Catatan Keuangan Pribadi</p>
-          </div>
-
           <Link
-            href="/add"
-            className="flex items-center justify-center gap-2 w-full px-4 py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold shadow-sm hover:opacity-95 transition-opacity touch-target"
+            href="/"
+            aria-label="Money Tracker+ — Ringkasan"
+            className="flex items-center gap-3 px-2 py-1 rounded-2xl hover:bg-muted/70 transition-colors"
           >
+            <BrandMark />
+            <div className="min-w-0">
+              <div className="text-sm font-semibold tracking-tight text-foreground truncate">
+                Money Tracker+
+              </div>
+              <div className="text-[11px] text-mutedForeground truncate">Keuangan Pribadi</div>
+            </div>
+          </Link>
+
+          <Link href="/add" className="cta w-full touch-target">
             <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>Catat Transaksi</span>
           </Link>
 
           <div className="space-y-5">
-            <div>
-              <div className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-mutedForeground">
-                Menu Utama
-              </div>
-              <nav className="space-y-1" aria-label="Menu Utama">
-                {primaryDesktopNav.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      aria-current={item.active ? "page" : undefined}
-                      className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium touch-target transition-colors ${
-                        item.active
-                          ? "bg-primary/10 text-primary font-semibold"
-                          : "text-mutedForeground hover:bg-muted hover:text-foreground"
-                      }`}
-                    >
-                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span>{item.label}</span>
-                    </Link>
-                  );
-                })}
-              </nav>
-            </div>
+            <nav className="space-y-1.5" aria-label="Menu Utama">
+              {primaryDesktopNav.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    aria-current={item.active ? "page" : undefined}
+                    className={`flex items-center gap-3 px-4 py-2.5 rounded-full text-sm touch-target transition-colors ${
+                      item.active
+                        ? "bg-active text-foreground font-semibold"
+                        : "text-mutedForeground font-medium hover:bg-muted hover:text-foreground"
+                    }`}
+                  >
+                    <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{item.label}</span>
+                  </Link>
+                );
+              })}
+            </nav>
 
-            <div>
-              <div className="px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-mutedForeground">
-                Alat &amp; Pengaturan
+            <div className="border-t border-cardBorder/60 pt-4">
+              <div className="px-4 mb-1.5 text-[11px] font-medium uppercase tracking-wider text-mutedForeground">
+                Alat
               </div>
-              <nav className="space-y-1" aria-label="Alat dan Pengaturan">
+              <nav className="space-y-1.5" aria-label="Alat dan Pengaturan">
                 {secondaryDesktopNav.map((item) => {
                   const Icon = item.icon;
                   return (
@@ -161,14 +178,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       key={item.href}
                       href={item.href}
                       aria-current={item.active ? "page" : undefined}
-                      className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium touch-target transition-colors ${
+                      className={`flex items-center gap-3 px-4 py-2.5 rounded-full text-sm touch-target transition-colors ${
                         item.active
-                          ? "bg-primary/10 text-primary font-semibold"
-                          : "text-mutedForeground hover:bg-muted hover:text-foreground"
+                          ? "bg-active text-foreground font-semibold"
+                          : "text-mutedForeground font-medium hover:bg-muted hover:text-foreground"
                       }`}
                     >
-                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span>{item.label}</span>
+                      <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{item.label}</span>
                     </Link>
                   );
                 })}
@@ -177,12 +194,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
 
-        <div className="pt-4 border-t border-cardBorder space-y-2.5">
+        <div className="pt-4 border-t border-cardBorder/60 space-y-2">
           {session?.user?.email && (
-            <div
-              className="px-2 text-xs text-mutedForeground truncate"
-              title={session.user.email}
-            >
+            <div className="px-3 text-xs text-mutedForeground truncate" title={session.user.email}>
               {session.user.email}
             </div>
           )}
@@ -190,7 +204,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={toggleTheme}
-              className="flex-1 flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-cardBorder text-xs font-medium text-mutedForeground hover:text-foreground hover:bg-muted touch-target"
+              className="quiet flex-1 text-xs py-2 px-3 touch-target"
               aria-label="Ubah tema terang atau gelap"
             >
               {theme === "dark" ? (
@@ -203,7 +217,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={handleLogout}
-              className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-cardBorder text-xs font-medium text-mutedForeground hover:text-red-600 hover:bg-muted touch-target"
+              className="round border border-cardBorder/70 hover:text-expense touch-target"
               aria-label="Keluar dari akun"
               title="Keluar"
             >
@@ -213,50 +227,75 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
 
-      {/* Mobile Top Header */}
-      <header className="md:hidden sticky top-0 z-20 flex items-center justify-between px-4 py-2.5 bg-card/95 backdrop-blur border-b border-cardBorder">
-        <Link href="/" className="min-w-0">
-          <div className="text-sm font-bold leading-tight truncate text-foreground">
-            Money Tracker+
-          </div>
-          <div className="text-[11px] text-mutedForeground truncate">
-            Catatan Keuangan Pribadi
-          </div>
-        </Link>
-        <div className="flex items-center gap-1 shrink-0">
-          <Link
-            href="/add"
-            aria-label="Catat transaksi baru"
-            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-primary text-primaryForeground text-xs font-semibold touch-target"
-          >
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>Catat</span>
+      {/* Sticky 64px Top Header */}
+      <header className="sticky top-0 z-20 h-16 border-b border-cardBorder/50 bg-background/90 backdrop-blur-xl md:ml-60">
+        <div className="mx-auto flex h-full max-w-[1340px] items-center justify-between gap-3 px-4 sm:px-8 xl:px-10">
+          <Link href="/" className="flex items-center gap-2.5 min-w-0 md:hidden">
+            <BrandMark className="size-9 rounded-xl" />
+            <div className="min-w-0">
+              <div className="text-sm font-semibold leading-tight truncate text-foreground">
+                Money Tracker+
+              </div>
+              <div className="text-[11px] text-mutedForeground truncate">Keuangan Pribadi</div>
+            </div>
           </Link>
+          <span aria-hidden="true" className="hidden md:block" />
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href="/add"
+              aria-label="Catat transaksi baru"
+              title="Catat transaksi baru"
+              className="round border border-cardBorder/70 bg-card text-foreground md:hidden touch-target"
+            >
+              <Plus className="w-5 h-5" aria-hidden="true" />
+            </Link>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Ganti ke tema terang" : "Ganti ke tema gelap"}
+              title={theme === "dark" ? "Tema terang" : "Tema gelap"}
+              className="round bg-muted text-foreground touch-target"
+            >
+              {theme === "dark" ? (
+                <Sun className="w-5 h-5" aria-hidden="true" />
+              ) : (
+                <Moon className="w-5 h-5" aria-hidden="true" />
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 min-w-0 pb-28 md:pb-10">
-        <div className="max-w-5xl mx-auto px-3 sm:px-6 py-4 md:py-6">{children}</div>
+      <main className="flex-1 min-w-0 md:ml-60 pb-28 md:pb-12">
+        <div className="mx-auto max-w-[1340px] px-4 pt-5 sm:px-8 md:pt-7 xl:px-10">{children}</div>
       </main>
 
       {/* Mobile Bottom Navigation */}
       <nav
-        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-card/95 backdrop-blur border-t border-cardBorder grid grid-cols-5 pb-safe"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-card/95 backdrop-blur-xl border-t border-cardBorder/60 grid grid-cols-5 pb-safe"
+        style={{ boxShadow: "0 -10px 30px rgba(33, 33, 33, 0.08)" }}
         aria-label="Navigasi Mobile"
       >
         {mobileNav.map((item) => {
           const Icon = item.icon;
+          const featured = Boolean(item.featured);
           return (
             <Link
               key={item.href}
               href={item.href}
               aria-current={item.active ? "page" : undefined}
               className={`flex flex-col items-center justify-center py-1.5 text-[11px] touch-target ${
-                item.active ? "text-primary font-semibold" : "text-mutedForeground font-medium"
+                item.active ? "text-foreground font-semibold" : "text-mutedForeground font-medium"
               }`}
             >
-              <Icon className="w-5 h-5 mb-0.5" aria-hidden="true" />
+              {featured ? (
+                <span className="grid size-8 place-items-center rounded-full bg-primary text-primaryForeground mb-0.5 shadow-sm">
+                  <Icon className="w-4 h-4" aria-hidden="true" />
+                </span>
+              ) : (
+                <Icon className="w-5 h-5 mb-0.5" aria-hidden="true" />
+              )}
               <span className="truncate max-w-full px-0.5">{item.label}</span>
             </Link>
           );
@@ -268,7 +307,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           aria-controls="mobile-more-sheet"
           className={`flex flex-col items-center justify-center py-1.5 text-[11px] touch-target ${
             moreOpen || isSecondaryRoute
-              ? "text-primary font-semibold"
+              ? "text-foreground font-semibold"
               : "text-mutedForeground font-medium"
           }`}
         >
@@ -280,7 +319,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile "Lainnya" Bottom Sheet */}
       {moreOpen && (
         <div
-          className="md:hidden fixed inset-0 z-40 bg-black/45 flex items-end"
+          className="md:hidden fixed inset-0 z-40 flex items-end backdrop-blur-sm"
+          style={{ backgroundColor: "var(--overlay)" }}
           onClick={() => setMoreOpen(false)}
         >
           <div
@@ -289,11 +329,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             aria-modal="true"
             aria-label="Menu Lainnya"
             onClick={(e) => e.stopPropagation()}
-            className="w-full rounded-t-2xl bg-card border-t border-cardBorder p-4 pb-safe space-y-3 shadow-xl"
+            className="w-full rounded-t-card bg-card border-t border-cardBorder p-5 pb-safe space-y-3 shadow-xl"
           >
             <div className="flex items-center justify-between px-1">
               <div className="min-w-0">
-                <h2 className="text-sm font-bold text-foreground">Menu Lainnya</h2>
+                <h2 className="text-base font-semibold text-foreground">Menu Lainnya</h2>
                 {session?.user?.email && (
                   <p className="text-xs text-mutedForeground truncate">{session.user.email}</p>
                 )}
@@ -302,7 +342,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 onClick={() => setMoreOpen(false)}
                 aria-label="Tutup menu lainnya"
-                className="p-2 rounded-xl border border-cardBorder text-mutedForeground touch-target flex items-center justify-center"
+                className="round border border-cardBorder touch-target"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -311,21 +351,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="space-y-1.5">
               <Link
                 href="/add?tab=receipt"
-                className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-muted text-sm font-medium touch-target"
+                className="flex items-center gap-3 px-4 py-2.5 rounded-full hover:bg-muted text-sm font-medium touch-target"
               >
                 <Camera className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
                 <span>Upload Struk</span>
               </Link>
               <Link
                 href="/import"
-                className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-muted text-sm font-medium touch-target"
+                className="flex items-center gap-3 px-4 py-2.5 rounded-full hover:bg-muted text-sm font-medium touch-target"
               >
                 <FileSpreadsheet className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
                 <span>Import CSV</span>
               </Link>
               <Link
                 href="/settings"
-                className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-muted text-sm font-medium touch-target"
+                className="flex items-center gap-3 px-4 py-2.5 rounded-full hover:bg-muted text-sm font-medium touch-target"
               >
                 <Settings className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
                 <span>Pengaturan &amp; Shortcut</span>
@@ -333,7 +373,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={toggleTheme}
-                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-muted text-sm font-medium text-left touch-target"
+                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-full hover:bg-muted text-sm font-medium text-left touch-target"
               >
                 {theme === "dark" ? (
                   <Sun className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
@@ -345,7 +385,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-red-50 dark:hover:bg-red-950/30 text-sm font-medium text-red-600 dark:text-red-400 text-left touch-target"
+                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-full hover:bg-red-50 dark:hover:bg-red-950/30 text-sm font-medium text-expense text-left touch-target"
               >
                 <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>Keluar</span>
