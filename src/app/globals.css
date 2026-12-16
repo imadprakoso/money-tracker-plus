@@ -183,12 +183,16 @@ html.dark {
   }
 
   .hero-stat {
-    @apply rounded-2xl bg-background/70;
+    @apply rounded-2xl;
+    background-color: color-mix(in srgb, var(--muted) 45%, var(--card));
     border: 1px solid color-mix(in srgb, var(--card-border) 75%, transparent);
   }
 
   .sticky-action {
-    @apply sticky z-10 bg-background/95 backdrop-blur py-3 border-t border-cardBorder/50;
+    @apply sticky z-10 py-3;
+    background-color: color-mix(in srgb, var(--background) 92%, transparent);
+    backdrop-filter: blur(10px);
+    border-top: 1px solid color-mix(in srgb, var(--card-border) 50%, transparent);
     bottom: calc(68px + env(safe-area-inset-bottom));
   }
 
