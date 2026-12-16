@@ -11,6 +11,7 @@
   --muted-foreground: #475569;
   --primary: #0f766e;
   --primary-foreground: #ffffff;
+  --ring: #0f766e;
 }
 
 html.dark {
@@ -22,6 +23,7 @@ html.dark {
   --muted-foreground: #94a3b8;
   --primary: #14b8a6;
   --primary-foreground: #042f2e;
+  --ring: #2dd4bf;
 }
 
 html,
@@ -32,6 +34,22 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+*:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
@@ -40,5 +58,9 @@ body {
   .touch-target {
     min-height: 44px;
     min-width: 44px;
+  }
+
+  .pb-safe {
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
   }
 }

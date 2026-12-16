@@ -2,16 +2,18 @@
 
 import React, { createContext, useContext, useEffect, useState } from "react";
 
-type Theme = "light" | "dark";
+export type Theme = "light" | "dark";
 
 interface ThemeContextValue {
   theme: Theme;
   toggleTheme: () => void;
+  setTheme: (next: Theme) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
   theme: "light",
   toggleTheme: () => {},
+  setTheme: () => {},
 });
 
 export function useTheme() {
@@ -19,17 +21,17 @@ export function useTheme() {
 }
 
 export function Providers({ children }: { children: React.ReactNode }) {
-  const [theme, setTheme] = useState<Theme>("light");
+  const [theme, setThemeState] = useState<Theme>("light");
 
   useEffect(() => {
     const saved = window.localStorage.getItem("mtp_theme");
-    const preferred =
+    const preferred: Theme =
       saved === "dark" || saved === "light"
         ? saved
         : window.matchMedia("(prefers-color-scheme: dark)").matches
           ? "dark"
           : "light";
-    setTheme(preferred);
+    setThemeState(preferred);
     document.documentElement.classList.toggle("dark", preferred === "dark");
 
     if ("serviceWorker" in navigator) {
@@ -37,8 +39,14 @@ export function Providers({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const setTheme = (next: Theme) => {
+    setThemeState(next);
+    window.localStorage.setItem("mtp_theme", next);
+    document.documentElement.classList.toggle("dark", next === "dark");
+  };
+
   const toggleTheme = () => {
-    setTheme((prev) => {
+    setThemeState((prev) => {
       const next: Theme = prev === "dark" ? "light" : "dark";
       window.localStorage.setItem("mtp_theme", next);
       document.documentElement.classList.toggle("dark", next === "dark");
@@ -47,7 +55,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <ThemeContext.Provider value={{ theme, toggleTheme }}>
+    <ThemeContext.Provider value={{ theme, toggleTheme, setTheme }}>
       {children}
     </ThemeContext.Provider>
   );

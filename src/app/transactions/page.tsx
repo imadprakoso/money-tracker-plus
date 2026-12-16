@@ -1,10 +1,36 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Ban, Check, Download, Pencil, Search, Trash2 } from "lucide-react";
+import {
+  Ban,
+  Check,
+  Download,
+  History,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Search,
+  Trash2,
+} from "lucide-react";
 import type { Account, Category, Transaction } from "@/domain/types";
 import { formatMoney, parseIdrAmount } from "@/domain/money";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { InlineFeedback } from "@/components/ui/InlineFeedback";
+import { StatusBadge } from "@/components/ui/StatusBadge";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { SkeletonList } from "@/components/ui/Skeleton";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { CurrencyInput } from "@/components/ui/CurrencyInput";
+import {
+  getInputSourceLabel,
+  getTransactionActions,
+  getTransactionStatusDisplay,
+  getTransactionTypeLabel,
+} from "@/components/ui/formatters";
+
+const PAGE_SIZE = 25;
 
 export default function TransactionsPage() {
   const searchParams = useSearchParams();
@@ -12,23 +38,35 @@ export default function TransactionsPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [statusFilter, setStatusFilter] = useState(searchParams.get("status") || "");
-  const [typeFilter, setTypeFilter] = useState("");
+  const [typeFilter, setTypeFilter] = useState(searchParams.get("type") || "");
+
+  useEffect(() => {
+    const st = searchParams.get("status");
+    const tp = searchParams.get("type");
+    if (st !== null) setStatusFilter(st);
+    if (tp !== null) setTypeFilter(tp);
+  }, [searchParams]);
   const [accountFilter, setAccountFilter] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [search, setSearch] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
-  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
-  const [pendingVoidId, setPendingVoidId] = useState<string | null>(null);
-  const [voidReason, setVoidReason] = useState("");
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [pendingDeleteTx, setPendingDeleteTx] = useState<Transaction | null>(null);
+  const [pendingVoidTx, setPendingVoidTx] = useState<Transaction | null>(null);
+
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [editAmount, setEditAmount] = useState("");
   const [editDesc, setEditDesc] = useState("");
   const [editDate, setEditDate] = useState("");
   const [editAccountId, setEditAccountId] = useState("");
   const [editCategoryId, setEditCategoryId] = useState("");
+
   const [highlightTxId, setHighlightTxId] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -45,18 +83,46 @@ export default function TransactionsPage() {
     return p.toString();
   }, [statusFilter, typeFilter, accountFilter, categoryFilter, search, startDate, endDate]);
 
+  const hasActiveFilters = Boolean(
+    statusFilter || typeFilter || accountFilter || categoryFilter || search.trim() || startDate || endDate
+  );
+
+  const resetFilters = () => {
+    setStatusFilter("");
+    setTypeFilter("");
+    setAccountFilter("");
+    setCategoryFilter("");
+    setSearch("");
+    setStartDate("");
+    setEndDate("");
+    setVisibleCount(PAGE_SIZE);
+  };
+
   const loadData = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const qs = buildQuery();
       const [txRes, accRes, catRes] = await Promise.all([
-        fetch(`/api/transactions${qs ? `?${qs}` : ""}`).then((r) => r.json()),
-        fetch("/api/accounts?includeArchived=true").then((r) => r.json()),
-        fetch("/api/categories?includeArchived=true").then((r) => r.json()),
+        fetch(`/api/transactions${qs ? `?${qs}` : ""}`),
+        fetch("/api/accounts?includeArchived=true"),
+        fetch("/api/categories?includeArchived=true"),
       ]);
-      setTransactions(txRes.transactions ?? []);
-      setAccounts(accRes.accounts ?? []);
-      setCategories(catRes.categories ?? []);
+      if (!txRes.ok) {
+        setLoadError("Gagal memuat daftar transaksi.");
+        return;
+      }
+      const [txJson, accJson, catJson] = await Promise.all([
+        txRes.json(),
+        accRes.json(),
+        catRes.json(),
+      ]);
+      setTransactions(txJson.transactions ?? []);
+      setAccounts(accJson.accounts ?? []);
+      setCategories(catJson.categories ?? []);
+      setVisibleCount(PAGE_SIZE);
+    } catch {
+      setLoadError("Koneksi terganggu saat memuat riwayat transaksi.");
     } finally {
       setLoading(false);
     }
@@ -66,57 +132,79 @@ export default function TransactionsPage() {
     loadData();
   }, [loadData]);
 
+  const jumpToTx = (txId: string) => {
+    setHighlightTxId(txId);
+    const idx = transactions.findIndex((t) => t.id === txId);
+    if (idx >= visibleCount) {
+      setVisibleCount(idx + 5);
+    }
+    window.setTimeout(() => {
+      document.getElementById(`tx-${txId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 50);
+  };
+
   const accMap = new Map(accounts.map((a) => [a.id, a.name]));
 
   const postDraft = async (txId: string) => {
     setErr(null);
     setMsg(null);
-    const res = await fetch(`/api/transactions/${txId}/post`, { method: "POST" });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErr(typeof json.error === "string" ? json.error : "Gagal memposting draft.");
-      return;
+    setBusyId(txId);
+    try {
+      const res = await fetch(`/api/transactions/${txId}/post`, { method: "POST" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErr(typeof json.error === "string" ? json.error : "Gagal mencatat draft.");
+        return;
+      }
+      setMsg("Draft berhasil dicatat dan saldo diperbarui.");
+      await loadData();
+    } finally {
+      setBusyId(null);
     }
-    setMsg("Draft berhasil diposting ke buku besar.");
-    await loadData();
   };
 
-  const confirmDelete = async (txId: string) => {
+  const confirmDelete = async () => {
+    if (!pendingDeleteTx) return;
     setErr(null);
     setMsg(null);
-    const res = await fetch(`/api/transactions/${txId}`, { method: "DELETE" });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErr(typeof json.error === "string" ? json.error : "Gagal menghapus draft.");
-      setPendingDeleteId(null);
-      return;
+    setBusyId(pendingDeleteTx.id);
+    try {
+      const res = await fetch(`/api/transactions/${pendingDeleteTx.id}`, { method: "DELETE" });
+      const json = await res.json().catch(() => ({}));
+      setPendingDeleteTx(null);
+      if (!res.ok) {
+        setErr(typeof json.error === "string" ? json.error : "Gagal menghapus draft.");
+        return;
+      }
+      setMsg("Draft transaksi dihapus.");
+      await loadData();
+    } finally {
+      setBusyId(null);
     }
-    setPendingDeleteId(null);
-    setMsg("Draft transaksi dihapus.");
-    await loadData();
   };
 
-  const confirmVoid = async (txId: string) => {
+  const confirmVoid = async (reason?: string) => {
+    if (!pendingVoidTx || !reason?.trim()) return;
     setErr(null);
     setMsg(null);
-    if (!voidReason.trim()) {
-      setErr("Alasan pembatalan (void) wajib diisi.");
-      return;
+    setBusyId(pendingVoidTx.id);
+    try {
+      const res = await fetch(`/api/transactions/${pendingVoidTx.id}/void`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErr(typeof json.error === "string" ? json.error : "Gagal membatalkan transaksi.");
+        return;
+      }
+      setPendingVoidTx(null);
+      setMsg("Transaksi dibatalkan dan transaksi pembalik telah dibuat agar saldo kembali semula.");
+      await loadData();
+    } finally {
+      setBusyId(null);
     }
-    const res = await fetch(`/api/transactions/${txId}/void`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reason: voidReason.trim() }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErr(typeof json.error === "string" ? json.error : "Gagal membatalkan transaksi.");
-      return;
-    }
-    setPendingVoidId(null);
-    setVoidReason("");
-    setMsg("Transaksi dibatalkan dan entri reversal telah dibuat.");
-    await loadData();
   };
 
   const openEditDraft = (tx: Transaction) => {
@@ -137,197 +225,270 @@ export default function TransactionsPage() {
     setMsg(null);
     const parsedAmt = parseIdrAmount(editAmount);
     if (!parsedAmt) {
-      setErr("Nominal edit draft harus berupa bilangan bulat > 0.");
+      setErr("Nominal edit draft harus berupa bilangan bulat lebih dari 0.");
       return;
     }
-    const res = await fetch(`/api/transactions/${editingTx.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        local_date: editDate,
-        amount_minor: parsedAmt,
-        description: editDesc,
-        account_id: editAccountId,
-        category_id: editingTx.type === "transfer" ? null : editCategoryId || null,
-      }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErr(typeof json.error === "string" ? json.error : "Gagal menyimpan perubahan draft.");
-      return;
+    setBusyId(editingTx.id);
+    try {
+      const res = await fetch(`/api/transactions/${editingTx.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          local_date: editDate,
+          amount_minor: parsedAmt,
+          description: editDesc,
+          account_id: editAccountId,
+          category_id: editingTx.type === "transfer" ? null : editCategoryId || null,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setErr(typeof json.error === "string" ? json.error : "Gagal menyimpan perubahan draft.");
+        return;
+      }
+      setEditingTx(null);
+      setMsg("Perubahan draft disimpan.");
+      await loadData();
+    } finally {
+      setBusyId(null);
     }
-    setEditingTx(null);
-    setMsg("Perubahan draft disimpan.");
-    await loadData();
   };
 
   const exportUrl = `/api/export/csv${buildQuery() ? `?${buildQuery()}` : ""}`;
+  const visibleTransactions = transactions.slice(0, visibleCount);
+  const remainingCount = Math.max(0, transactions.length - visibleCount);
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight">Riwayat Transaksi</h1>
-          <p className="text-xs text-mutedForeground">
-            Filter, review draft, void posted transaksi, atau export ke CSV aman dari formula injection.
-          </p>
-        </div>
-        <a
-          href={exportUrl}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-cardBorder bg-card text-xs font-semibold hover:bg-muted touch-target"
-        >
-          <Download className="w-4 h-4" />
-          <span>Export CSV</span>
-        </a>
-      </div>
+      <PageHeader
+        title="Riwayat Transaksi"
+        description="Cari, tinjau draft, batalkan transaksi tercatat dengan aman, atau unduh laporan CSV."
+        actions={
+          <div className="flex items-center gap-2">
+            <a
+              href={exportUrl}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-cardBorder bg-card text-xs font-semibold hover:bg-muted touch-target"
+            >
+              <Download className="w-4 h-4" aria-hidden="true" />
+              <span>Export CSV</span>
+            </a>
+            <Link
+              href="/add"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary text-primaryForeground text-xs font-semibold touch-target"
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              <span>Catat</span>
+            </Link>
+          </div>
+        }
+      />
 
-      {err && <div className="p-3 rounded-xl border border-red-300 bg-red-50 text-xs text-red-700">{err}</div>}
-      {msg && <div className="p-3 rounded-xl border border-emerald-300 bg-emerald-50 text-xs text-emerald-700">{msg}</div>}
+      {err && <InlineFeedback variant="error" message={err} onDismiss={() => setErr(null)} />}
+      {msg && <InlineFeedback variant="success" message={msg} onDismiss={() => setMsg(null)} />}
+      {loadError && (
+        <InlineFeedback variant="error" message={loadError} onDismiss={() => setLoadError(null)} />
+      )}
 
-      {/* Filters */}
-      <div className="rounded-xl border border-cardBorder bg-card p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
-        <div className="relative">
-          <Search className="w-4 h-4 absolute left-3 top-3 text-mutedForeground" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari merchant / keterangan"
-            className="w-full pl-9 pr-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-          />
-        </div>
-
-        <select
-          aria-label="Filter Status"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-        >
-          <option value="">Semua Status</option>
-          <option value="posted">Posted</option>
-          <option value="draft">Draft</option>
-          <option value="voided">Voided</option>
-        </select>
-
-        <select
-          aria-label="Filter Jenis"
-          value={typeFilter}
-          onChange={(e) => setTypeFilter(e.target.value)}
-          className="px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-        >
-          <option value="">Semua Jenis</option>
-          <option value="expense">Expense</option>
-          <option value="income">Income</option>
-          <option value="transfer">Transfer</option>
-          <option value="adjustment">Adjustment</option>
-        </select>
-
-        <select
-          aria-label="Filter Akun"
-          value={accountFilter}
-          onChange={(e) => setAccountFilter(e.target.value)}
-          className="px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-        >
-          <option value="">Semua Akun</option>
-          {accounts.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-            </option>
-          ))}
-        </select>
-
-        <select
-          aria-label="Filter Kategori"
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-          className="px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-        >
-          <option value="">Semua Kategori</option>
-          {categories.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name} ({c.kind})
-            </option>
-          ))}
-        </select>
-
-        <input
-          type="date"
-          aria-label="Tanggal Mulai"
-          value={startDate}
-          onChange={(e) => setStartDate(e.target.value)}
-          className="px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-        />
-        <input
-          type="date"
-          aria-label="Tanggal Selesai"
-          value={endDate}
-          onChange={(e) => setEndDate(e.target.value)}
-          className="px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-        />
-      </div>
-
-      {/* Inline Draft Edit Form */}
-      {editingTx && (
-        <form onSubmit={saveEditDraft} className="rounded-xl border border-cardBorder bg-card p-4 space-y-2.5 text-xs">
-          <div className="font-semibold text-sm">Edit Draft Transaksi</div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-            <input
-              type="date"
-              value={editDate}
-              onChange={(e) => setEditDate(e.target.value)}
-              className="px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
+      {/* Search & Filters */}
+      <section aria-label="Pencarian dan Filter Transaksi" className="rounded-2xl border border-cardBorder bg-card p-3.5 space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+          <div className="relative flex items-center">
+            <Search
+              className="w-4 h-4 absolute left-3 text-mutedForeground pointer-events-none"
+              aria-hidden="true"
             />
             <input
               type="text"
-              value={editAmount}
-              onChange={(e) => setEditAmount(e.target.value)}
-              placeholder="Nominal IDR"
-              className="px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm tabular-nums touch-target"
+              aria-label="Cari toko atau keterangan transaksi"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Cari toko / keterangan"
+              className="w-full pl-9 pr-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
             />
-            <select
-              value={editAccountId}
-              onChange={(e) => setEditAccountId(e.target.value)}
-              className="px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
+          </div>
+
+          <select
+            aria-label="Filter Status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+          >
+            <option value="">Semua Status</option>
+            <option value="posted">Tercatat</option>
+            <option value="draft">Draft</option>
+            <option value="voided">Dibatalkan</option>
+          </select>
+
+          <select
+            aria-label="Filter Jenis"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+          >
+            <option value="">Semua Jenis</option>
+            <option value="expense">Pengeluaran</option>
+            <option value="income">Pemasukan</option>
+            <option value="transfer">Transfer</option>
+            <option value="adjustment">Penyesuaian</option>
+          </select>
+
+          <select
+            aria-label="Filter Akun"
+            value={accountFilter}
+            onChange={(e) => setAccountFilter(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+          >
+            <option value="">Semua Akun</option>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter Kategori"
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+          >
+            <option value="">Semua Kategori</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name} ({c.kind === "income" ? "Pemasukan" : "Pengeluaran"})
+              </option>
+            ))}
+          </select>
+
+          <input
+            type="date"
+            aria-label="Tanggal Mulai"
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+          />
+          <input
+            type="date"
+            aria-label="Tanggal Selesai"
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+          />
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-cardBorder text-xs font-semibold hover:bg-muted touch-target"
             >
-              {accounts.filter((a) => !a.is_archived || a.id === editAccountId).map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-            {editingTx.type !== "transfer" && (
-              <select
-                value={editCategoryId}
-                onChange={(e) => setEditCategoryId(e.target.value)}
-                className="px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-              >
-                <option value="">Tanpa Kategori</option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Reset Filter</span>
+            </button>
+          )}
+        </div>
+
+        {hasActiveFilters && (
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-mutedForeground">
+            <span>Filter aktif:</span>
+            {statusFilter && <span className="px-2 py-0.5 rounded-full bg-muted">Status: {statusFilter}</span>}
+            {typeFilter && <span className="px-2 py-0.5 rounded-full bg-muted">Jenis: {typeFilter}</span>}
+            {search.trim() && <span className="px-2 py-0.5 rounded-full bg-muted">Cari: &ldquo;{search.trim()}&rdquo;</span>}
+            {(startDate || endDate) && (
+              <span className="px-2 py-0.5 rounded-full bg-muted">
+                Periode: {startDate || "..."} s/d {endDate || "..."}
+              </span>
             )}
           </div>
-          <input
-            type="text"
-            value={editDesc}
-            onChange={(e) => setEditDesc(e.target.value)}
-            placeholder="Keterangan"
-            className="w-full px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-          />
-          <div className="flex gap-2">
+        )}
+      </section>
+
+      {/* Inline Draft Edit Form */}
+      {editingTx && (
+        <form
+          onSubmit={saveEditDraft}
+          className="rounded-2xl border border-primary/40 bg-card p-4 space-y-3 text-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold">Edit Draft Transaksi</h2>
+            <StatusBadge tone="draft" label="Draft" />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="space-y-1">
+              <label htmlFor="edit-tx-date" className="block text-xs font-medium">Tanggal</label>
+              <input
+                id="edit-tx-date"
+                type="date"
+                value={editDate}
+                onChange={(e) => setEditDate(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+              />
+            </div>
+            <CurrencyInput
+              id="edit-tx-amount"
+              label="Nominal (IDR)"
+              value={editAmount}
+              onChange={setEditAmount}
+              placeholder="Nominal"
+            />
+            <div className="space-y-1">
+              <label htmlFor="edit-tx-account" className="block text-xs font-medium">Akun</label>
+              <select
+                id="edit-tx-account"
+                value={editAccountId}
+                onChange={(e) => setEditAccountId(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+              >
+                {accounts
+                  .filter((a) => !a.is_archived || a.id === editAccountId)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+            {editingTx.type !== "transfer" && (
+              <div className="space-y-1">
+                <label htmlFor="edit-tx-category" className="block text-xs font-medium">Kategori</label>
+                <select
+                  id="edit-tx-category"
+                  value={editCategoryId}
+                  onChange={(e) => setEditCategoryId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                >
+                  <option value="">Tanpa Kategori</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="edit-tx-desc" className="block text-xs font-medium">Keterangan</label>
+            <input
+              id="edit-tx-desc"
+              type="text"
+              value={editDesc}
+              onChange={(e) => setEditDesc(e.target.value)}
+              placeholder="Keterangan transaksi"
+              className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+            />
+          </div>
+          <div className="flex flex-wrap gap-2">
             <button
               type="submit"
-              className="px-3 py-2 rounded-lg bg-primary text-primaryForeground font-semibold touch-target"
+              disabled={busyId === editingTx.id}
+              className="px-4 py-2 rounded-xl bg-primary text-primaryForeground text-xs font-semibold touch-target"
             >
-              Simpan Draft
+              Simpan Perubahan
             </button>
             <button
               type="button"
               onClick={() => setEditingTx(null)}
-              className="px-3 py-2 rounded-lg border border-cardBorder touch-target"
+              className="px-4 py-2 rounded-xl border border-cardBorder text-xs font-semibold touch-target"
             >
               Batal
             </button>
@@ -336,98 +497,119 @@ export default function TransactionsPage() {
       )}
 
       {/* Transactions List */}
-      <div className="rounded-xl border border-cardBorder bg-card divide-y divide-cardBorder">
+      <div className="rounded-2xl border border-cardBorder bg-card divide-y divide-cardBorder">
         {loading ? (
-          <div className="p-6 text-xs text-mutedForeground">Memuat transaksi...</div>
+          <SkeletonList rows={5} />
         ) : transactions.length === 0 ? (
-          <div className="p-6 text-xs text-mutedForeground text-center">
-            Tidak ada transaksi yang cocok dengan filter.
-          </div>
+          hasActiveFilters ? (
+            <EmptyState
+              icon={<Search className="w-5 h-5" aria-hidden="true" />}
+              title="Tidak ada transaksi yang cocok"
+              description="Coba ubah kata kunci pencarian atau reset filter untuk melihat semua transaksi."
+              actionLabel="Reset Filter"
+              onAction={resetFilters}
+            />
+          ) : (
+            <EmptyState
+              icon={<History className="w-5 h-5" aria-hidden="true" />}
+              title="Belum ada transaksi tercatat"
+              description="Semua transaksi draft maupun yang sudah tercatat akan muncul rapi di sini."
+              actionLabel="Catat Transaksi Pertama"
+              actionHref="/add"
+            />
+          )
         ) : (
-          transactions.map((tx) => {
+          visibleTransactions.map((tx) => {
             const fromAcc = accMap.get(tx.account_id) || "Akun";
             const toAcc = tx.destination_account_id
               ? accMap.get(tx.destination_account_id) || "Tujuan"
               : null;
-            const isVoided = Boolean(tx.voided_at);
-            const isReversal = Boolean(tx.reverses_transaction_id);
+            const statusInfo = getTransactionStatusDisplay(tx);
+            const actions = getTransactionActions(tx);
+            const isVoided = statusInfo.key === "voided";
+            const isReversal = statusInfo.key === "reversal";
 
             return (
-              <div
+              <article
                 key={tx.id}
                 id={`tx-${tx.id}`}
-                className={`p-3.5 space-y-2 ${highlightTxId === tx.id ? "bg-muted/50" : ""}`}
+                className={`p-3.5 sm:p-4 space-y-2 transition-colors ${
+                  highlightTxId === tx.id
+                    ? "bg-primary/5 ring-1 ring-inset ring-primary/30"
+                    : isVoided
+                      ? "bg-muted/30"
+                      : ""
+                }`}
               >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0 flex-1">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                  <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className={`text-sm font-medium truncate ${isVoided ? "line-through text-mutedForeground" : ""}`}>
-                        {tx.description || tx.merchant || tx.category_name_snapshot || tx.type}
+                      <span
+                        className={`text-sm font-semibold break-words ${
+                          isVoided ? "line-through text-mutedForeground" : "text-foreground"
+                        }`}
+                      >
+                        {tx.description ||
+                          tx.merchant ||
+                          tx.category_name_snapshot ||
+                          getTransactionTypeLabel(tx.type)}
                       </span>
-                      {tx.status === "draft" && (
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200 font-semibold">
-                          Draft
-                        </span>
-                      )}
-                      {isVoided && (
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200 font-semibold">
-                          Voided
-                        </span>
-                      )}
-                      {isReversal && (
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200 font-semibold">
-                          Reversal
-                        </span>
-                      )}
-                      {tx.is_expected && (
-                        <span className="text-[11px] px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200">
-                          Ekspektasi
-                        </span>
-                      )}
+                      <StatusBadge tone={statusInfo.key} label={statusInfo.label} />
+                      {tx.is_expected && <StatusBadge tone="expected" label="Ekspektasi" />}
                     </div>
-                    <div className="text-xs text-mutedForeground mt-0.5">
-                      {tx.local_date} •{" "}
-                      {tx.type === "transfer" && toAcc
-                        ? `${fromAcc} -> ${toAcc}`
-                        : `${fromAcc} • ${tx.category_name_snapshot || tx.type}`}{" "}
-                      • {tx.input_source}
-                      {isVoided && tx.void_reason ? ` • Alasan void: ${tx.void_reason}` : ""}
+
+                    <div className="text-xs text-mutedForeground flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <span className="tabular-nums">{tx.local_date}</span>
+                      <span>•</span>
+                      <span>
+                        {tx.type === "transfer" && toAcc
+                          ? `${fromAcc} -> ${toAcc}`
+                          : `${fromAcc} • ${tx.category_name_snapshot || getTransactionTypeLabel(tx.type)}`}
+                      </span>
+                      <span>•</span>
+                      <span>{getInputSourceLabel(tx.input_source)}</span>
+                      {isVoided && tx.void_reason && (
+                        <>
+                          <span>•</span>
+                          <span>Alasan: {tx.void_reason}</span>
+                        </>
+                      )}
                       {isVoided && tx.reversal_transaction_id && (
                         <>
-                          {" • "}
+                          <span>•</span>
                           <button
                             type="button"
-                            onClick={() => setHighlightTxId(tx.reversal_transaction_id ?? null)}
-                            className="underline font-medium"
+                            onClick={() => jumpToTx(tx.reversal_transaction_id!)}
+                            className="underline font-semibold text-primary hover:opacity-80"
                           >
-                            Lihat Reversal #{tx.reversal_transaction_id.slice(0, 8)}
+                            Lihat Pembalik #{tx.reversal_transaction_id.slice(0, 8)}
                           </button>
                         </>
                       )}
                       {isReversal && tx.reverses_transaction_id && (
                         <>
-                          {" • "}
+                          <span>•</span>
                           <button
                             type="button"
-                            onClick={() => setHighlightTxId(tx.reverses_transaction_id ?? null)}
-                            className="underline font-medium"
+                            onClick={() => jumpToTx(tx.reverses_transaction_id!)}
+                            className="underline font-semibold text-primary hover:opacity-80"
                           >
-                            Asal #{tx.reverses_transaction_id.slice(0, 8)}
+                            Transaksi Asal #{tx.reverses_transaction_id.slice(0, 8)}
                           </button>
                         </>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 flex-wrap">
                     <div
-                      className={`text-sm font-bold tabular-nums ${
+                      className={`text-sm sm:text-base font-bold tabular-nums ${
                         isVoided
                           ? "line-through text-mutedForeground"
                           : tx.type === "income"
                             ? "text-emerald-600 dark:text-emerald-400"
-                            : tx.type === "transfer"
-                              ? "text-sky-600 dark:text-sky-400"
+                            : tx.type === "expense"
+                              ? "text-red-600 dark:text-red-400"
                               : "text-foreground"
                       }`}
                     >
@@ -435,103 +617,97 @@ export default function TransactionsPage() {
                       {formatMoney(tx.amount_minor, tx.currency)}
                     </div>
 
-                    {tx.status === "draft" && (
-                      <>
+                    <div className="flex items-center gap-1.5">
+                      {actions.canEdit && (
                         <button
                           type="button"
                           onClick={() => openEditDraft(tx)}
                           aria-label="Edit draft"
-                          className="p-2 rounded-lg border border-cardBorder text-mutedForeground hover:bg-muted touch-target"
+                          className="inline-flex items-center justify-center p-2 rounded-xl border border-cardBorder text-mutedForeground hover:bg-muted hover:text-foreground touch-target"
                         >
-                          <Pencil className="w-3.5 h-3.5" />
+                          <Pencil className="w-4 h-4" aria-hidden="true" />
                         </button>
+                      )}
+                      {actions.canPost && (
                         <button
                           type="button"
+                          disabled={busyId === tx.id}
                           onClick={() => postDraft(tx.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-primary text-primaryForeground text-xs font-semibold touch-target"
+                          className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-primary text-primaryForeground text-xs font-semibold touch-target disabled:opacity-50"
                         >
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Posting</span>
+                          <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Catat</span>
                         </button>
-                        {pendingDeleteId === tx.id ? (
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => confirmDelete(tx.id)}
-                              className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold touch-target"
-                            >
-                              Yakin
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setPendingDeleteId(null)}
-                              className="px-2 py-1.5 rounded-lg border border-cardBorder text-xs touch-target"
-                            >
-                              Batal
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setPendingDeleteId(tx.id)}
-                            aria-label="Hapus draft"
-                            className="p-2 rounded-lg border border-cardBorder text-mutedForeground hover:bg-muted touch-target"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </>
-                    )}
-
-                    {tx.status === "posted" && !isVoided && !isReversal && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPendingVoidId(pendingVoidId === tx.id ? null : tx.id);
-                          setVoidReason("");
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-cardBorder text-xs font-semibold text-mutedForeground hover:bg-muted touch-target"
-                      >
-                        <Ban className="w-3.5 h-3.5" />
-                        <span>Void</span>
-                      </button>
-                    )}
+                      )}
+                      {actions.canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteTx(tx)}
+                          aria-label="Hapus draft"
+                          className="inline-flex items-center justify-center p-2 rounded-xl border border-cardBorder text-mutedForeground hover:text-red-600 hover:bg-muted touch-target"
+                        >
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      )}
+                      {actions.canVoid && (
+                        <button
+                          type="button"
+                          onClick={() => setPendingVoidTx(tx)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-cardBorder text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 touch-target"
+                        >
+                          <Ban className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Batalkan</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
-
-                {pendingVoidId === tx.id && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-                    <input
-                      type="text"
-                      value={voidReason}
-                      onChange={(e) => setVoidReason(e.target.value)}
-                      placeholder="Alasan pembatalan wajib diisi..."
-                      className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => confirmVoid(tx.id)}
-                      className="px-3 py-1.5 rounded-lg bg-red-600 text-white font-semibold touch-target"
-                    >
-                      Konfirmasi Void
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPendingVoidId(null);
-                        setVoidReason("");
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg border border-cardBorder touch-target"
-                    >
-                      Batal
-                    </button>
-                  </div>
-                )}
-              </div>
+              </article>
             );
           })
         )}
       </div>
+
+      {remainingCount > 0 && (
+        <div className="flex justify-center pt-1">
+          <button
+            type="button"
+            onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+            className="px-4 py-2.5 rounded-xl border border-cardBorder bg-card hover:bg-muted text-xs font-semibold touch-target"
+          >
+            Tampilkan lebih banyak ({remainingCount} lagi)
+          </button>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={Boolean(pendingDeleteTx)}
+        title="Hapus draft transaksi?"
+        description={`Draft "${
+          pendingDeleteTx?.description || pendingDeleteTx?.merchant || "Transaksi"
+        }" akan dihapus dari daftar. Saldo akun tidak berubah karena draft belum pernah dicatat.`}
+        confirmLabel="Hapus Draft"
+        variant="danger"
+        busy={Boolean(busyId)}
+        onCancel={() => setPendingDeleteTx(null)}
+        onConfirm={confirmDelete}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingVoidTx)}
+        title="Batalkan transaksi tercatat?"
+        description={`Transaksi "${
+          pendingVoidTx?.description || pendingVoidTx?.merchant || "Transaksi"
+        }" (${pendingVoidTx ? formatMoney(pendingVoidTx.amount_minor, pendingVoidTx.currency) : ""}) tetap disimpan sebagai histori bertanda Dibatalkan, dan sistem otomatis membuat satu transaksi pembalik agar saldo akun kembali seperti semula.`}
+        confirmLabel="Batalkan Transaksi"
+        variant="danger"
+        requireReason
+        reasonLabel="Alasan Pembatalan"
+        reasonPlaceholder="Contoh: Salah nominal / salah rekening"
+        busy={Boolean(busyId)}
+        onCancel={() => setPendingVoidTx(null)}
+        onConfirm={confirmVoid}
+      />
     </div>
   );
 }

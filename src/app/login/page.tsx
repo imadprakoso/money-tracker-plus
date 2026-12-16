@@ -2,18 +2,26 @@
 
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Lock, Mail, User } from "lucide-react";
+import { Eye, EyeOff, Lock, Mail, Moon, Sun, User, Wallet } from "lucide-react";
+import { useTheme } from "@/components/Providers";
+import { InlineFeedback } from "@/components/ui/InlineFeedback";
 
 export default function LoginPage() {
   const router = useRouter();
+  const { theme, toggleTheme } = useTheme();
   const [tab, setTab] = useState<"login" | "register">("login");
-  const [mode, setMode] = useState<"local" | "supabase">("supabase");
   const [allowDemoLogin, setAllowDemoLogin] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [displayName, setDisplayName] = useState("Owner");
+  const [showPassword, setShowPassword] = useState(false);
+  const [displayName, setDisplayName] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{
+    email?: string;
+    password?: string;
+    displayName?: string;
+  }>({});
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -24,168 +32,295 @@ export default function LoginPage() {
           setError(data.error);
           return;
         }
-        if (data.mode) setMode(data.mode);
         setAllowDemoLogin(Boolean(data.allow_demo_login));
         if (data.authenticated) router.replace("/");
       })
       .catch(() => {});
   }, [router]);
 
+  const validate = () => {
+    const next: { email?: string; password?: string; displayName?: string } = {};
+    if (!email.trim() || !email.includes("@")) {
+      next.email = "Masukkan alamat email yang valid.";
+    }
+    if (password.length < 6) {
+      next.password = "Kata sandi minimal 6 karakter.";
+    }
+    if (tab === "register" && !displayName.trim()) {
+      next.displayName = "Nama tampilan wajib diisi.";
+    }
+    setFieldErrors(next);
+    return Object.keys(next).length === 0;
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
     setError(null);
     setNotice(null);
+    if (!validate()) return;
 
+    setLoading(true);
     try {
       const endpoint = tab === "login" ? "/api/auth/login" : "/api/auth/register";
       const payload =
         tab === "login"
-          ? { email, password }
-          : { email, password, display_name: displayName };
+          ? { email: email.trim(), password }
+          : { email: email.trim(), password, display_name: displayName.trim() };
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error || "Autentikasi gagal.");
+        const rawErr = typeof data.error === "string" ? data.error : "";
+        if (rawErr.toLowerCase().includes("invalid login")) {
+          setError("Email atau kata sandi belum cocok. Periksa kembali lalu coba lagi.");
+        } else {
+          setError(rawErr || "Gagal masuk. Periksa data kamu dan coba lagi.");
+        }
         setLoading(false);
         return;
       }
       if (data.needs_confirmation) {
-        setNotice("Akun dibuat. Cek email konfirmasi dari Supabase sebelum login.");
+        setNotice("Akun berhasil dibuat. Periksa kotak masuk email kamu untuk mengonfirmasi akun sebelum masuk.");
         setLoading(false);
         return;
       }
       router.replace("/");
     } catch {
-      setError("Koneksi gagal. Coba lagi.");
+      setError("Koneksi terganggu. Periksa internet kamu lalu coba lagi.");
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4 py-8 bg-background text-foreground">
-      <div className="w-full max-w-sm bg-card border border-cardBorder rounded-2xl p-6 shadow-sm">
-        <div className="mb-5">
-          <div className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-muted text-mutedForeground mb-2">
-            {mode === "supabase" ? "Supabase Auth" : "Local Dev Mode"}
+    <div className="min-h-screen flex flex-col justify-center px-4 py-8 bg-background text-foreground">
+      <div className="w-full max-w-sm mx-auto space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="inline-flex items-center gap-2 text-sm font-bold text-primary">
+            <span className="w-8 h-8 rounded-xl bg-primary/10 flex items-center justify-center">
+              <Wallet className="w-4 h-4" aria-hidden="true" />
+            </span>
+            <span>Money Tracker+</span>
           </div>
-          <h1 className="text-xl font-bold tracking-tight">Money Tracker+</h1>
-          <p className="text-xs text-mutedForeground mt-1">
-            Buku kas pribadi cepat dengan saldo integer &amp; draft reviewable.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-muted mb-4">
           <button
             type="button"
-            onClick={() => {
-              setTab("login");
-              setError(null);
-            }}
-            className={`py-2 rounded-lg text-xs font-semibold touch-target ${
-              tab === "login" ? "bg-card text-foreground shadow-sm" : "text-mutedForeground"
-            }`}
+            onClick={toggleTheme}
+            aria-label={theme === "dark" ? "Ganti ke tema terang" : "Ganti ke tema gelap"}
+            className="inline-flex items-center justify-center rounded-xl border border-cardBorder bg-card text-mutedForeground hover:text-foreground hover:bg-muted touch-target"
           >
-            Masuk
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setTab("register");
-              setError(null);
-            }}
-            className={`py-2 rounded-lg text-xs font-semibold touch-target ${
-              tab === "register" ? "bg-card text-foreground shadow-sm" : "text-mutedForeground"
-            }`}
-          >
-            Daftar Baru
+            {theme === "dark" ? (
+              <Sun className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <Moon className="w-4 h-4" aria-hidden="true" />
+            )}
           </button>
         </div>
 
-        {error && (
-          <div className="mb-4 p-3 rounded-lg border border-red-300 bg-red-50 dark:bg-red-950/30 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
-            {error}
+        <div className="bg-card border border-cardBorder rounded-2xl p-6 shadow-sm space-y-5">
+          <div className="space-y-1.5">
+            <h1 className="text-xl font-bold tracking-tight text-foreground">
+              Kelola keuanganmu dengan lebih rapi
+            </h1>
+            <p className="text-xs sm:text-sm text-mutedForeground leading-relaxed">
+              Catat pemasukan, pengeluaran, dan perpindahan saldo dalam satu tempat.
+            </p>
           </div>
-        )}
-        {notice && (
-          <div className="mb-4 p-3 rounded-lg border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 text-xs text-emerald-700 dark:text-emerald-300">
-            {notice}
-          </div>
-        )}
 
-        <form onSubmit={submit} className="space-y-3">
-          {tab === "register" && (
-            <div>
-              <label className="block text-xs font-medium mb-1">Nama Tampilan</label>
-              <div className="relative">
-                <User className="w-4 h-4 absolute left-3 top-3 text-mutedForeground" />
-                <input
-                  type="text"
-                  required
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-cardBorder bg-background text-sm touch-target focus:outline-none focus:ring-2 focus:ring-primary"
-                />
-              </div>
-            </div>
+          <div
+            role="tablist"
+            aria-label="Pilih cara masuk atau daftar"
+            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-muted border border-cardBorder"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "login"}
+              onClick={() => {
+                setTab("login");
+                setError(null);
+                setNotice(null);
+                setFieldErrors({});
+              }}
+              className={`py-2 rounded-lg text-xs font-semibold touch-target transition-colors ${
+                tab === "login"
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-mutedForeground hover:text-foreground"
+              }`}
+            >
+              Masuk
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "register"}
+              onClick={() => {
+                setTab("register");
+                setError(null);
+                setNotice(null);
+                setFieldErrors({});
+              }}
+              className={`py-2 rounded-lg text-xs font-semibold touch-target transition-colors ${
+                tab === "register"
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-mutedForeground hover:text-foreground"
+              }`}
+            >
+              Buat Akun
+            </button>
+          </div>
+
+          {error && (
+            <InlineFeedback
+              variant="error"
+              message={error}
+              onDismiss={() => setError(null)}
+            />
+          )}
+          {notice && (
+            <InlineFeedback
+              variant="success"
+              message={notice}
+              onDismiss={() => setNotice(null)}
+            />
           )}
 
-          <div>
-            <label className="block text-xs font-medium mb-1">Email</label>
-            <div className="relative">
-              <Mail className="w-4 h-4 absolute left-3 top-3 text-mutedForeground" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="nama@email.com"
-                className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-cardBorder bg-background text-sm touch-target focus:outline-none focus:ring-2 focus:ring-primary"
-              />
+          <form onSubmit={submit} noValidate className="space-y-3.5">
+            {tab === "register" && (
+              <div className="space-y-1">
+                <label htmlFor="login-display-name" className="block text-xs font-medium">
+                  Nama Tampilan
+                </label>
+                <div className="relative flex items-center">
+                  <User
+                    className="w-4 h-4 absolute left-3 text-mutedForeground pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="login-display-name"
+                    type="text"
+                    autoComplete="name"
+                    value={displayName}
+                    onChange={(e) => {
+                      setDisplayName(e.target.value);
+                      if (fieldErrors.displayName) setFieldErrors({ ...fieldErrors, displayName: undefined });
+                    }}
+                    placeholder="Contoh: Imad"
+                    aria-invalid={Boolean(fieldErrors.displayName)}
+                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                  />
+                </div>
+                {fieldErrors.displayName && (
+                  <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                    {fieldErrors.displayName}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <label htmlFor="login-email" className="block text-xs font-medium">
+                Email
+              </label>
+              <div className="relative flex items-center">
+                <Mail
+                  className="w-4 h-4 absolute left-3 text-mutedForeground pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  id="login-email"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (fieldErrors.email) setFieldErrors({ ...fieldErrors, email: undefined });
+                  }}
+                  placeholder="nama@email.com"
+                  aria-invalid={Boolean(fieldErrors.email)}
+                  className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                />
+              </div>
+              {fieldErrors.email && (
+                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                  {fieldErrors.email}
+                </p>
+              )}
             </div>
-          </div>
 
-          <div>
-            <label className="block text-xs font-medium mb-1">Password</label>
-            <div className="relative">
-              <Lock className="w-4 h-4 absolute left-3 top-3 text-mutedForeground" />
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Minimal 6 karakter"
-                className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-cardBorder bg-background text-sm touch-target focus:outline-none focus:ring-2 focus:ring-primary"
-              />
+            <div className="space-y-1">
+              <label htmlFor="login-password" className="block text-xs font-medium">
+                Kata Sandi
+              </label>
+              <div className="relative flex items-center">
+                <Lock
+                  className="w-4 h-4 absolute left-3 text-mutedForeground pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  id="login-password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete={tab === "login" ? "current-password" : "new-password"}
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (fieldErrors.password) setFieldErrors({ ...fieldErrors, password: undefined });
+                  }}
+                  placeholder="Minimal 6 karakter"
+                  aria-invalid={Boolean(fieldErrors.password)}
+                  className="w-full pl-9 pr-12 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
+                  className="absolute right-1 inline-flex items-center justify-center rounded-lg text-mutedForeground hover:text-foreground touch-target"
+                >
+                  {showPassword ? (
+                    <EyeOff className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="w-4 h-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+              {fieldErrors.password && (
+                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                  {fieldErrors.password}
+                </p>
+              )}
             </div>
-          </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-2.5 rounded-lg bg-primary text-primaryForeground font-semibold text-sm touch-target disabled:opacity-60"
-          >
-            {loading ? "Memproses..." : tab === "login" ? "Masuk ke Ledger" : "Buat Akun"}
-          </button>
-        </form>
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-2.5 rounded-xl bg-primary text-primaryForeground font-semibold text-sm touch-target disabled:opacity-60"
+            >
+              {loading
+                ? tab === "login"
+                  ? "Sedang masuk..."
+                  : "Membuat akun..."
+                : tab === "login"
+                  ? "Masuk"
+                  : "Buat Akun"}
+            </button>
+          </form>
 
-        {allowDemoLogin && tab === "login" && (
-          <button
-            type="button"
-            onClick={() => {
-              setEmail("demo@moneytracker.local");
-              setPassword("DemoPass123!");
-            }}
-            className="mt-3 w-full py-2 rounded-lg border border-cardBorder text-xs font-medium text-mutedForeground hover:bg-muted touch-target"
-          >
-            Isi Akun Demo Lokal (Dev/Test)
-          </button>
-        )}
+          {allowDemoLogin && tab === "login" && (
+            <button
+              type="button"
+              onClick={() => {
+                setEmail("demo@moneytracker.local");
+                setPassword("DemoPass123!");
+                setFieldErrors({});
+                setError(null);
+              }}
+              className="w-full py-2 rounded-xl border border-cardBorder text-xs font-medium text-mutedForeground hover:bg-muted touch-target"
+            >
+              Isi Akun Demo Lokal (Dev/Test)
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
