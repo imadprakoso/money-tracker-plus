@@ -4,6 +4,9 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
   Ban,
   Check,
   Download,
@@ -12,10 +15,12 @@ import {
   Plus,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 import type { Account, Category, Transaction } from "@/domain/types";
 import { formatMoney, parseIdrAmount } from "@/domain/money";
+import { useBalanceVisibility } from "@/components/Providers";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { InlineFeedback } from "@/components/ui/InlineFeedback";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -34,6 +39,7 @@ const PAGE_SIZE = 25;
 
 export default function TransactionsPage() {
   const searchParams = useSearchParams();
+  const { hideBalance } = useBalanceVisibility();
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -42,14 +48,19 @@ export default function TransactionsPage() {
 
   const [statusFilter, setStatusFilter] = useState(searchParams.get("status") || "");
   const [typeFilter, setTypeFilter] = useState(searchParams.get("type") || "");
+  const [accountFilter, setAccountFilter] = useState(
+    searchParams.get("accountId") || searchParams.get("account") || ""
+  );
 
   useEffect(() => {
     const st = searchParams.get("status");
     const tp = searchParams.get("type");
+    const ac = searchParams.get("accountId") || searchParams.get("account");
     if (st !== null) setStatusFilter(st);
     if (tp !== null) setTypeFilter(tp);
+    if (ac !== null) setAccountFilter(ac);
   }, [searchParams]);
-  const [accountFilter, setAccountFilter] = useState("");
+
   const [categoryFilter, setCategoryFilter] = useState("");
   const [search, setSearch] = useState("");
   const [startDate, setStartDate] = useState("");
@@ -259,23 +270,17 @@ export default function TransactionsPage() {
   const remainingCount = Math.max(0, transactions.length - visibleCount);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <PageHeader
         title="Riwayat Transaksi"
         description="Cari, tinjau draft, batalkan transaksi tercatat dengan aman, atau unduh laporan CSV."
         actions={
           <div className="flex items-center gap-2">
-            <a
-              href={exportUrl}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-cardBorder bg-card text-xs font-semibold hover:bg-muted touch-target"
-            >
+            <a href={exportUrl} className="quiet text-xs sm:text-sm touch-target">
               <Download className="w-4 h-4" aria-hidden="true" />
               <span>Export CSV</span>
             </a>
-            <Link
-              href="/add"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary text-primaryForeground text-xs font-semibold touch-target"
-            >
+            <Link href="/add" className="cta text-xs sm:text-sm touch-target">
               <Plus className="w-4 h-4" aria-hidden="true" />
               <span>Catat</span>
             </Link>
@@ -290,11 +295,11 @@ export default function TransactionsPage() {
       )}
 
       {/* Search & Filters */}
-      <section aria-label="Pencarian dan Filter Transaksi" className="rounded-2xl border border-cardBorder bg-card p-3.5 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
-          <div className="relative flex items-center">
+      <section aria-label="Pencarian dan Filter Transaksi" className="panel p-4 sm:p-5 space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="relative flex items-center min-w-0">
             <Search
-              className="w-4 h-4 absolute left-3 text-mutedForeground pointer-events-none"
+              className="w-4 h-4 absolute left-3.5 text-mutedForeground pointer-events-none"
               aria-hidden="true"
             />
             <input
@@ -303,7 +308,7 @@ export default function TransactionsPage() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari toko / keterangan"
-              className="w-full pl-9 pr-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+              className="control pl-10 touch-target"
             />
           </div>
 
@@ -311,7 +316,7 @@ export default function TransactionsPage() {
             aria-label="Filter Status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+            className="control touch-target"
           >
             <option value="">Semua Status</option>
             <option value="posted">Tercatat</option>
@@ -323,7 +328,7 @@ export default function TransactionsPage() {
             aria-label="Filter Jenis"
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+            className="control touch-target"
           >
             <option value="">Semua Jenis</option>
             <option value="expense">Pengeluaran</option>
@@ -336,7 +341,7 @@ export default function TransactionsPage() {
             aria-label="Filter Akun"
             value={accountFilter}
             onChange={(e) => setAccountFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+            className="control touch-target"
           >
             <option value="">Semua Akun</option>
             {accounts.map((a) => (
@@ -350,7 +355,7 @@ export default function TransactionsPage() {
             aria-label="Filter Kategori"
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+            className="control touch-target"
           >
             <option value="">Semua Kategori</option>
             {categories.map((c) => (
@@ -365,21 +370,21 @@ export default function TransactionsPage() {
             aria-label="Tanggal Mulai"
             value={startDate}
             onChange={(e) => setStartDate(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+            className="control touch-target"
           />
           <input
             type="date"
             aria-label="Tanggal Selesai"
             value={endDate}
             onChange={(e) => setEndDate(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+            className="control touch-target"
           />
 
           {hasActiveFilters && (
             <button
               type="button"
               onClick={resetFilters}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-cardBorder text-xs font-semibold hover:bg-muted touch-target"
+              className="quiet text-xs touch-target"
             >
               <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Reset Filter</span>
@@ -387,40 +392,48 @@ export default function TransactionsPage() {
           )}
         </div>
 
-        {hasActiveFilters && (
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-mutedForeground">
-            <span>Filter aktif:</span>
-            {statusFilter && <span className="px-2 py-0.5 rounded-full bg-muted">Status: {statusFilter}</span>}
-            {typeFilter && <span className="px-2 py-0.5 rounded-full bg-muted">Jenis: {typeFilter}</span>}
-            {search.trim() && <span className="px-2 py-0.5 rounded-full bg-muted">Cari: &ldquo;{search.trim()}&rdquo;</span>}
-            {(startDate || endDate) && (
-              <span className="px-2 py-0.5 rounded-full bg-muted">
-                Periode: {startDate || "..."} s/d {endDate || "..."}
-              </span>
-            )}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-mutedForeground">
+          <span className="tabular-nums">{transactions.length} transaksi ditemukan</span>
+          {hasActiveFilters && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              {statusFilter && <span className="px-2.5 py-0.5 rounded-full bg-muted">Status: {statusFilter}</span>}
+              {typeFilter && <span className="px-2.5 py-0.5 rounded-full bg-muted">Jenis: {typeFilter}</span>}
+              {search.trim() && (
+                <span className="px-2.5 py-0.5 rounded-full bg-muted">
+                  Cari: &ldquo;{search.trim()}&rdquo;
+                </span>
+              )}
+              {(startDate || endDate) && (
+                <span className="px-2.5 py-0.5 rounded-full bg-muted">
+                  Periode: {startDate || "..."} s/d {endDate || "..."}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Inline Draft Edit Form */}
       {editingTx && (
         <form
           onSubmit={saveEditDraft}
-          className="rounded-2xl border border-primary/40 bg-card p-4 space-y-3 text-xs"
+          className="panel border-primary p-5 space-y-4 text-xs"
         >
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold">Edit Draft Transaksi</h2>
+            <h2 className="text-base font-semibold">Edit Draft Transaksi</h2>
             <StatusBadge tone="draft" label="Draft" />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="space-y-1">
-              <label htmlFor="edit-tx-date" className="block text-xs font-medium">Tanggal</label>
+              <label htmlFor="edit-tx-date" className="block text-xs font-medium text-mutedForeground">
+                Tanggal
+              </label>
               <input
                 id="edit-tx-date"
                 type="date"
                 value={editDate}
                 onChange={(e) => setEditDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                className="control touch-target"
               />
             </div>
             <CurrencyInput
@@ -431,12 +444,14 @@ export default function TransactionsPage() {
               placeholder="Nominal"
             />
             <div className="space-y-1">
-              <label htmlFor="edit-tx-account" className="block text-xs font-medium">Akun</label>
+              <label htmlFor="edit-tx-account" className="block text-xs font-medium text-mutedForeground">
+                Akun
+              </label>
               <select
                 id="edit-tx-account"
                 value={editAccountId}
                 onChange={(e) => setEditAccountId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                className="control touch-target"
               >
                 {accounts
                   .filter((a) => !a.is_archived || a.id === editAccountId)
@@ -449,12 +464,14 @@ export default function TransactionsPage() {
             </div>
             {editingTx.type !== "transfer" && (
               <div className="space-y-1">
-                <label htmlFor="edit-tx-category" className="block text-xs font-medium">Kategori</label>
+                <label htmlFor="edit-tx-category" className="block text-xs font-medium text-mutedForeground">
+                  Kategori
+                </label>
                 <select
                   id="edit-tx-category"
                   value={editCategoryId}
                   onChange={(e) => setEditCategoryId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                  className="control touch-target"
                 >
                   <option value="">Tanpa Kategori</option>
                   {categories.map((c) => (
@@ -467,28 +484,30 @@ export default function TransactionsPage() {
             )}
           </div>
           <div className="space-y-1">
-            <label htmlFor="edit-tx-desc" className="block text-xs font-medium">Keterangan</label>
+            <label htmlFor="edit-tx-desc" className="block text-xs font-medium text-mutedForeground">
+              Keterangan
+            </label>
             <input
               id="edit-tx-desc"
               type="text"
               value={editDesc}
               onChange={(e) => setEditDesc(e.target.value)}
               placeholder="Keterangan transaksi"
-              className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+              className="control touch-target"
             />
           </div>
           <div className="flex flex-wrap gap-2">
             <button
               type="submit"
               disabled={busyId === editingTx.id}
-              className="px-4 py-2 rounded-xl bg-primary text-primaryForeground text-xs font-semibold touch-target"
+              className="cta text-xs px-5 py-2.5 touch-target"
             >
               Simpan Perubahan
             </button>
             <button
               type="button"
               onClick={() => setEditingTx(null)}
-              className="px-4 py-2 rounded-xl border border-cardBorder text-xs font-semibold touch-target"
+              className="quiet text-xs px-4 py-2.5 touch-target"
             >
               Batal
             </button>
@@ -497,7 +516,7 @@ export default function TransactionsPage() {
       )}
 
       {/* Transactions List */}
-      <div className="rounded-2xl border border-cardBorder bg-card divide-y divide-cardBorder">
+      <div className="panel divide-y divide-cardBorder/60">
         {loading ? (
           <SkeletonList rows={5} />
         ) : transactions.length === 0 ? (
@@ -529,92 +548,123 @@ export default function TransactionsPage() {
             const isVoided = statusInfo.key === "voided";
             const isReversal = statusInfo.key === "reversal";
 
+            const TileIcon =
+              tx.type === "income"
+                ? ArrowDownLeft
+                : tx.type === "expense"
+                  ? ArrowUpRight
+                  : tx.type === "transfer"
+                    ? ArrowLeftRight
+                    : SlidersHorizontal;
+            const tileColor =
+              tx.type === "income"
+                ? "var(--income-text)"
+                : tx.type === "expense"
+                  ? "var(--expense-text)"
+                  : "var(--muted-foreground)";
+
             return (
               <article
                 key={tx.id}
                 id={`tx-${tx.id}`}
-                className={`p-3.5 sm:p-4 space-y-2 transition-colors ${
+                className={`p-4 sm:px-6 sm:py-4 transition-colors ${
                   highlightTxId === tx.id
-                    ? "bg-primary/5 ring-1 ring-inset ring-primary/30"
+                    ? "bg-muted/70 ring-1 ring-inset ring-primary/40"
                     : isVoided
-                      ? "bg-muted/30"
+                      ? "bg-muted/35"
                       : ""
                 }`}
               >
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span
-                        className={`text-sm font-semibold break-words ${
-                          isVoided ? "line-through text-mutedForeground" : "text-foreground"
-                        }`}
-                      >
-                        {tx.description ||
-                          tx.merchant ||
-                          tx.category_name_snapshot ||
-                          getTransactionTypeLabel(tx.type)}
-                      </span>
-                      <StatusBadge tone={statusInfo.key} label={statusInfo.label} />
-                      {tx.is_expected && <StatusBadge tone="expected" label="Ekspektasi" />}
-                    </div>
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                    <span
+                      className="grid size-11 shrink-0 place-items-center rounded-full"
+                      style={{
+                        color: tileColor,
+                        backgroundColor: "color-mix(in srgb, currentColor 11%, var(--card))",
+                      }}
+                    >
+                      <TileIcon className="w-5 h-5" aria-hidden="true" />
+                    </span>
 
-                    <div className="text-xs text-mutedForeground flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                      <span className="tabular-nums">{tx.local_date}</span>
-                      <span>•</span>
-                      <span>
-                        {tx.type === "transfer" && toAcc
-                          ? `${fromAcc} -> ${toAcc}`
-                          : `${fromAcc} • ${tx.category_name_snapshot || getTransactionTypeLabel(tx.type)}`}
-                      </span>
-                      <span>•</span>
-                      <span>{getInputSourceLabel(tx.input_source)}</span>
-                      {isVoided && tx.void_reason && (
-                        <>
-                          <span>•</span>
-                          <span>Alasan: {tx.void_reason}</span>
-                        </>
-                      )}
-                      {isVoided && tx.reversal_transaction_id && (
-                        <>
-                          <span>•</span>
-                          <button
-                            type="button"
-                            onClick={() => jumpToTx(tx.reversal_transaction_id!)}
-                            className="underline font-semibold text-primary hover:opacity-80"
-                          >
-                            Lihat Pembalik #{tx.reversal_transaction_id.slice(0, 8)}
-                          </button>
-                        </>
-                      )}
-                      {isReversal && tx.reverses_transaction_id && (
-                        <>
-                          <span>•</span>
-                          <button
-                            type="button"
-                            onClick={() => jumpToTx(tx.reverses_transaction_id!)}
-                            className="underline font-semibold text-primary hover:opacity-80"
-                          >
-                            Transaksi Asal #{tx.reverses_transaction_id.slice(0, 8)}
-                          </button>
-                        </>
-                      )}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span
+                          className={`text-sm font-medium break-words ${
+                            isVoided ? "line-through text-mutedForeground" : "text-foreground"
+                          }`}
+                        >
+                          {tx.description ||
+                            tx.merchant ||
+                            tx.category_name_snapshot ||
+                            getTransactionTypeLabel(tx.type)}
+                        </span>
+                        <StatusBadge tone={statusInfo.key} label={statusInfo.label} />
+                        {tx.is_expected && <StatusBadge tone="expected" label="Ekspektasi" />}
+                      </div>
+
+                      <div className="text-xs text-mutedForeground flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                        <span className="tabular-nums">{tx.local_date}</span>
+                        <span>•</span>
+                        <span>
+                          {tx.type === "transfer" && toAcc
+                            ? `${fromAcc} -> ${toAcc}`
+                            : `${fromAcc} • ${tx.category_name_snapshot || getTransactionTypeLabel(tx.type)}`}
+                        </span>
+                        <span>•</span>
+                        <span>{getInputSourceLabel(tx.input_source)}</span>
+                        {isVoided && tx.void_reason && (
+                          <>
+                            <span>•</span>
+                            <span>Alasan: {tx.void_reason}</span>
+                          </>
+                        )}
+                        {isVoided && tx.reversal_transaction_id && (
+                          <>
+                            <span>•</span>
+                            <button
+                              type="button"
+                              onClick={() => jumpToTx(tx.reversal_transaction_id!)}
+                              className="underline font-semibold text-foreground hover:opacity-80"
+                            >
+                              Lihat Pembalik #{tx.reversal_transaction_id.slice(0, 8)}
+                            </button>
+                          </>
+                        )}
+                        {isReversal && tx.reverses_transaction_id && (
+                          <>
+                            <span>•</span>
+                            <button
+                              type="button"
+                              onClick={() => jumpToTx(tx.reverses_transaction_id!)}
+                              className="underline font-semibold text-foreground hover:opacity-80"
+                            >
+                              Transaksi Asal #{tx.reverses_transaction_id.slice(0, 8)}
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 flex-wrap">
+                  <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 flex-wrap pl-14 sm:pl-0">
                     <div
-                      className={`text-sm sm:text-base font-bold tabular-nums ${
+                      className={`text-sm sm:text-base font-semibold tabular-nums ${
                         isVoided
                           ? "line-through text-mutedForeground"
                           : tx.type === "income"
-                            ? "text-emerald-600 dark:text-emerald-400"
+                            ? "text-income"
                             : tx.type === "expense"
-                              ? "text-red-600 dark:text-red-400"
+                              ? "text-expense"
                               : "text-foreground"
                       }`}
                     >
-                      {tx.type === "income" ? "+" : tx.type === "expense" ? "-" : ""}
-                      {formatMoney(tx.amount_minor, tx.currency)}
+                      {hideBalance
+                        ? "••••••"
+                        : `${tx.type === "income" ? "+" : tx.type === "expense" ? "-" : ""}${formatMoney(
+                            tx.amount_minor,
+                            tx.currency
+                          )}`}
                     </div>
 
                     <div className="flex items-center gap-1.5">
@@ -623,7 +673,7 @@ export default function TransactionsPage() {
                           type="button"
                           onClick={() => openEditDraft(tx)}
                           aria-label="Edit draft"
-                          className="inline-flex items-center justify-center p-2 rounded-xl border border-cardBorder text-mutedForeground hover:bg-muted hover:text-foreground touch-target"
+                          className="round border border-cardBorder touch-target"
                         >
                           <Pencil className="w-4 h-4" aria-hidden="true" />
                         </button>
@@ -633,7 +683,7 @@ export default function TransactionsPage() {
                           type="button"
                           disabled={busyId === tx.id}
                           onClick={() => postDraft(tx.id)}
-                          className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-primary text-primaryForeground text-xs font-semibold touch-target disabled:opacity-50"
+                          className="cta px-3.5 py-2 text-xs touch-target disabled:opacity-50"
                         >
                           <Check className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Catat</span>
@@ -644,7 +694,7 @@ export default function TransactionsPage() {
                           type="button"
                           onClick={() => setPendingDeleteTx(tx)}
                           aria-label="Hapus draft"
-                          className="inline-flex items-center justify-center p-2 rounded-xl border border-cardBorder text-mutedForeground hover:text-red-600 hover:bg-muted touch-target"
+                          className="round border border-cardBorder hover:text-expense touch-target"
                         >
                           <Trash2 className="w-4 h-4" aria-hidden="true" />
                         </button>
@@ -653,7 +703,7 @@ export default function TransactionsPage() {
                         <button
                           type="button"
                           onClick={() => setPendingVoidTx(tx)}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-cardBorder text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 touch-target"
+                          className="quiet px-3.5 py-2 text-xs text-expense border-red-300/80 dark:border-red-900/70 hover:bg-red-50 dark:hover:bg-red-950/30 touch-target"
                         >
                           <Ban className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Batalkan</span>
@@ -673,7 +723,7 @@ export default function TransactionsPage() {
           <button
             type="button"
             onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
-            className="px-4 py-2.5 rounded-xl border border-cardBorder bg-card hover:bg-muted text-xs font-semibold touch-target"
+            className="quiet text-xs px-5 py-2.5 touch-target"
           >
             Tampilkan lebih banyak ({remainingCount} lagi)
           </button>

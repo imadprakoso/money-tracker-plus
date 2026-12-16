@@ -1,20 +1,25 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   Archive,
+  Banknote,
+  CreditCard,
   FolderKanban,
+  Landmark,
   Lock,
   Pencil,
+  PiggyBank,
   Plus,
   RefreshCw,
+  Smartphone,
   Tag,
   Target,
   Trash2,
   Wallet,
 } from "lucide-react";
+import { useSearchParams } from "next/navigation";
 import type {
   AccountType,
   Budget,
@@ -27,6 +32,7 @@ import type {
 import type { AccountWithBalance, MonthlyReportSummary } from "@/domain/ledger";
 import { formatMoney, parseIdrAmount } from "@/domain/money";
 import { getCurrentJakartaMonthKey } from "@/domain/dates";
+import { useBalanceVisibility } from "@/components/Providers";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { InlineFeedback } from "@/components/ui/InlineFeedback";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -40,8 +46,26 @@ import {
   isGoalSafelyDeletable,
 } from "@/components/ui/formatters";
 
+function AccountIcon({ type }: { type: AccountType }) {
+  switch (type) {
+    case "bank":
+      return <Landmark className="w-5 h-5" aria-hidden="true" />;
+    case "ewallet":
+      return <Smartphone className="w-5 h-5" aria-hidden="true" />;
+    case "cash":
+      return <Banknote className="w-5 h-5" aria-hidden="true" />;
+    case "savings":
+      return <PiggyBank className="w-5 h-5" aria-hidden="true" />;
+    case "credit_card":
+      return <CreditCard className="w-5 h-5" aria-hidden="true" />;
+    default:
+      return <Wallet className="w-5 h-5" aria-hidden="true" />;
+  }
+}
+
 export default function AccountsPage() {
   const sp = useSearchParams();
+  const { hideBalance } = useBalanceVisibility();
   const [tab, setTab] = useState<"accounts" | "categories" | "budgets">(
     sp.get("tab") === "budgets"
       ? "budgets"
@@ -64,26 +88,21 @@ export default function AccountsPage() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [summary, setSummary] = useState<MonthlyReportSummary | null>(null);
 
-  // New Account form
   const [accName, setAccName] = useState("");
   const [accType, setAccType] = useState<AccountType>("bank");
   const [accOpening, setAccOpening] = useState("0");
 
-  // New Category form
   const [catName, setCatName] = useState("");
   const [catKind, setCatKind] = useState<CategoryKind>("expense");
 
-  // Budget form
   const [budgetCatId, setBudgetCatId] = useState("");
   const [budgetMonth, setBudgetMonth] = useState(() => getCurrentJakartaMonthKey());
   const [budgetAmt, setBudgetAmt] = useState("");
 
-  // Goal form
   const [goalName, setGoalName] = useState("");
   const [goalTarget, setGoalTarget] = useState("");
   const [goalLinkedAcc, setGoalLinkedAcc] = useState("");
 
-  // Edit states
   const [editingAccount, setEditingAccount] = useState<AccountWithBalance | null>(null);
   const [editAccName, setEditAccName] = useState("");
   const [editAccType, setEditAccType] = useState<AccountType>("bank");
@@ -103,7 +122,6 @@ export default function AccountsPage() {
   const [editGoalLinkedAcc, setEditGoalLinkedAcc] = useState("");
   const [editGoalStatus, setEditGoalStatus] = useState<SavingsGoalStatus>("active");
 
-  // Modal confirmation state
   const [dialogAction, setDialogAction] = useState<
     | { type: "archive_acc" | "delete_acc"; acc: AccountWithBalance }
     | { type: "archive_cat" | "delete_cat"; cat: Category }
@@ -123,7 +141,9 @@ export default function AccountsPage() {
       fetch(`/api/budgets?month=${encodeURIComponent(budgetMonth)}`).then((r) => r.json()),
       fetch("/api/savings-goals?includeArchived=true").then((r) => r.json()),
       fetch("/api/transactions").then((r) => r.json()).catch(() => ({ transactions: [] })),
-      fetch(`/api/dashboard?month=${encodeURIComponent(budgetMonth)}`).then((r) => r.json()).catch(() => ({ summary: null })),
+      fetch(`/api/dashboard?month=${encodeURIComponent(budgetMonth)}`)
+        .then((r) => r.json())
+        .catch(() => ({ summary: null })),
     ]);
     const accs: AccountWithBalance[] = accRes.accounts ?? [];
     const cats: Category[] = catRes.categories ?? [];
@@ -145,7 +165,6 @@ export default function AccountsPage() {
     loadAll();
   }, [loadAll]);
 
-  // Usage sets derived from loaded records to disable destructive delete on historical entities
   const usedAccountIds = new Set<string>();
   for (const t of transactions) {
     if (t.account_id) usedAccountIds.add(t.account_id);
@@ -172,7 +191,8 @@ export default function AccountsPage() {
     e.preventDefault();
     setErr(null);
     setMsg(null);
-    const openingMinor = accOpening.trim() === "0" || !accOpening.trim() ? 0 : parseIdrAmount(accOpening);
+    const openingMinor =
+      accOpening.trim() === "0" || !accOpening.trim() ? 0 : parseIdrAmount(accOpening);
     if (openingMinor === null) {
       setErr("Saldo awal tidak valid.");
       return;
@@ -512,12 +532,22 @@ export default function AccountsPage() {
   const archivedAccounts = accounts.filter((a) => a.is_archived);
   const expenseCategories = categories.filter((c) => c.kind === "expense");
   const incomeCategories = categories.filter((c) => c.kind === "income");
-  const activeGoals = goals.filter((g) => (g.status ?? (g.is_archived ? "archived" : "active")) === "active");
-  const inactiveGoals = goals.filter((g) => (g.status ?? (g.is_archived ? "archived" : "active")) !== "active");
+  const activeGoals = goals.filter(
+    (g) => (g.status ?? (g.is_archived ? "archived" : "active")) === "active"
+  );
+  const inactiveGoals = goals.filter(
+    (g) => (g.status ?? (g.is_archived ? "archived" : "active")) !== "active"
+  );
 
   const getDialogProps = () => {
     if (!dialogAction) {
-      return { open: false, title: "", description: "", confirmLabel: "Konfirmasi", variant: "primary" as const };
+      return {
+        open: false,
+        title: "",
+        description: "",
+        confirmLabel: "Konfirmasi",
+        variant: "primary" as const,
+      };
     }
     switch (dialogAction.type) {
       case "archive_acc":
@@ -560,14 +590,18 @@ export default function AccountsPage() {
         return {
           open: true,
           title: "Hapus batas budget?",
-          description: `Batas budget untuk "${catNameMap.get(dialogAction.budget.category_id) || "Kategori"}" (${dialogAction.budget.month_key}) akan dihapus tanpa memengaruhi transaksi apa pun.`,
+          description: `Batas budget untuk "${
+            catNameMap.get(dialogAction.budget.category_id) || "Kategori"
+          }" (${dialogAction.budget.month_key}) akan dihapus tanpa memengaruhi transaksi apa pun.`,
           confirmLabel: "Hapus Budget",
           variant: "danger" as const,
         };
       case "archive_goal":
         return {
           open: true,
-          title: dialogAction.goal.is_archived ? "Aktifkan kembali target?" : "Arsipkan target tabungan?",
+          title: dialogAction.goal.is_archived
+            ? "Aktifkan kembali target?"
+            : "Arsipkan target tabungan?",
           description: dialogAction.goal.is_archived
             ? `Target "${dialogAction.goal.name}" akan dipulihkan menjadi aktif.`
             : `Target "${dialogAction.goal.name}" dipindahkan ke arsip dengan histori tetap terjaga.`,
@@ -588,7 +622,7 @@ export default function AccountsPage() {
   const dialogProps = getDialogProps();
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <PageHeader
         title="Akun, Kategori &amp; Anggaran"
         description="Saldo akun dihitung otomatis dari saldo awal ditambah seluruh transaksi tercatat."
@@ -597,7 +631,7 @@ export default function AccountsPage() {
       <div
         role="tablist"
         aria-label="Kelola Akun, Kategori, dan Anggaran"
-        className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-muted border border-cardBorder max-w-md"
+        className="segment max-w-md"
       >
         {(
           [
@@ -612,9 +646,7 @@ export default function AccountsPage() {
             role="tab"
             aria-selected={tab === t.id}
             onClick={() => setTab(t.id)}
-            className={`py-2 rounded-lg text-xs font-semibold touch-target transition-colors ${
-              tab === t.id ? "bg-card text-foreground shadow-sm" : "text-mutedForeground"
-            }`}
+            className="option touch-target"
           >
             {t.label}
           </button>
@@ -626,11 +658,13 @@ export default function AccountsPage() {
 
       {/* ACCOUNTS TAB */}
       {tab === "accounts" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <form onSubmit={createAccount} className="rounded-2xl border border-cardBorder bg-card p-4 space-y-3 h-fit">
-            <h2 className="text-sm font-semibold">Tambah Akun Baru</h2>
-            <div className="space-y-1">
-              <label htmlFor="new-acc-name" className="block text-xs font-medium">Nama Akun</label>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <form onSubmit={createAccount} className="panel p-5 sm:p-6 space-y-4 h-fit">
+            <h2 className="text-base font-semibold">Tambah Akun Baru</h2>
+            <div className="space-y-1.5">
+              <label htmlFor="new-acc-name" className="block text-xs font-medium text-mutedForeground">
+                Nama Akun
+              </label>
               <input
                 id="new-acc-name"
                 type="text"
@@ -638,18 +672,20 @@ export default function AccountsPage() {
                 value={accName}
                 onChange={(e) => setAccName(e.target.value)}
                 placeholder="Nama akun (mis. Seabank / Jago)"
-                className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                className="control touch-target"
               />
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div className="space-y-1">
-                <label htmlFor="new-acc-type" className="block text-xs font-medium">Tipe Akun</label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label htmlFor="new-acc-type" className="block text-xs font-medium text-mutedForeground">
+                  Tipe Akun
+                </label>
                 <select
                   id="new-acc-type"
                   aria-label="Tipe Akun"
                   value={accType}
                   onChange={(e) => setAccType(e.target.value as AccountType)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                  className="control touch-target"
                 >
                   <option value="bank">Bank</option>
                   <option value="ewallet">E-Wallet</option>
@@ -668,166 +704,216 @@ export default function AccountsPage() {
                 allowZero
               />
             </div>
-            <button
-              type="submit"
-              className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target"
-            >
+            <button type="submit" className="cta w-full py-3 touch-target">
               <Plus className="w-4 h-4" aria-hidden="true" />
               <span>Simpan Akun</span>
             </button>
           </form>
 
-          <div className="space-y-4">
+          <div className="space-y-5">
             {/* Active Accounts */}
-            <section className="rounded-2xl border border-cardBorder bg-card divide-y divide-cardBorder">
-              <div className="px-4 py-3 flex items-center justify-between">
-                <h2 className="text-sm font-semibold">Akun Aktif ({activeAccounts.length})</h2>
+            <section className="space-y-3">
+              <div className="flex items-center justify-between px-1">
+                <h2 className="text-base font-semibold">Akun Aktif ({activeAccounts.length})</h2>
               </div>
               {activeAccounts.length === 0 ? (
-                <EmptyState
-                  icon={<Wallet className="w-5 h-5" aria-hidden="true" />}
-                  title="Belum ada akun aktif"
-                  description="Tambahkan akun pertamamu menggunakan form di samping."
-                />
+                <div className="panel p-5">
+                  <EmptyState
+                    icon={<Wallet className="w-5 h-5" aria-hidden="true" />}
+                    title="Belum ada akun aktif"
+                    description="Tambahkan akun pertamamu menggunakan form di samping."
+                  />
+                </div>
               ) : (
-                activeAccounts.map((acc) => {
-                  const isUsed = usedAccountIds.has(acc.id);
-                  return (
-                    <div key={acc.id} className="p-3.5 space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-semibold text-foreground">{acc.name}</span>
-                            <StatusBadge tone="active" label="Aktif" />
-                          </div>
-                          <div className="text-xs text-mutedForeground tabular-nums">
-                            {getAccountTypeLabel(acc.type)} • Saldo awal {formatMoney(acc.opening_balance_minor, acc.currency)}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="text-sm font-bold tabular-nums mr-1">
-                            {formatMoney(acc.current_balance_minor, acc.currency)}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => openEditAccount(acc)}
-                            aria-label={`Edit akun ${acc.name}`}
-                            className="p-2 rounded-xl border border-cardBorder text-mutedForeground hover:bg-muted touch-target inline-flex items-center justify-center"
-                          >
-                            <Pencil className="w-4 h-4" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDialogAction({ type: "archive_acc", acc })}
-                            aria-label={`Arsipkan akun ${acc.name}`}
-                            title="Arsipkan akun"
-                            className="p-2 rounded-xl border border-cardBorder text-mutedForeground hover:bg-muted touch-target inline-flex items-center justify-center"
-                          >
-                            <Archive className="w-4 h-4" aria-hidden="true" />
-                          </button>
-                          {!isUsed && (
-                            <button
-                              type="button"
-                              onClick={() => setDialogAction({ type: "delete_acc", acc })}
-                              aria-label={`Hapus akun ${acc.name}`}
-                              className="p-2 rounded-xl border border-cardBorder text-mutedForeground hover:text-red-600 hover:bg-muted touch-target inline-flex items-center justify-center"
-                            >
-                              <Trash2 className="w-4 h-4" aria-hidden="true" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      {isUsed && (
-                        <div className="text-[11px] text-mutedForeground inline-flex items-center gap-1">
-                          <Lock className="w-3 h-3" aria-hidden="true" />
-                          <span>Memiliki histori — gunakan Arsipkan alih-alih hapus permanen.</span>
-                        </div>
-                      )}
+                <div className="space-y-3.5">
+                  {activeAccounts.map((acc) => {
+                    const isUsed = usedAccountIds.has(acc.id);
+                    return (
+                      <div
+                        key={acc.id}
+                        className="panel relative overflow-hidden p-5 sm:p-6 space-y-3"
+                      >
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 140 110"
+                          className="pointer-events-none absolute bottom-0 right-0 w-[120px] text-primary"
+                          fill="none"
+                        >
+                          {Array.from({ length: 14 }, (_, i) => (
+                            <ellipse
+                              key={i}
+                              cx={157 - i * 1.2}
+                              cy={140 - i * 1.9}
+                              rx={40 + i * 5.7}
+                              ry={39 + i * 2.4}
+                              opacity=".10"
+                              stroke="currentColor"
+                              strokeWidth="1.2"
+                              transform="rotate(-32 145 115)"
+                            />
+                          ))}
+                        </svg>
 
-                      {editingAccount?.id === acc.id && (
-                        <form onSubmit={saveEditAccount} className="space-y-3 pt-3 border-t border-cardBorder text-xs">
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                            <div className="space-y-1">
-                              <label htmlFor={`edit-acc-name-${acc.id}`} className="block font-medium">Nama Akun</label>
-                              <input
-                                id={`edit-acc-name-${acc.id}`}
-                                type="text"
-                                required
-                                value={editAccName}
-                                onChange={(e) => setEditAccName(e.target.value)}
-                                className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
-                              />
-                            </div>
-                            <div className="space-y-1">
-                              <label htmlFor={`edit-acc-type-${acc.id}`} className="block font-medium">Tipe Akun</label>
-                              <select
-                                id={`edit-acc-type-${acc.id}`}
-                                value={editAccType}
-                                onChange={(e) => setEditAccType(e.target.value as AccountType)}
-                                className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
-                              >
-                                <option value="bank">Bank</option>
-                                <option value="ewallet">E-Wallet</option>
-                                <option value="cash">Tunai</option>
-                                <option value="savings">Tabungan</option>
-                                <option value="credit_card">Kartu Kredit / Paylater</option>
-                                <option value="other">Lainnya</option>
-                              </select>
-                            </div>
-                          </div>
-
-                          <div className="p-3 rounded-xl border border-amber-300 bg-amber-50/70 dark:bg-amber-950/25 dark:border-amber-800 space-y-2">
-                            <div className="flex items-center gap-1.5 font-semibold text-amber-900 dark:text-amber-200">
-                              <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                              <span>Koreksi Saldo Awal (Tindakan Sensitif)</span>
-                            </div>
-                            <p className="text-[11px] text-mutedForeground">
-                              Mengubah saldo awal memengaruhi saldo total sejak awal buku kas. Alasan wajib diisi bila nilainya diubah.
-                            </p>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                              <CurrencyInput
-                                id={`edit-acc-open-${acc.id}`}
-                                label="Saldo Awal (IDR)"
-                                value={editAccOpening}
-                                onChange={setEditAccOpening}
-                                allowZero
-                              />
-                              <div className="space-y-1">
-                                <label htmlFor={`edit-acc-reason-${acc.id}`} className="block font-medium">
-                                  Alasan Koreksi Saldo Awal
-                                </label>
-                                <input
-                                  id={`edit-acc-reason-${acc.id}`}
-                                  type="text"
-                                  value={editAccOpeningReason}
-                                  onChange={(e) => setEditAccOpeningReason(e.target.value)}
-                                  placeholder="Wajib jika saldo awal diubah"
-                                  className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
-                                />
+                        <div className="relative flex flex-wrap items-start justify-between gap-3">
+                          <div className="flex items-start gap-3 min-w-0">
+                            <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-muted text-foreground">
+                              <AccountIcon type={acc.type} />
+                            </span>
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-base font-semibold text-foreground">
+                                  {acc.name}
+                                </span>
+                                <StatusBadge tone="active" label="Aktif" />
+                              </div>
+                              <div className="text-xl sm:text-2xl font-semibold tracking-tight tabular-nums text-foreground">
+                                {hideBalance
+                                  ? "••••••"
+                                  : formatMoney(acc.current_balance_minor, acc.currency)}
+                              </div>
+                              <div className="text-xs text-mutedForeground tabular-nums">
+                                {getAccountTypeLabel(acc.type)} • Saldo awal{" "}
+                                {hideBalance
+                                  ? "••••••"
+                                  : formatMoney(acc.opening_balance_minor, acc.currency)}
                               </div>
                             </div>
                           </div>
 
-                          <div className="flex gap-2">
-                            <button type="submit" className="px-4 py-2 rounded-xl bg-primary text-primaryForeground font-semibold touch-target">
-                              Simpan Perubahan
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openEditAccount(acc)}
+                              aria-label={`Edit akun ${acc.name}`}
+                              className="round border border-cardBorder touch-target"
+                            >
+                              <Pencil className="w-4 h-4" aria-hidden="true" />
                             </button>
-                            <button type="button" onClick={() => setEditingAccount(null)} className="px-4 py-2 rounded-xl border border-cardBorder font-semibold touch-target">
-                              Batal
+                            <button
+                              type="button"
+                              onClick={() => setDialogAction({ type: "archive_acc", acc })}
+                              aria-label={`Arsipkan akun ${acc.name}`}
+                              title="Arsipkan akun"
+                              className="round border border-cardBorder touch-target"
+                            >
+                              <Archive className="w-4 h-4" aria-hidden="true" />
                             </button>
+                            {!isUsed && (
+                              <button
+                                type="button"
+                                onClick={() => setDialogAction({ type: "delete_acc", acc })}
+                                aria-label={`Hapus akun ${acc.name}`}
+                                className="round border border-cardBorder hover:text-expense touch-target"
+                              >
+                                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                              </button>
+                            )}
                           </div>
-                        </form>
-                      )}
-                    </div>
-                  );
-                })
+                        </div>
+
+                        {isUsed && (
+                          <div className="relative text-[11px] text-mutedForeground inline-flex items-center gap-1.5">
+                            <Lock className="w-3 h-3" aria-hidden="true" />
+                            <span>Memiliki histori — gunakan Arsipkan alih-alih hapus permanen.</span>
+                          </div>
+                        )}
+
+                        {editingAccount?.id === acc.id && (
+                          <form
+                            onSubmit={saveEditAccount}
+                            className="relative space-y-3 pt-4 border-t border-cardBorder/70 text-xs"
+                          >
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div className="space-y-1">
+                                <label htmlFor={`edit-acc-name-${acc.id}`} className="block font-medium">
+                                  Nama Akun
+                                </label>
+                                <input
+                                  id={`edit-acc-name-${acc.id}`}
+                                  type="text"
+                                  required
+                                  value={editAccName}
+                                  onChange={(e) => setEditAccName(e.target.value)}
+                                  className="control touch-target"
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label htmlFor={`edit-acc-type-${acc.id}`} className="block font-medium">
+                                  Tipe Akun
+                                </label>
+                                <select
+                                  id={`edit-acc-type-${acc.id}`}
+                                  value={editAccType}
+                                  onChange={(e) => setEditAccType(e.target.value as AccountType)}
+                                  className="control touch-target"
+                                >
+                                  <option value="bank">Bank</option>
+                                  <option value="ewallet">E-Wallet</option>
+                                  <option value="cash">Tunai</option>
+                                  <option value="savings">Tabungan</option>
+                                  <option value="credit_card">Kartu Kredit / Paylater</option>
+                                  <option value="other">Lainnya</option>
+                                </select>
+                              </div>
+                            </div>
+
+                            <div className="p-3.5 rounded-2xl border border-amber-300 bg-amber-50/70 dark:bg-amber-950/25 dark:border-amber-800 space-y-2.5">
+                              <div className="flex items-center gap-1.5 font-semibold text-amber-900 dark:text-amber-200">
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                                <span>Koreksi Saldo Awal (Tindakan Sensitif)</span>
+                              </div>
+                              <p className="text-[11px] text-mutedForeground">
+                                Mengubah saldo awal memengaruhi saldo total sejak awal buku kas. Alasan wajib diisi bila nilainya diubah.
+                              </p>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <CurrencyInput
+                                  id={`edit-acc-open-${acc.id}`}
+                                  label="Saldo Awal (IDR)"
+                                  value={editAccOpening}
+                                  onChange={setEditAccOpening}
+                                  allowZero
+                                />
+                                <div className="space-y-1">
+                                  <label htmlFor={`edit-acc-reason-${acc.id}`} className="block font-medium">
+                                    Alasan Koreksi Saldo Awal
+                                  </label>
+                                  <input
+                                    id={`edit-acc-reason-${acc.id}`}
+                                    type="text"
+                                    value={editAccOpeningReason}
+                                    onChange={(e) => setEditAccOpeningReason(e.target.value)}
+                                    placeholder="Wajib jika saldo awal diubah"
+                                    className="control touch-target"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex gap-2">
+                              <button type="submit" className="cta text-xs px-4 py-2.5 touch-target">
+                                Simpan Perubahan
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingAccount(null)}
+                                className="quiet text-xs px-4 py-2.5 touch-target"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          </form>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </section>
 
             {/* Archived Accounts */}
             {archivedAccounts.length > 0 && (
-              <section className="rounded-2xl border border-cardBorder bg-card divide-y divide-cardBorder">
-                <div className="px-4 py-3">
+              <section className="panel divide-y divide-cardBorder/60">
+                <div className="px-5 py-3.5">
                   <h2 className="text-sm font-semibold text-mutedForeground">
                     Akun Diarsipkan ({archivedAccounts.length})
                   </h2>
@@ -835,7 +921,7 @@ export default function AccountsPage() {
                 {archivedAccounts.map((acc) => {
                   const isUsed = usedAccountIds.has(acc.id);
                   return (
-                    <div key={acc.id} className="p-3.5 flex flex-wrap items-center justify-between gap-2">
+                    <div key={acc.id} className="px-5 py-4 flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-medium line-through text-mutedForeground">
@@ -844,14 +930,15 @@ export default function AccountsPage() {
                           <StatusBadge tone="archived" label="Arsip" />
                         </div>
                         <div className="text-xs text-mutedForeground tabular-nums">
-                          {getAccountTypeLabel(acc.type)} • Saldo terakhir {formatMoney(acc.current_balance_minor, acc.currency)}
+                          {getAccountTypeLabel(acc.type)} • Saldo terakhir{" "}
+                          {hideBalance ? "••••••" : formatMoney(acc.current_balance_minor, acc.currency)}
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => setDialogAction({ type: "archive_acc", acc })}
-                          className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-cardBorder text-xs font-semibold hover:bg-muted touch-target"
+                          className="quiet text-xs px-3.5 py-2 touch-target"
                         >
                           <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Aktifkan</span>
@@ -861,7 +948,7 @@ export default function AccountsPage() {
                             type="button"
                             onClick={() => setDialogAction({ type: "delete_acc", acc })}
                             aria-label={`Hapus akun ${acc.name}`}
-                            className="p-2 rounded-xl border border-cardBorder text-mutedForeground hover:text-red-600 touch-target inline-flex items-center justify-center"
+                            className="round border border-cardBorder hover:text-expense touch-target"
                           >
                             <Trash2 className="w-4 h-4" aria-hidden="true" />
                           </button>
@@ -878,11 +965,13 @@ export default function AccountsPage() {
 
       {/* CATEGORIES TAB */}
       {tab === "categories" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <form onSubmit={createCategory} className="rounded-2xl border border-cardBorder bg-card p-4 space-y-3 h-fit">
-            <h2 className="text-sm font-semibold">Tambah Kategori Baru</h2>
-            <div className="space-y-1">
-              <label htmlFor="new-cat-name" className="block text-xs font-medium">Nama Kategori</label>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <form onSubmit={createCategory} className="panel p-5 sm:p-6 space-y-4 h-fit">
+            <h2 className="text-base font-semibold">Tambah Kategori Baru</h2>
+            <div className="space-y-1.5">
+              <label htmlFor="new-cat-name" className="block text-xs font-medium text-mutedForeground">
+                Nama Kategori
+              </label>
               <input
                 id="new-cat-name"
                 type="text"
@@ -890,26 +979,25 @@ export default function AccountsPage() {
                 value={catName}
                 onChange={(e) => setCatName(e.target.value)}
                 placeholder="Nama kategori (mis. Kopi / Gaji)"
-                className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                className="control touch-target"
               />
             </div>
-            <div className="space-y-1">
-              <label htmlFor="new-cat-kind" className="block text-xs font-medium">Jenis Kategori</label>
+            <div className="space-y-1.5">
+              <label htmlFor="new-cat-kind" className="block text-xs font-medium text-mutedForeground">
+                Jenis Kategori
+              </label>
               <select
                 id="new-cat-kind"
                 aria-label="Jenis Kategori"
                 value={catKind}
                 onChange={(e) => setCatKind(e.target.value as CategoryKind)}
-                className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                className="control touch-target"
               >
                 <option value="expense">Pengeluaran</option>
                 <option value="income">Pemasukan</option>
               </select>
             </div>
-            <button
-              type="submit"
-              className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target"
-            >
+            <button type="submit" className="cta w-full py-3 touch-target">
               <Plus className="w-4 h-4" aria-hidden="true" />
               <span>Simpan Kategori</span>
             </button>
@@ -922,9 +1010,11 @@ export default function AccountsPage() {
                 { title: "Kategori Pemasukan", list: incomeCategories },
               ] as const
             ).map((group) => (
-              <section key={group.title} className="rounded-2xl border border-cardBorder bg-card divide-y divide-cardBorder">
-                <div className="px-4 py-3 flex items-center justify-between">
-                  <h2 className="text-sm font-semibold">{group.title} ({group.list.length})</h2>
+              <section key={group.title} className="panel divide-y divide-cardBorder/60">
+                <div className="px-5 py-4 flex items-center justify-between">
+                  <h2 className="text-base font-semibold">
+                    {group.title} ({group.list.length})
+                  </h2>
                 </div>
                 {group.list.length === 0 ? (
                   <EmptyState
@@ -936,11 +1026,15 @@ export default function AccountsPage() {
                   group.list.map((cat) => {
                     const isUsed = usedCategoryIds.has(cat.id);
                     return (
-                      <div key={cat.id} className="p-3.5 space-y-2">
+                      <div key={cat.id} className="px-5 py-3.5 space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="min-w-0 space-y-0.5">
                             <div className="flex items-center gap-2">
-                              <span className={`text-sm font-medium ${cat.is_archived ? "line-through text-mutedForeground" : ""}`}>
+                              <span
+                                className={`text-sm font-medium ${
+                                  cat.is_archived ? "line-through text-mutedForeground" : ""
+                                }`}
+                              >
                                 {cat.name}
                               </span>
                               {cat.is_archived && <StatusBadge tone="archived" label="Arsip" />}
@@ -957,14 +1051,14 @@ export default function AccountsPage() {
                               type="button"
                               onClick={() => openEditCategory(cat)}
                               aria-label={`Edit kategori ${cat.name}`}
-                              className="p-2 rounded-xl border border-cardBorder text-mutedForeground hover:bg-muted touch-target inline-flex items-center justify-center"
+                              className="round border border-cardBorder touch-target"
                             >
                               <Pencil className="w-4 h-4" aria-hidden="true" />
                             </button>
                             <button
                               type="button"
                               onClick={() => setDialogAction({ type: "archive_cat", cat })}
-                              className="px-3 py-2 rounded-xl border border-cardBorder text-xs font-semibold touch-target"
+                              className="quiet px-3.5 py-2 text-xs touch-target"
                             >
                               {cat.is_archived ? "Aktifkan" : "Arsipkan"}
                             </button>
@@ -973,7 +1067,7 @@ export default function AccountsPage() {
                                 type="button"
                                 onClick={() => setDialogAction({ type: "delete_cat", cat })}
                                 aria-label={`Hapus kategori ${cat.name}`}
-                                className="p-2 rounded-xl border border-cardBorder text-mutedForeground hover:text-red-600 touch-target inline-flex items-center justify-center"
+                                className="round border border-cardBorder hover:text-expense touch-target"
                               >
                                 <Trash2 className="w-4 h-4" aria-hidden="true" />
                               </button>
@@ -982,27 +1076,34 @@ export default function AccountsPage() {
                         </div>
 
                         {editingCategory?.id === cat.id && (
-                          <form onSubmit={saveEditCategory} className="space-y-2.5 pt-2.5 border-t border-cardBorder text-xs">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <form
+                            onSubmit={saveEditCategory}
+                            className="space-y-3 pt-3 border-t border-cardBorder/60 text-xs"
+                          >
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                               <div className="space-y-1">
-                                <label htmlFor={`edit-cat-name-${cat.id}`} className="block font-medium">Nama Kategori</label>
+                                <label htmlFor={`edit-cat-name-${cat.id}`} className="block font-medium">
+                                  Nama Kategori
+                                </label>
                                 <input
                                   id={`edit-cat-name-${cat.id}`}
                                   type="text"
                                   required
                                   value={editCatName}
                                   onChange={(e) => setEditCatName(e.target.value)}
-                                  className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                                  className="control touch-target"
                                 />
                               </div>
                               <div className="space-y-1">
-                                <label htmlFor={`edit-cat-kind-${cat.id}`} className="block font-medium">Jenis</label>
+                                <label htmlFor={`edit-cat-kind-${cat.id}`} className="block font-medium">
+                                  Jenis
+                                </label>
                                 <select
                                   id={`edit-cat-kind-${cat.id}`}
                                   disabled={isUsed}
                                   value={editCatKind}
                                   onChange={(e) => setEditCatKind(e.target.value as CategoryKind)}
-                                  className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target disabled:opacity-60"
+                                  className="control touch-target disabled:opacity-60"
                                 >
                                   <option value="expense">Pengeluaran</option>
                                   <option value="income">Pemasukan</option>
@@ -1015,10 +1116,14 @@ export default function AccountsPage() {
                               </div>
                             </div>
                             <div className="flex gap-2">
-                              <button type="submit" className="px-4 py-2 rounded-xl bg-primary text-primaryForeground font-semibold touch-target">
+                              <button type="submit" className="cta text-xs px-4 py-2 touch-target">
                                 Simpan
                               </button>
-                              <button type="button" onClick={() => setEditingCategory(null)} className="px-4 py-2 rounded-xl border border-cardBorder font-semibold touch-target">
+                              <button
+                                type="button"
+                                onClick={() => setEditingCategory(null)}
+                                className="quiet text-xs px-4 py-2 touch-target"
+                              >
                                 Batal
                               </button>
                             </div>
@@ -1036,29 +1141,33 @@ export default function AccountsPage() {
 
       {/* BUDGETS & GOALS TAB */}
       {tab === "budgets" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {/* Monthly Budgets */}
-          <section className="rounded-2xl border border-cardBorder bg-card p-4 space-y-4">
-            <h2 className="text-sm font-semibold">Budget Bulanan</h2>
+          <section className="panel p-5 sm:p-6 space-y-4">
+            <h2 className="text-base font-semibold">Budget Bulanan</h2>
             <form onSubmit={saveBudget} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="space-y-1">
-                  <label htmlFor="budget-month-input" className="block text-xs font-medium">Bulan</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label htmlFor="budget-month-input" className="block text-xs font-medium text-mutedForeground">
+                    Bulan
+                  </label>
                   <input
                     id="budget-month-input"
                     type="month"
                     value={budgetMonth}
                     onChange={(e) => setBudgetMonth(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                    className="control touch-target"
                   />
                 </div>
-                <div className="space-y-1">
-                  <label htmlFor="budget-category-select" className="block text-xs font-medium">Kategori Pengeluaran</label>
+                <div className="space-y-1.5">
+                  <label htmlFor="budget-category-select" className="block text-xs font-medium text-mutedForeground">
+                    Kategori Pengeluaran
+                  </label>
                   <select
                     id="budget-category-select"
                     value={budgetCatId}
                     onChange={(e) => setBudgetCatId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                    className="control touch-target"
                   >
                     {categories
                       .filter((c) => c.kind === "expense" && !c.is_archived)
@@ -1077,15 +1186,12 @@ export default function AccountsPage() {
                 onChange={setBudgetAmt}
                 placeholder="Mis. 1500000 atau 1,5 juta"
               />
-              <button
-                type="submit"
-                className="w-full py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target"
-              >
+              <button type="submit" className="cta w-full py-3 touch-target">
                 Simpan Budget
               </button>
             </form>
 
-            <div className="divide-y divide-cardBorder pt-1">
+            <div className="divide-y divide-cardBorder/60 pt-1">
               {budgets.length === 0 ? (
                 <EmptyState
                   icon={<FolderKanban className="w-5 h-5" aria-hidden="true" />}
@@ -1101,7 +1207,7 @@ export default function AccountsPage() {
                   const over = ratio > 1;
                   const remaining = b.amount_minor - spent;
                   return (
-                    <div key={b.id} className="py-3 space-y-2 text-xs">
+                    <div key={b.id} className="py-3.5 space-y-2 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="font-semibold text-sm text-foreground">
@@ -1116,7 +1222,7 @@ export default function AccountsPage() {
                             type="button"
                             onClick={() => openEditBudget(b)}
                             aria-label="Edit budget"
-                            className="p-2 rounded-xl border border-cardBorder text-mutedForeground hover:bg-muted touch-target inline-flex items-center justify-center"
+                            className="round border border-cardBorder touch-target"
                           >
                             <Pencil className="w-4 h-4" aria-hidden="true" />
                           </button>
@@ -1124,7 +1230,7 @@ export default function AccountsPage() {
                             type="button"
                             onClick={() => setDialogAction({ type: "delete_budget", budget: b })}
                             aria-label="Hapus budget"
-                            className="p-2 rounded-xl border border-cardBorder text-mutedForeground hover:text-red-600 touch-target inline-flex items-center justify-center"
+                            className="round border border-cardBorder hover:text-expense touch-target"
                           >
                             <Trash2 className="w-4 h-4" aria-hidden="true" />
                           </button>
@@ -1136,14 +1242,21 @@ export default function AccountsPage() {
                           style={{ width: `${pct}%` }}
                         />
                       </div>
-                      <div className={`text-[11px] tabular-nums ${over ? "text-red-600 dark:text-red-400 font-semibold" : "text-mutedForeground"}`}>
+                      <div
+                        className={`text-[11px] tabular-nums ${
+                          over ? "text-expense font-semibold" : "text-mutedForeground"
+                        }`}
+                      >
                         {remaining < 0
                           ? `Melebihi batas ${formatMoney(Math.abs(remaining))}`
                           : `Sisa ${formatMoney(remaining)} (${100 - pct}%)`}
                       </div>
 
                       {editingBudget?.id === b.id && (
-                        <form onSubmit={saveEditBudget} className="flex flex-wrap items-end gap-2 pt-2 border-t border-cardBorder">
+                        <form
+                          onSubmit={saveEditBudget}
+                          className="flex flex-wrap items-end gap-2 pt-2.5 border-t border-cardBorder/60"
+                        >
                           <div className="flex-1 min-w-[160px]">
                             <CurrencyInput
                               id={`edit-budget-${b.id}`}
@@ -1152,10 +1265,14 @@ export default function AccountsPage() {
                               onChange={setEditBudgetAmt}
                             />
                           </div>
-                          <button type="submit" className="px-3.5 py-2.5 rounded-xl bg-primary text-primaryForeground font-semibold touch-target">
+                          <button type="submit" className="cta text-xs px-4 py-2.5 touch-target">
                             Simpan
                           </button>
-                          <button type="button" onClick={() => setEditingBudget(null)} className="px-3.5 py-2.5 rounded-xl border border-cardBorder touch-target">
+                          <button
+                            type="button"
+                            onClick={() => setEditingBudget(null)}
+                            className="quiet text-xs px-4 py-2.5 touch-target"
+                          >
                             Batal
                           </button>
                         </form>
@@ -1168,21 +1285,23 @@ export default function AccountsPage() {
           </section>
 
           {/* Savings Goals */}
-          <section className="rounded-2xl border border-cardBorder bg-card p-4 space-y-4">
-            <h2 className="text-sm font-semibold">Target Tabungan</h2>
+          <section className="panel p-5 sm:p-6 space-y-4">
+            <h2 className="text-base font-semibold">Target Tabungan</h2>
             <form onSubmit={saveGoal} className="space-y-3">
-              <div className="space-y-1">
-                <label htmlFor="goal-name-input" className="block text-xs font-medium">Nama Target</label>
+              <div className="space-y-1.5">
+                <label htmlFor="goal-name-input" className="block text-xs font-medium text-mutedForeground">
+                  Nama Target
+                </label>
                 <input
                   id="goal-name-input"
                   type="text"
                   value={goalName}
                   onChange={(e) => setGoalName(e.target.value)}
                   placeholder="Mis. Dana Darurat"
-                  className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                  className="control touch-target"
                 />
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <CurrencyInput
                   id="goal-target-input"
                   label="Target Nominal"
@@ -1190,27 +1309,28 @@ export default function AccountsPage() {
                   onChange={setGoalTarget}
                   placeholder="Mis. 5 juta"
                 />
-                <div className="space-y-1">
-                  <label htmlFor="goal-linked-account" className="block text-xs font-medium">Akun Tertaut</label>
+                <div className="space-y-1.5">
+                  <label htmlFor="goal-linked-account" className="block text-xs font-medium text-mutedForeground">
+                    Akun Tertaut
+                  </label>
                   <select
                     id="goal-linked-account"
                     value={goalLinkedAcc}
                     onChange={(e) => setGoalLinkedAcc(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                    className="control touch-target"
                   >
                     <option value="">Tanpa akun tertaut</option>
-                    {accounts.filter((a) => !a.is_archived).map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
+                    {accounts
+                      .filter((a) => !a.is_archived)
+                      .map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
                   </select>
                 </div>
               </div>
-              <button
-                type="submit"
-                className="w-full py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target"
-              >
+              <button type="submit" className="cta w-full py-3 touch-target">
                 Tambah Target
               </button>
             </form>
@@ -1233,27 +1353,37 @@ export default function AccountsPage() {
                       <h3 className="text-xs font-semibold text-mutedForeground uppercase tracking-wider">
                         {grp.title}
                       </h3>
-                      <div className="divide-y divide-cardBorder rounded-xl border border-cardBorder px-3">
+                      <div className="divide-y divide-cardBorder/60 rounded-2xl border border-cardBorder px-4">
                         {grp.list.map((g) => {
                           const status = g.status ?? (g.is_archived ? "archived" : "active");
                           const deletable = isGoalSafelyDeletable(g);
                           const allowedTransitions = getAllowedGoalTransitions(g);
                           const prog = goalProgressMap.get(g.id);
                           const effectiveSaved = prog?.effective_saved_minor ?? g.current_saved_minor;
-                          const pct = Math.max(0, Math.min(100, Math.round((effectiveSaved / g.target_amount_minor) * 100)));
+                          const pct = Math.max(
+                            0,
+                            Math.min(100, Math.round((effectiveSaved / g.target_amount_minor) * 100))
+                          );
 
                           return (
-                            <div key={g.id} className="py-3 space-y-2 text-xs">
+                            <div key={g.id} className="py-3.5 space-y-2 text-xs">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <div className="min-w-0 space-y-0.5">
                                   <div className="flex items-center gap-2 flex-wrap">
-                                    <span className={`font-semibold text-sm ${status === "archived" || status === "cancelled" ? "line-through text-mutedForeground" : ""}`}>
+                                    <span
+                                      className={`font-semibold text-sm ${
+                                        status === "archived" || status === "cancelled"
+                                          ? "line-through text-mutedForeground"
+                                          : ""
+                                      }`}
+                                    >
                                       {g.name}
                                     </span>
                                     <StatusBadge tone={status} label={getGoalStatusLabel(status)} />
                                   </div>
                                   <div className="text-mutedForeground tabular-nums">
-                                    {formatMoney(effectiveSaved)} / {formatMoney(g.target_amount_minor)} ({pct}%)
+                                    {formatMoney(effectiveSaved)} /{" "}
+                                    {formatMoney(g.target_amount_minor)} ({pct}%)
                                     {g.linked_account_id
                                       ? ` • Akun: ${accNameMap.get(g.linked_account_id) || "Akun"}`
                                       : ""}
@@ -1264,7 +1394,7 @@ export default function AccountsPage() {
                                     type="button"
                                     onClick={() => openEditGoal(g)}
                                     aria-label={`Edit target ${g.name}`}
-                                    className="p-2 rounded-xl border border-cardBorder text-mutedForeground hover:bg-muted touch-target inline-flex items-center justify-center"
+                                    className="round border border-cardBorder touch-target"
                                   >
                                     <Pencil className="w-4 h-4" aria-hidden="true" />
                                   </button>
@@ -1272,7 +1402,7 @@ export default function AccountsPage() {
                                     <button
                                       type="button"
                                       onClick={() => setDialogAction({ type: "archive_goal", goal: g })}
-                                      className="px-3 py-2 rounded-xl border border-cardBorder font-semibold touch-target"
+                                      className="quiet px-3.5 py-2 text-xs touch-target"
                                     >
                                       {g.is_archived ? "Aktifkan" : "Arsipkan"}
                                     </button>
@@ -1282,7 +1412,7 @@ export default function AccountsPage() {
                                       type="button"
                                       onClick={() => setDialogAction({ type: "delete_goal", goal: g })}
                                       aria-label={`Hapus target ${g.name}`}
-                                      className="p-2 rounded-xl border border-cardBorder text-mutedForeground hover:text-red-600 touch-target inline-flex items-center justify-center"
+                                      className="round border border-cardBorder hover:text-expense touch-target"
                                     >
                                       <Trash2 className="w-4 h-4" aria-hidden="true" />
                                     </button>
@@ -1290,24 +1420,32 @@ export default function AccountsPage() {
                                 </div>
                               </div>
 
-                              <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                              <div className="h-2 rounded-full bg-muted overflow-hidden">
                                 <div
-                                  className="h-full rounded-full bg-emerald-600"
-                                  style={{ width: `${pct}%` }}
+                                  className="h-full rounded-full"
+                                  style={{
+                                    width: `${pct}%`,
+                                    backgroundColor: "var(--income)",
+                                  }}
                                 />
                               </div>
 
                               {editingGoal?.id === g.id && (
-                                <form onSubmit={saveEditGoal} className="space-y-2.5 pt-2.5 border-t border-cardBorder">
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <form
+                                  onSubmit={saveEditGoal}
+                                  className="space-y-3 pt-3 border-t border-cardBorder/60"
+                                >
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                     <div className="space-y-1">
-                                      <label htmlFor={`edit-goal-name-${g.id}`} className="block font-medium">Nama</label>
+                                      <label htmlFor={`edit-goal-name-${g.id}`} className="block font-medium">
+                                        Nama
+                                      </label>
                                       <input
                                         id={`edit-goal-name-${g.id}`}
                                         type="text"
                                         value={editGoalName}
                                         onChange={(e) => setEditGoalName(e.target.value)}
-                                        className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                                        className="control touch-target"
                                       />
                                     </div>
                                     <CurrencyInput
@@ -1317,12 +1455,14 @@ export default function AccountsPage() {
                                       onChange={setEditGoalTarget}
                                     />
                                     <div className="space-y-1">
-                                      <label htmlFor={`edit-goal-acc-${g.id}`} className="block font-medium">Akun Tertaut</label>
+                                      <label htmlFor={`edit-goal-acc-${g.id}`} className="block font-medium">
+                                        Akun Tertaut
+                                      </label>
                                       <select
                                         id={`edit-goal-acc-${g.id}`}
                                         value={editGoalLinkedAcc}
                                         onChange={(e) => setEditGoalLinkedAcc(e.target.value)}
-                                        className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                                        className="control touch-target"
                                       >
                                         <option value="">Tanpa akun tertaut</option>
                                         {accounts.map((a) => (
@@ -1333,12 +1473,16 @@ export default function AccountsPage() {
                                       </select>
                                     </div>
                                     <div className="space-y-1">
-                                      <label htmlFor={`edit-goal-status-${g.id}`} className="block font-medium">Status</label>
+                                      <label htmlFor={`edit-goal-status-${g.id}`} className="block font-medium">
+                                        Status
+                                      </label>
                                       <select
                                         id={`edit-goal-status-${g.id}`}
                                         value={editGoalStatus}
-                                        onChange={(e) => setEditGoalStatus(e.target.value as SavingsGoalStatus)}
-                                        className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                                        onChange={(e) =>
+                                          setEditGoalStatus(e.target.value as SavingsGoalStatus)
+                                        }
+                                        className="control touch-target"
                                       >
                                         {allowedTransitions.map((st) => (
                                           <option key={st} value={st}>
@@ -1349,10 +1493,14 @@ export default function AccountsPage() {
                                     </div>
                                   </div>
                                   <div className="flex gap-2">
-                                    <button type="submit" className="px-4 py-2 rounded-xl bg-primary text-primaryForeground font-semibold touch-target">
+                                    <button type="submit" className="cta text-xs px-4 py-2 touch-target">
                                       Simpan
                                     </button>
-                                    <button type="button" onClick={() => setEditingGoal(null)} className="px-4 py-2 rounded-xl border border-cardBorder touch-target">
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingGoal(null)}
+                                      className="quiet text-xs px-4 py-2 touch-target"
+                                    >
                                       Batal
                                     </button>
                                   </div>
