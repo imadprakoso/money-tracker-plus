@@ -81,6 +81,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const handleLogout = async () => {
     setMoreOpen(false);
     await fetch("/api/auth/logout", { method: "POST" });
+    setSession(null);
     router.replace("/login");
   };
 
@@ -127,7 +128,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="space-y-6">
           <Link
             href="/"
-            aria-label="Money Tracker+ — Ringkasan"
+            aria-label="Money Tracker+"
             className="flex items-center gap-3 px-2 py-1 rounded-2xl hover:bg-muted/70 transition-colors"
           >
             <BrandMark />
@@ -268,7 +269,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Content */}
       <main className="flex-1 min-w-0 md:ml-60 pb-28 md:pb-12">
-        <div className="mx-auto max-w-[1340px] px-4 pt-5 sm:px-8 md:pt-7 xl:px-10">{children}</div>
+        <div className="mx-auto max-w-[1340px] px-4 pt-5 sm:px-8 md:pt-7 xl:px-10">
+          {session?.authenticated ? (
+            children
+          ) : (
+            <div aria-busy="true" aria-label="Memeriksa sesi..." className="space-y-5">
+              <div className="h-9 w-48 rounded-full bg-muted animate-pulse" />
+              <div className="grid gap-4 md:grid-cols-[1.15fr_1.4fr]">
+                <div className="h-[218px] rounded-card bg-muted animate-pulse" />
+                <div className="h-[218px] rounded-card bg-muted animate-pulse" />
+              </div>
+            </div>
+          )}
+        </div>
       </main>
 
       {/* Mobile Bottom Navigation */}
