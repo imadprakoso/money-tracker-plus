@@ -203,14 +203,7 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Link
-                href="/add"
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target"
-              >
-                <Plus className="w-4 h-4" aria-hidden="true" />
-                <span>Catat</span>
-              </Link>
+            <div className="flex items-center shrink-0">
               <Link
                 href="/accounts"
                 className="inline-flex items-center px-3.5 py-2.5 rounded-xl border border-cardBorder text-xs font-semibold hover:bg-muted touch-target"

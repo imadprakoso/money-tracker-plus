@@ -39,16 +39,26 @@ test.describe("UI/UX Polish, Accessibility, Responsive & Lifecycle Controls", ()
     await expect(page.getByText("Local Dev Mode")).toHaveCount(0);
     await expect(page.getByText("transaksi posted")).toHaveCount(0);
 
-    // 2. Desktop Navigation structure & active state
+    // 2. Desktop Navigation structure, active state & single global add CTA
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(page.getByRole("link", { name: "Catat Transaksi" }).first()).toBeVisible();
     await expect(page.getByRole("link", { name: "Ringkasan" }).first()).toHaveAttribute(
       "aria-current",
       "page"
     );
+    const balanceHero = page.getByRole("region", { name: "Total Saldo Aktif" });
+    await expect(balanceHero.locator('a[href="/add"]', { hasText: /^Catat$/ })).toHaveCount(0);
+    await expect(balanceHero.getByRole("link", { name: "Lihat Akun" })).toBeVisible();
+    await expect(balanceHero.getByRole("link", { name: "Lihat Akun" })).toHaveAttribute(
+      "href",
+      "/accounts"
+    );
 
-    // 3. Mobile Bottom Nav + "Lainnya" Sheet + Escape key close
+    // 3. Mobile header CTA, Bottom Nav + "Lainnya" Sheet + Escape key close
     await page.setViewportSize({ width: 375, height: 812 });
+    await expect(page.getByRole("banner").getByRole("link", { name: "Catat transaksi baru" })).toBeVisible();
+    await expect(balanceHero.locator('a[href="/add"]', { hasText: /^Catat$/ })).toHaveCount(0);
+    await expect(balanceHero.getByRole("link", { name: "Lihat Akun" })).toBeVisible();
     const moreBtn = page.getByRole("button", { name: "Lainnya" });
     await expect(moreBtn).toBeVisible();
     await moreBtn.click();
