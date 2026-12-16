@@ -4,11 +4,16 @@ import React, { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
   Camera,
   Info,
   MessageSquareText,
   PenLine,
+  SlidersHorizontal,
   Sparkles,
+  Tag,
   Wallet,
 } from "lucide-react";
 import type { Account, Category, ReceiptRetentionPolicy, TransactionType } from "@/domain/types";
@@ -402,26 +407,20 @@ export default function AddTransactionPage() {
   };
 
   return (
-    <div className="max-w-xl mx-auto space-y-4">
+    <div className="max-w-2xl mx-auto space-y-5">
       <PageHeader
         title="Catat Transaksi"
         description="Input cepat transaksi baru. Kamu bisa menyimpannya sebagai draft atau langsung mencatat ke saldo."
       />
 
       {/* Mode Switcher */}
-      <div
-        role="tablist"
-        aria-label="Metode pencatatan"
-        className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-muted border border-cardBorder"
-      >
+      <div role="tablist" aria-label="Metode pencatatan" className="segment">
         <button
           type="button"
           role="tab"
           aria-selected={tab === "manual"}
           onClick={() => switchTab("manual")}
-          className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold touch-target transition-colors ${
-            tab === "manual" ? "bg-card text-foreground shadow-sm" : "text-mutedForeground"
-          }`}
+          className="option touch-target"
         >
           <PenLine className="w-4 h-4" aria-hidden="true" />
           <span>Manual</span>
@@ -431,9 +430,7 @@ export default function AddTransactionPage() {
           role="tab"
           aria-selected={tab === "nlp"}
           onClick={() => switchTab("nlp")}
-          className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold touch-target transition-colors ${
-            tab === "nlp" ? "bg-card text-foreground shadow-sm" : "text-mutedForeground"
-          }`}
+          className="option touch-target"
         >
           <MessageSquareText className="w-4 h-4" aria-hidden="true" />
           <span>Kalimat</span>
@@ -443,12 +440,10 @@ export default function AddTransactionPage() {
           role="tab"
           aria-selected={tab === "receipt"}
           onClick={() => switchTab("receipt")}
-          className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold touch-target transition-colors ${
-            tab === "receipt" ? "bg-card text-foreground shadow-sm" : "text-mutedForeground"
-          }`}
+          className="option touch-target"
         >
           <Camera className="w-4 h-4" aria-hidden="true" />
-          <span>Struk</span>
+          <span>Upload Struk</span>
         </button>
       </div>
 
@@ -472,204 +467,264 @@ export default function AddTransactionPage() {
 
       {/* TAB 1: MANUAL ENTRY */}
       {tab === "manual" && (
-        <div className="rounded-2xl border border-cardBorder bg-card p-4 sm:p-5 space-y-4">
-          {!loadingMeta && accounts.length === 0 ? (
-            <EmptyState
-              icon={<Wallet className="w-5 h-5" aria-hidden="true" />}
-              title="Belum ada akun untuk mencatat transaksi"
-              description="Buat minimal satu akun (misalnya rekening bank atau uang tunai) sebelum mencatat transaksi."
-              actionLabel="Buat Akun Sekarang"
-              actionHref="/accounts"
-            />
-          ) : (
-            <>
-              <div className="space-y-1.5">
-                <span className="block text-xs font-medium text-mutedForeground">
-                  Jenis Transaksi
-                </span>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                  {(
-                    [
-                      { id: "expense", label: "Pengeluaran" },
-                      { id: "income", label: "Pemasukan" },
-                      { id: "transfer", label: "Transfer" },
-                      { id: "adjustment", label: "Penyesuaian" },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        setTxType(opt.id);
-                        setFieldErrors({});
-                      }}
-                      className={`py-2 px-2 rounded-xl border text-xs font-semibold touch-target transition-colors ${
-                        txType === opt.id
-                          ? "border-primary bg-primary text-primaryForeground"
-                          : "border-cardBorder text-mutedForeground hover:bg-muted"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <CurrencyInput
-                id="manual-amount"
-                label="Nominal (IDR)"
-                value={amountInput}
-                onChange={(val) => {
-                  setAmountInput(val);
-                  if (fieldErrors.amount) setFieldErrors({ ...fieldErrors, amount: undefined });
-                }}
-                placeholder="45000 atau 45 ribu"
-                hint='Kamu bisa mengetik angka langsung atau singkatan seperti "45 ribu" / "150k".'
-                error={fieldErrors.amount}
-                large
+        <div className="space-y-4">
+          <div className="panel p-5 sm:p-7 space-y-5">
+            {!loadingMeta && accounts.length === 0 ? (
+              <EmptyState
+                icon={<Wallet className="w-5 h-5" aria-hidden="true" />}
+                title="Belum ada akun untuk mencatat transaksi"
+                description="Buat minimal satu akun (misalnya rekening bank atau uang tunai) sebelum mencatat transaksi."
+                actionLabel="Buat Akun Sekarang"
+                actionHref="/accounts"
               />
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label htmlFor="manual-account" className="block text-xs font-medium">
-                    {txType === "transfer" ? "Dari Akun" : "Akun"}
-                  </label>
-                  <select
-                    id="manual-account"
-                    value={accountId}
-                    disabled={loadingMeta}
-                    onChange={(e) => {
-                      setAccountId(e.target.value);
-                      if (fieldErrors.account) setFieldErrors({ ...fieldErrors, account: undefined });
-                    }}
-                    className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
-                  >
-                    <option value="">-- Pilih Akun --</option>
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name} ({getAccountTypeLabel(a.type)})
-                      </option>
-                    ))}
-                  </select>
-                  {fieldErrors.account && (
-                    <p role="alert" className="text-xs text-red-600 dark:text-red-400">
-                      {fieldErrors.account}
-                    </p>
-                  )}
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <span className="block text-xs font-medium text-mutedForeground">
+                    Jenis Transaksi
+                  </span>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="group" aria-label="Jenis transaksi">
+                    {(
+                      [
+                        { id: "expense", label: "Pengeluaran", icon: ArrowUpRight },
+                        { id: "income", label: "Pemasukan", icon: ArrowDownLeft },
+                        { id: "transfer", label: "Transfer", icon: ArrowLeftRight },
+                        { id: "adjustment", label: "Penyesuaian", icon: SlidersHorizontal },
+                      ] as const
+                    ).map((opt) => {
+                      const Icon = opt.icon;
+                      const active = txType === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => {
+                            setTxType(opt.id);
+                            setFieldErrors({});
+                          }}
+                          className={`quiet px-2.5 py-2.5 text-xs touch-target ${
+                            active
+                              ? opt.id === "expense"
+                                ? "border-red-500 text-expense bg-red-50/70 dark:bg-red-950/30 font-semibold"
+                                : opt.id === "income"
+                                  ? "border-emerald-600 text-income bg-emerald-50/70 dark:bg-emerald-950/30 font-semibold"
+                                  : "border-primary bg-active text-foreground font-semibold"
+                              : ""
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
-                {txType === "transfer" ? (
-                  <div className="space-y-1">
-                    <label htmlFor="manual-dest-account" className="block text-xs font-medium">
-                      Ke Akun Tujuan
+                <CurrencyInput
+                  id="manual-amount"
+                  label="Nominal (IDR)"
+                  value={amountInput}
+                  onChange={(val) => {
+                    setAmountInput(val);
+                    if (fieldErrors.amount) setFieldErrors({ ...fieldErrors, amount: undefined });
+                  }}
+                  placeholder="45000 atau 45 ribu"
+                  hint='Kamu bisa mengetik angka langsung atau singkatan seperti "45 ribu" / "150k".'
+                  error={fieldErrors.amount}
+                  large
+                />
+
+                {txType !== "transfer" && txType !== "adjustment" && (
+                  <fieldset className="space-y-2.5">
+                    <legend className="text-xs font-medium text-mutedForeground">Kategori</legend>
+                    <div className="grid grid-cols-2 min-[380px]:grid-cols-3 sm:grid-cols-4 gap-2">
+                      {filteredCategories.map((c) => {
+                        const selected = categoryId === c.id;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => setCategoryId(c.id)}
+                            className={`flex flex-col items-center justify-center gap-1.5 rounded-badge border px-2 py-3 text-xs text-center touch-target transition-colors ${
+                              selected
+                                ? "border-primary bg-active text-foreground font-semibold"
+                                : "border-cardBorder bg-card text-mutedForeground hover:bg-muted hover:text-foreground"
+                            }`}
+                          >
+                            <span
+                              className="grid size-8 place-items-center rounded-full"
+                              style={{
+                                color: c.color || "var(--primary)",
+                                backgroundColor: "color-mix(in srgb, currentColor 12%, var(--card))",
+                              }}
+                            >
+                              <Tag className="w-4 h-4" aria-hidden="true" />
+                            </span>
+                            <span className="truncate max-w-full px-1">{c.name}</span>
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        aria-pressed={categoryId === ""}
+                        onClick={() => setCategoryId("")}
+                        className={`flex flex-col items-center justify-center gap-1.5 rounded-badge border px-2 py-3 text-xs text-center touch-target transition-colors ${
+                          categoryId === ""
+                            ? "border-primary bg-active text-foreground font-semibold"
+                            : "border-cardBorder bg-card text-mutedForeground hover:bg-muted hover:text-foreground"
+                        }`}
+                      >
+                        <span className="grid size-8 place-items-center rounded-full bg-muted text-mutedForeground">
+                          <Tag className="w-4 h-4" aria-hidden="true" />
+                        </span>
+                        <span className="truncate max-w-full px-1">Tanpa Kategori</span>
+                      </button>
+                    </div>
+                  </fieldset>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="space-y-1.5">
+                    <label htmlFor="manual-account" className="block text-xs font-medium text-mutedForeground">
+                      {txType === "transfer" ? "Dari Akun" : "Akun"}
                     </label>
                     <select
-                      id="manual-dest-account"
-                      value={destAccountId}
+                      id="manual-account"
+                      value={accountId}
+                      disabled={loadingMeta}
                       onChange={(e) => {
-                        setDestAccountId(e.target.value);
-                        if (fieldErrors.destAccount) {
-                          setFieldErrors({ ...fieldErrors, destAccount: undefined });
-                        }
+                        setAccountId(e.target.value);
+                        if (fieldErrors.account) setFieldErrors({ ...fieldErrors, account: undefined });
                       }}
-                      className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                      className="control touch-target"
                     >
-                      <option value="">-- Pilih Akun Tujuan --</option>
-                      {accounts
-                        .filter((a) => a.id !== accountId)
-                        .map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name} ({getAccountTypeLabel(a.type)})
-                          </option>
-                        ))}
-                    </select>
-                    {fieldErrors.destAccount && (
-                      <p role="alert" className="text-xs text-red-600 dark:text-red-400">
-                        {fieldErrors.destAccount}
-                      </p>
-                    )}
-                  </div>
-                ) : txType === "adjustment" ? (
-                  <div className="space-y-1">
-                    <label htmlFor="adj-dir" className="block text-xs font-medium">
-                      Arah Penyesuaian
-                    </label>
-                    <select
-                      id="adj-dir"
-                      value={adjDirection}
-                      onChange={(e) => setAdjDirection(e.target.value as "credit" | "debit")}
-                      className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
-                    >
-                      <option value="credit">Tambah Saldo (+)</option>
-                      <option value="debit">Kurangi Saldo (-)</option>
-                    </select>
-                  </div>
-                ) : (
-                  <div className="space-y-1">
-                    <label htmlFor="manual-category" className="block text-xs font-medium">
-                      Kategori
-                    </label>
-                    <select
-                      id="manual-category"
-                      value={categoryId}
-                      onChange={(e) => setCategoryId(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
-                    >
-                      <option value="">Tanpa Kategori</option>
-                      {filteredCategories.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
+                      <option value="">-- Pilih Akun --</option>
+                      {accounts.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name} ({getAccountTypeLabel(a.type)})
                         </option>
                       ))}
                     </select>
+                    {fieldErrors.account && (
+                      <p role="alert" className="text-xs text-expense">
+                        {fieldErrors.account}
+                      </p>
+                    )}
                   </div>
-                )}
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label htmlFor="manual-date" className="block text-xs font-medium">
-                    Tanggal (WIB)
-                  </label>
-                  <input
-                    id="manual-date"
-                    type="date"
-                    value={localDate}
-                    onChange={(e) => setLocalDate(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
-                  />
+                  {txType === "transfer" ? (
+                    <div className="space-y-1.5">
+                      <label htmlFor="manual-dest-account" className="block text-xs font-medium text-mutedForeground">
+                        Ke Akun Tujuan
+                      </label>
+                      <select
+                        id="manual-dest-account"
+                        value={destAccountId}
+                        onChange={(e) => {
+                          setDestAccountId(e.target.value);
+                          if (fieldErrors.destAccount) {
+                            setFieldErrors({ ...fieldErrors, destAccount: undefined });
+                          }
+                        }}
+                        className="control touch-target"
+                      >
+                        <option value="">-- Pilih Akun Tujuan --</option>
+                        {accounts
+                          .filter((a) => a.id !== accountId)
+                          .map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name} ({getAccountTypeLabel(a.type)})
+                            </option>
+                          ))}
+                      </select>
+                      {fieldErrors.destAccount && (
+                        <p role="alert" className="text-xs text-expense">
+                          {fieldErrors.destAccount}
+                        </p>
+                      )}
+                    </div>
+                  ) : txType === "adjustment" ? (
+                    <div className="space-y-1.5">
+                      <label htmlFor="adj-dir" className="block text-xs font-medium text-mutedForeground">
+                        Arah Penyesuaian
+                      </label>
+                      <select
+                        id="adj-dir"
+                        value={adjDirection}
+                        onChange={(e) => setAdjDirection(e.target.value as "credit" | "debit")}
+                        className="control touch-target"
+                      >
+                        <option value="credit">Tambah Saldo (+)</option>
+                        <option value="debit">Kurangi Saldo (-)</option>
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <label htmlFor="manual-date" className="block text-xs font-medium text-mutedForeground">
+                        Tanggal (WIB)
+                      </label>
+                      <input
+                        id="manual-date"
+                        type="date"
+                        value={localDate}
+                        onChange={(e) => setLocalDate(e.target.value)}
+                        className="control touch-target"
+                      />
+                    </div>
+                  )}
                 </div>
-                <div className="space-y-1">
-                  <label htmlFor="manual-desc" className="block text-xs font-medium">
-                    Keterangan
-                  </label>
-                  <input
-                    id="manual-desc"
-                    type="text"
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Mis. Makan siang / Kopi"
-                    className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
-                  />
-                </div>
-              </div>
 
-              {txType !== "transfer" && txType !== "adjustment" && (
-                <div className="space-y-2">
-                  <div className="space-y-1">
-                    <label htmlFor="manual-merchant" className="block text-xs font-medium">
-                      Toko / Penerima (opsional)
+                {(txType === "transfer" || txType === "adjustment") && (
+                  <div className="space-y-1.5">
+                    <label htmlFor="manual-date" className="block text-xs font-medium text-mutedForeground">
+                      Tanggal (WIB)
                     </label>
                     <input
-                      id="manual-merchant"
-                      type="text"
-                      value={merchant}
-                      onChange={(e) => setMerchant(e.target.value)}
-                      placeholder="Mis. Indomaret / Tokopedia"
-                      className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                      id="manual-date"
+                      type="date"
+                      value={localDate}
+                      onChange={(e) => setLocalDate(e.target.value)}
+                      className="control touch-target"
                     />
                   </div>
-                  <div className="flex flex-wrap gap-4 text-xs pt-1">
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="space-y-1.5">
+                    <label htmlFor="manual-desc" className="block text-xs font-medium text-mutedForeground">
+                      Keterangan
+                    </label>
+                    <input
+                      id="manual-desc"
+                      type="text"
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      placeholder="Mis. Makan siang / Kopi"
+                      className="control touch-target"
+                    />
+                  </div>
+
+                  {txType !== "transfer" && txType !== "adjustment" && (
+                    <div className="space-y-1.5">
+                      <label htmlFor="manual-merchant" className="block text-xs font-medium text-mutedForeground">
+                        Toko / Penerima (opsional)
+                      </label>
+                      <input
+                        id="manual-merchant"
+                        type="text"
+                        value={merchant}
+                        onChange={(e) => setMerchant(e.target.value)}
+                        placeholder="Mis. Indomaret / Tokopedia"
+                        className="control touch-target"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {txType !== "transfer" && txType !== "adjustment" && (
+                  <div className="flex flex-wrap gap-4 text-xs">
                     <label className="inline-flex items-center gap-2 min-h-[44px] cursor-pointer">
                       <input
                         type="checkbox"
@@ -691,44 +746,47 @@ export default function AddTransactionPage() {
                       </label>
                     )}
                   </div>
-                </div>
-              )}
+                )}
 
-              <div className="space-y-2 pt-2 border-t border-cardBorder">
-                <p className="text-[11px] text-mutedForeground flex items-start gap-1.5">
+                <p className="text-[11px] text-mutedForeground flex items-start gap-1.5 pt-2 border-t border-cardBorder/60">
                   <Info className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
                   <span>
                     <strong>Simpan Draft</strong> tidak mengubah saldo sebelum kamu tinjau nanti;{" "}
                     <strong>Catat Sekarang</strong> langsung memperbarui saldo.
                   </span>
                 </p>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => submitManual("draft")}
-                    className="py-2.5 px-3 rounded-xl border border-cardBorder font-semibold text-sm hover:bg-muted touch-target disabled:opacity-60"
-                  >
-                    Simpan Draft
-                  </button>
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={() => submitManual("posted")}
-                    className="py-2.5 px-3 rounded-xl bg-primary text-primaryForeground font-semibold text-sm touch-target disabled:opacity-60"
-                  >
-                    {submitting ? "Menyimpan..." : "Catat Sekarang"}
-                  </button>
-                </div>
+              </>
+            )}
+          </div>
+
+          {!(!loadingMeta && accounts.length === 0) && (
+            <div className="sticky-action px-1">
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => submitManual("draft")}
+                  className="quiet py-3 touch-target disabled:opacity-60"
+                >
+                  Simpan Draft
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => submitManual("posted")}
+                  className="cta py-3 touch-target disabled:opacity-60"
+                >
+                  {submitting ? "Menyimpan..." : "Catat Sekarang"}
+                </button>
               </div>
-            </>
+            </div>
           )}
         </div>
       )}
 
       {/* TAB 2: NATURAL LANGUAGE INPUT */}
       {tab === "nlp" && (
-        <div className="rounded-2xl border border-cardBorder bg-card p-4 sm:p-5 space-y-4">
+        <div className="panel p-5 sm:p-7 space-y-4">
           {aiAvailable === false && (
             <div className="space-y-3">
               <InlineFeedback
@@ -738,16 +796,16 @@ export default function AddTransactionPage() {
               <button
                 type="button"
                 onClick={() => switchTab("manual")}
-                className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-primary text-primaryForeground text-xs font-semibold touch-target"
+                className="cta text-xs px-4 py-2.5 touch-target"
               >
                 Kembali ke Input Manual
               </button>
             </div>
           )}
 
-          <form onSubmit={handleParseNlp} className="space-y-3">
-            <div className="space-y-1">
-              <label htmlFor="nlp-input" className="block text-xs font-medium">
+          <form onSubmit={handleParseNlp} className="space-y-3.5">
+            <div className="space-y-1.5">
+              <label htmlFor="nlp-input" className="block text-xs font-medium text-mutedForeground">
                 Ketik transaksi dalam bahasa sehari-hari
               </label>
               <textarea
@@ -757,7 +815,7 @@ export default function AddTransactionPage() {
                 disabled={aiAvailable === false}
                 onChange={(e) => setNlpText(e.target.value)}
                 placeholder='Contoh: "Makan siang 45 ribu pakai BCA hari ini"'
-                className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm disabled:opacity-60"
+                className="control min-h-[96px] py-3 disabled:opacity-60"
               />
             </div>
 
@@ -783,7 +841,7 @@ export default function AddTransactionPage() {
             <button
               type="submit"
               disabled={aiAvailable === false || nlpParsing || !nlpText.trim()}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target disabled:opacity-50"
+              className="cta w-full py-3 touch-target disabled:opacity-50"
             >
               <Sparkles className="w-4 h-4" aria-hidden="true" />
               <span>{nlpParsing ? "Menganalisis..." : "Buat Preview Draft"}</span>
@@ -791,15 +849,20 @@ export default function AddTransactionPage() {
           </form>
 
           {nlpDraft && (
-            <div className="pt-4 border-t border-cardBorder space-y-3">
+            <div className="pt-4 border-t border-cardBorder/60 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold">Tinjau Draft</h2>
                 <StatusBadge tone="draft" label="Draft" />
               </div>
 
               {(nlpDraft.warnings.length > 0 || nlpDupWarn) && (
-                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 text-xs space-y-1">
-                  {nlpDupWarn && <div className="font-semibold flex items-center gap-1.5"><AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Duplikat terdeteksi: {nlpDupWarn}</div>}
+                <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 text-xs space-y-1">
+                  {nlpDupWarn && (
+                    <div className="font-semibold flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Duplikat terdeteksi:{" "}
+                      {nlpDupWarn}
+                    </div>
+                  )}
                   {nlpDraft.warnings.map((w, i) => (
                     <div key={i}>• {w}</div>
                   ))}
@@ -808,14 +871,16 @@ export default function AddTransactionPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div className="space-y-1">
-                  <label htmlFor="nlp-type" className="block text-mutedForeground font-medium">Jenis</label>
+                  <label htmlFor="nlp-type" className="block text-mutedForeground font-medium">
+                    Jenis
+                  </label>
                   <select
                     id="nlp-type"
                     value={nlpDraft.type}
                     onChange={(e) =>
                       setNlpDraft({ ...nlpDraft, type: e.target.value as TransactionType })
                     }
-                    className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                    className="control touch-target"
                   >
                     <option value="expense">Pengeluaran</option>
                     <option value="income">Pemasukan</option>
@@ -836,16 +901,18 @@ export default function AddTransactionPage() {
                         amount_minor: e.target.value ? Number(e.target.value) : null,
                       })
                     }
-                    className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm font-semibold tabular-nums touch-target"
+                    className="control font-semibold tabular-nums touch-target"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="nlp-account" className="block text-mutedForeground font-medium">Akun</label>
+                  <label htmlFor="nlp-account" className="block text-mutedForeground font-medium">
+                    Akun
+                  </label>
                   <select
                     id="nlp-account"
                     value={nlpDraft.account_id ?? ""}
                     onChange={(e) => setNlpDraft({ ...nlpDraft, account_id: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                    className="control touch-target"
                   >
                     <option value="">-- Pilih Akun --</option>
                     {accounts.map((a) => (
@@ -857,31 +924,37 @@ export default function AddTransactionPage() {
                 </div>
                 {nlpDraft.type === "transfer" ? (
                   <div className="space-y-1">
-                    <label htmlFor="nlp-dest" className="block text-mutedForeground font-medium">Akun Tujuan</label>
+                    <label htmlFor="nlp-dest" className="block text-mutedForeground font-medium">
+                      Akun Tujuan
+                    </label>
                     <select
                       id="nlp-dest"
                       value={nlpDraft.destination_account_id ?? ""}
                       onChange={(e) =>
                         setNlpDraft({ ...nlpDraft, destination_account_id: e.target.value })
                       }
-                      className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                      className="control touch-target"
                     >
                       <option value="">-- Pilih Tujuan --</option>
-                      {accounts.filter((a) => a.id !== nlpDraft.account_id).map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name}
-                        </option>
-                      ))}
+                      {accounts
+                        .filter((a) => a.id !== nlpDraft.account_id)
+                        .map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                          </option>
+                        ))}
                     </select>
                   </div>
                 ) : (
                   <div className="space-y-1">
-                    <label htmlFor="nlp-cat" className="block text-mutedForeground font-medium">Kategori</label>
+                    <label htmlFor="nlp-cat" className="block text-mutedForeground font-medium">
+                      Kategori
+                    </label>
                     <select
                       id="nlp-cat"
                       value={nlpDraft.category_id ?? ""}
                       onChange={(e) => setNlpDraft({ ...nlpDraft, category_id: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                      className="control touch-target"
                     >
                       <option value="">-- Pilih Kategori --</option>
                       {categories
@@ -901,7 +974,7 @@ export default function AddTransactionPage() {
                   type="button"
                   disabled={submitting}
                   onClick={() => confirmNlpDraft("draft")}
-                  className="py-2.5 rounded-xl border border-cardBorder text-sm font-semibold touch-target"
+                  className="quiet py-3 touch-target"
                 >
                   Simpan Draft
                 </button>
@@ -909,7 +982,7 @@ export default function AddTransactionPage() {
                   type="button"
                   disabled={submitting}
                   onClick={() => confirmNlpDraft("posted")}
-                  className="py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target"
+                  className="cta py-3 touch-target"
                 >
                   Konfirmasi &amp; Catat
                 </button>
@@ -919,9 +992,9 @@ export default function AddTransactionPage() {
         </div>
       )}
 
-      {/* TAB 3: RECEIPT SCAN / UPLOAD */}
+      {/* TAB 3: RECEIPT UPLOAD */}
       {tab === "receipt" && (
-        <div className="rounded-2xl border border-cardBorder bg-card p-4 sm:p-5 space-y-4">
+        <div className="panel p-5 sm:p-7 space-y-4">
           {aiAvailable === false && (
             <div className="space-y-3">
               <InlineFeedback
@@ -931,16 +1004,16 @@ export default function AddTransactionPage() {
               <button
                 type="button"
                 onClick={() => switchTab("manual")}
-                className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-primary text-primaryForeground text-xs font-semibold touch-target"
+                className="cta text-xs px-4 py-2.5 touch-target"
               >
                 Kembali ke Input Manual
               </button>
             </div>
           )}
 
-          <form onSubmit={handleUploadReceipt} className="space-y-3.5">
-            <div className="space-y-1">
-              <label htmlFor="receipt-file" className="block text-xs font-medium">
+          <form onSubmit={handleUploadReceipt} className="space-y-4">
+            <div className="space-y-1.5">
+              <label htmlFor="receipt-file" className="block text-xs font-medium text-mutedForeground">
                 Foto Struk atau Bukti Bayar (JPEG, PNG, WebP, PDF maks 5MB)
               </label>
               <input
@@ -950,12 +1023,12 @@ export default function AddTransactionPage() {
                 capture="environment"
                 disabled={aiAvailable === false}
                 onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
-                className="w-full min-h-[44px] py-2 px-2 rounded-xl border border-cardBorder bg-background text-xs file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-muted file:text-foreground file:font-semibold disabled:opacity-50"
+                className="w-full min-h-[44px] py-2.5 px-3 rounded-2xl border border-dashed border-cardBorder bg-background text-xs file:mr-3 file:py-1.5 file:px-3.5 file:rounded-full file:border-0 file:bg-muted file:text-foreground file:font-semibold disabled:opacity-50"
               />
             </div>
 
-            <div className="space-y-1">
-              <label htmlFor="receipt-hint" className="block text-xs font-medium">
+            <div className="space-y-1.5">
+              <label htmlFor="receipt-hint" className="block text-xs font-medium text-mutedForeground">
                 Catatan Tambahan (opsional)
               </label>
               <input
@@ -965,12 +1038,14 @@ export default function AddTransactionPage() {
                 disabled={aiAvailable === false}
                 onChange={(e) => setReceiptHint(e.target.value)}
                 placeholder="Mis. Kopi Tuku pakai BCA"
-                className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target disabled:opacity-50"
+                className="control touch-target disabled:opacity-50"
               />
             </div>
 
             <div className="space-y-1.5">
-              <span className="block text-xs font-medium">Kebijakan Penyimpanan Gambar</span>
+              <span className="block text-xs font-medium text-mutedForeground">
+                Kebijakan Penyimpanan Gambar
+              </span>
               <div className="space-y-1 text-xs">
                 {(
                   [
@@ -997,21 +1072,21 @@ export default function AddTransactionPage() {
             <button
               type="submit"
               disabled={aiAvailable === false || uploadingReceipt || !receiptFile}
-              className="w-full py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target disabled:opacity-50"
+              className="cta w-full py-3 touch-target disabled:opacity-50"
             >
               {uploadingReceipt ? "Mengekstrak Struk..." : "Ekstrak ke Draft"}
             </button>
           </form>
 
           {receiptResult && (
-            <div className="pt-4 border-t border-cardBorder space-y-3">
+            <div className="pt-4 border-t border-cardBorder/60 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold">Review Hasil Ekstraksi Struk</h2>
                 <StatusBadge tone="draft" label="Draft" />
               </div>
 
               {receiptResult.extracted.unresolved_fields.length > 0 && (
-                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 text-xs">
+                <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 text-xs">
                   Field belum terbaca:{" "}
                   <span className="font-semibold">
                     {receiptResult.extracted.unresolved_fields.join(", ")}
@@ -1021,18 +1096,22 @@ export default function AddTransactionPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div className="space-y-1">
-                  <label htmlFor="receipt-merchant" className="block text-mutedForeground font-medium">Toko / Merchant</label>
+                  <label htmlFor="receipt-merchant" className="block text-mutedForeground font-medium">
+                    Toko / Merchant
+                  </label>
                   <input
                     id="receipt-merchant"
                     type="text"
                     value={receiptMerchant}
                     onChange={(e) => setReceiptMerchant(e.target.value)}
                     placeholder="Tidak terbaca"
-                    className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                    className="control touch-target"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="receipt-amount" className="block text-mutedForeground font-medium">Total (IDR)</label>
+                  <label htmlFor="receipt-amount" className="block text-mutedForeground font-medium">
+                    Total (IDR)
+                  </label>
                   <input
                     id="receipt-amount"
                     type="text"
@@ -1040,16 +1119,18 @@ export default function AddTransactionPage() {
                     value={receiptAmountText}
                     onChange={(e) => setReceiptAmountText(e.target.value)}
                     placeholder="Wajib diisi"
-                    className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm font-bold tabular-nums touch-target"
+                    className="control font-bold tabular-nums touch-target"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="receipt-account" className="block text-mutedForeground font-medium">Akun</label>
+                  <label htmlFor="receipt-account" className="block text-mutedForeground font-medium">
+                    Akun
+                  </label>
                   <select
                     id="receipt-account"
                     value={receiptAccountId}
                     onChange={(e) => setReceiptAccountId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                    className="control touch-target"
                   >
                     {accounts.map((a) => (
                       <option key={a.id} value={a.id}>
@@ -1059,12 +1140,14 @@ export default function AddTransactionPage() {
                   </select>
                 </div>
                 <div className="space-y-1">
-                  <label htmlFor="receipt-category" className="block text-mutedForeground font-medium">Kategori</label>
+                  <label htmlFor="receipt-category" className="block text-mutedForeground font-medium">
+                    Kategori
+                  </label>
                   <select
                     id="receipt-category"
                     value={receiptCategoryId}
                     onChange={(e) => setReceiptCategoryId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                    className="control touch-target"
                   >
                     <option value="">-- Pilih --</option>
                     {categories
@@ -1082,7 +1165,7 @@ export default function AddTransactionPage() {
                 type="button"
                 disabled={submitting}
                 onClick={confirmReceiptDraft}
-                className="w-full py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target"
+                className="cta w-full py-3 touch-target"
               >
                 {submitting ? "Mencatat..." : "Konfirmasi & Catat Struk"}
               </button>

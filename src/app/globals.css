@@ -3,35 +3,83 @@
 @tailwind utilities;
 
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #212121;
   --card: #ffffff;
-  --card-border: #e2e8f0;
-  --muted: #f1f5f9;
-  --muted-foreground: #475569;
-  --primary: #0f766e;
+  --card-border: #d8d8d8;
+  --muted: #f0f0f1;
+  --muted-foreground: #5c5c5c;
+  --primary: #5c5c5c;
+  --primary-hover: #4a4a4a;
   --primary-foreground: #ffffff;
-  --ring: #0f766e;
+  --ring: #5c5c5c;
+  --active: #ececed;
+  --income: #22c55e;
+  --income-text: #15803d;
+  --expense: #ef4444;
+  --expense-text: #dc2626;
+  --highlight: #b5b7bb;
+  --shadow: 0 2px 5px rgba(33, 33, 33, 0.06);
+  --shadow-hover: 0 3px 8px rgba(33, 33, 33, 0.09);
+  --overlay: rgba(22, 22, 24, 0.45);
+  --metal-gradient: linear-gradient(135deg, #d8d8d8, #a8a9ad 50%, #5c5c5c);
 }
 
 html.dark {
-  --background: #0b1120;
-  --foreground: #f1f5f9;
-  --card: #111827;
-  --card-border: #1e293b;
-  --muted: #1e293b;
-  --muted-foreground: #94a3b8;
-  --primary: #14b8a6;
-  --primary-foreground: #042f2e;
-  --ring: #2dd4bf;
+  color-scheme: dark;
+  --background: #1a1a1c;
+  --foreground: #f0f0f0;
+  --card: #232325;
+  --card-border: #3a3a3c;
+  --muted: #2c2c2e;
+  --muted-foreground: #a8a9ad;
+  --primary: #b5b7bb;
+  --primary-hover: #cccccc;
+  --primary-foreground: #1a1a1c;
+  --ring: #b5b7bb;
+  --active: #343436;
+  --income: #22c55e;
+  --income-text: #4ade80;
+  --expense: #ef4444;
+  --expense-text: #f87171;
+  --highlight: #d8d8d8;
+  --shadow: 0 18px 44px rgba(0, 0, 0, 0.24), 0 3px 12px rgba(0, 0, 0, 0.14);
+  --shadow-hover: 0 22px 52px rgba(0, 0, 0, 0.32), 0 5px 16px rgba(0, 0, 0, 0.18);
+  --overlay: rgba(9, 9, 10, 0.65);
+  --metal-gradient: linear-gradient(135deg, #5c5c5c, #a8a9ad 50%, #d8d8d8);
 }
 
-html,
-body {
-  background-color: var(--background);
-  color: var(--foreground);
-  overflow-x: hidden;
-  -webkit-tap-highlight-color: transparent;
+@layer base {
+  html,
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", Inter, "Segoe UI",
+      sans-serif;
+  }
+
+  svg.lucide {
+    stroke-width: 1.75;
+    flex-shrink: 0;
+  }
+
+  input,
+  select,
+  textarea {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  @media (max-width: 639px) {
+    input,
+    select,
+    textarea {
+      font-size: 16px;
+    }
+  }
 }
 
 *:focus-visible {
@@ -54,6 +102,107 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+@layer components {
+  .panel {
+    @apply rounded-card bg-card;
+    border: 1px solid color-mix(in srgb, var(--card-border) 55%, transparent);
+    box-shadow: var(--shadow);
+    transition:
+      transform 220ms cubic-bezier(0.4, 0, 0.2, 1),
+      box-shadow 220ms cubic-bezier(0.4, 0, 0.2, 1),
+      border-color 220ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  .panel-interactive:hover {
+    box-shadow: var(--shadow-hover);
+    border-color: var(--primary);
+  }
+
+  .cta {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primaryForeground;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.08);
+    transition:
+      background-color 180ms ease,
+      box-shadow 180ms ease,
+      transform 180ms ease;
+  }
+
+  .cta:hover:not(:disabled) {
+    background-color: var(--primary-hover);
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.14);
+  }
+
+  .quiet {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-card px-4 py-2 text-sm font-medium text-foreground hover:bg-muted;
+    border: 1px solid color-mix(in srgb, var(--card-border) 70%, transparent);
+    transition:
+      background-color 180ms ease,
+      border-color 180ms ease;
+  }
+
+  .round {
+    @apply inline-grid size-11 shrink-0 place-items-center rounded-full text-mutedForeground hover:bg-muted hover:text-foreground;
+    transition:
+      background-color 180ms ease,
+      color 180ms ease;
+  }
+
+  .control {
+    @apply block min-h-11 w-full rounded-2xl bg-card px-3.5 py-2.5 text-sm sm:text-base text-foreground focus:border-primary;
+    border: 1px solid color-mix(in srgb, var(--card-border) 80%, transparent);
+  }
+
+  .segment {
+    @apply flex gap-1 rounded-full bg-muted p-1;
+  }
+
+  .option {
+    @apply flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-2 text-xs sm:text-sm font-medium text-mutedForeground transition-all;
+  }
+
+  .option[aria-pressed="true"],
+  .option[aria-selected="true"],
+  .option[aria-current="page"] {
+    @apply bg-card text-foreground font-semibold;
+    box-shadow: 0 4px 14px rgba(33, 33, 33, 0.09);
+  }
+
+  .brand-mark {
+    color: var(--primary-foreground);
+    background: var(--metal-gradient);
+    box-shadow:
+      0 6px 18px color-mix(in srgb, var(--primary) 22%, transparent),
+      inset 0 1px 0 rgba(255, 255, 255, 0.48);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  }
+
+  .hero {
+    @apply rounded-card bg-card text-foreground;
+    border: 1px solid color-mix(in srgb, var(--card-border) 70%, transparent);
+    box-shadow: var(--shadow);
+  }
+
+  .hero-stat {
+    @apply rounded-2xl;
+    background-color: color-mix(in srgb, var(--muted) 45%, var(--card));
+    border: 1px solid color-mix(in srgb, var(--card-border) 75%, transparent);
+  }
+
+  .sticky-action {
+    @apply sticky z-10 py-3;
+    background-color: color-mix(in srgb, var(--background) 92%, transparent);
+    backdrop-filter: blur(10px);
+    border-top: 1px solid color-mix(in srgb, var(--card-border) 50%, transparent);
+    bottom: calc(68px + env(safe-area-inset-bottom));
+  }
+
+  @media (min-width: 768px) {
+    .sticky-action {
+      bottom: 0;
+    }
+  }
+}
+
 @layer utilities {
   .touch-target {
     min-height: 44px;
@@ -62,5 +211,14 @@ body {
 
   .pb-safe {
     padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+
+  .no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
   }
 }

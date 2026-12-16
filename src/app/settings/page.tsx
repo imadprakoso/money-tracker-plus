@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   Camera,
   Copy,
+  Eye,
+  EyeOff,
   KeyRound,
   Lock,
   Moon,
@@ -13,7 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { AuditLog, Profile, ReceiptUpload, TransactionStatus } from "@/domain/types";
-import { useTheme } from "@/components/Providers";
+import { useBalanceVisibility, useTheme } from "@/components/Providers";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { InlineFeedback } from "@/components/ui/InlineFeedback";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -64,6 +66,7 @@ function sanitizeClientMetadata(meta: Record<string, unknown> | null): Record<st
 
 export default function SettingsPage() {
   const { theme, setTheme } = useTheme();
+  const { hideBalance, toggleHideBalance } = useBalanceVisibility();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [userEmail, setUserEmail] = useState<string>("");
   const [aiAvailable, setAiAvailable] = useState<boolean | null>(null);
@@ -183,7 +186,7 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="space-y-5 max-w-3xl">
+    <div className="space-y-5 max-w-3xl mx-auto">
       <PageHeader
         title="Pengaturan"
         description="Kelola profil, preferensi anggaran, tampilan, Apple Shortcut, file struk, dan aktivitas akun."
@@ -193,14 +196,14 @@ export default function SettingsPage() {
       {msg && <InlineFeedback variant="success" message={msg} onDismiss={() => setMsg(null)} />}
 
       {/* 1. Profil & 2. Preferensi Keuangan */}
-      <form onSubmit={saveProfile} className="rounded-2xl border border-cardBorder bg-card p-4 sm:p-5 space-y-5">
+      <form onSubmit={saveProfile} className="panel p-5 sm:p-7 space-y-5">
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold">Profil</h2>
+            <h2 className="text-base font-semibold">Profil</h2>
             {userEmail && <span className="text-xs text-mutedForeground">{userEmail}</span>}
           </div>
-          <div className="space-y-1 max-w-sm">
-            <label htmlFor="settings-display-name" className="block text-xs font-medium">
+          <div className="space-y-1.5 max-w-sm">
+            <label htmlFor="settings-display-name" className="block text-xs font-medium text-mutedForeground">
               Nama Tampilan
             </label>
             <input
@@ -208,30 +211,30 @@ export default function SettingsPage() {
               type="text"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+              className="control touch-target"
             />
           </div>
         </div>
 
-        <div className="pt-4 border-t border-cardBorder space-y-3">
-          <h2 className="text-sm font-semibold">Preferensi Keuangan</h2>
+        <div className="pt-4 border-t border-cardBorder/60 space-y-3">
+          <h2 className="text-base font-semibold">Preferensi Keuangan</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <div className="space-y-1">
-              <label htmlFor="settings-cycle-type" className="block font-medium">
+            <div className="space-y-1.5">
+              <label htmlFor="settings-cycle-type" className="block font-medium text-mutedForeground">
                 Siklus Bulanan
               </label>
               <select
                 id="settings-cycle-type"
                 value={cycleType}
                 onChange={(e) => setCycleType(e.target.value as "calendar" | "payday")}
-                className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                className="control touch-target"
               >
                 <option value="calendar">Awal Bulan (Kalender)</option>
                 <option value="payday">Tanggal Gajian</option>
               </select>
             </div>
-            <div className="space-y-1">
-              <label htmlFor="settings-payday-day" className="block font-medium">
+            <div className="space-y-1.5">
+              <label htmlFor="settings-payday-day" className="block font-medium text-mutedForeground">
                 Tanggal Gajian
               </label>
               <input
@@ -241,7 +244,7 @@ export default function SettingsPage() {
                 max={31}
                 value={paydayDay}
                 onChange={(e) => setPaydayDay(Number(e.target.value))}
-                className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                className="control touch-target"
               />
             </div>
           </div>
@@ -251,62 +254,84 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        <button
-          type="submit"
-          className="px-4 py-2.5 rounded-xl bg-primary text-primaryForeground text-xs sm:text-sm font-semibold touch-target"
-        >
+        <button type="submit" className="cta px-5 py-2.5 text-xs sm:text-sm touch-target">
           Simpan Profil &amp; Preferensi
         </button>
       </form>
 
       {/* 3. Tampilan */}
-      <section className="rounded-2xl border border-cardBorder bg-card p-4 sm:p-5 space-y-3">
-        <div>
-          <h2 className="text-sm font-semibold">Tampilan</h2>
-          <p className="text-xs text-mutedForeground mt-0.5">
-            Pilih tema terang atau gelap yang paling nyaman untuk mata.
-          </p>
+      <section className="panel p-5 sm:p-7 divide-y divide-cardBorder/60 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold">Tampilan</h2>
+            <p className="text-xs text-mutedForeground mt-0.5">
+              Pilih tema terang atau gelap yang paling nyaman untuk mata.
+            </p>
+          </div>
+          <div className="segment w-full sm:w-64" role="group" aria-label="Tema tampilan">
+            <button
+              type="button"
+              aria-pressed={theme === "light"}
+              onClick={() => setTheme("light")}
+              className="option touch-target"
+            >
+              <Sun className="w-4 h-4" aria-hidden="true" />
+              <span>Tema Terang</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={theme === "dark"}
+              onClick={() => setTheme("dark")}
+              className="option touch-target"
+            >
+              <Moon className="w-4 h-4" aria-hidden="true" />
+              <span>Tema Gelap</span>
+            </button>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+
+        <div className="pt-4 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-sm font-medium text-foreground">
+              {hideBalance ? "Nominal disembunyikan" : "Nominal ditampilkan"}
+            </div>
+            <p className="text-xs text-mutedForeground">
+              Preferensi tampilan saldo pada perangkat ini.
+            </p>
+          </div>
           <button
             type="button"
-            onClick={() => setTheme("light")}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-semibold touch-target ${
-              theme === "light"
-                ? "border-primary bg-primary/10 text-primary"
-                : "border-cardBorder text-mutedForeground hover:bg-muted"
-            }`}
+            onClick={toggleHideBalance}
+            aria-label={hideBalance ? "Tampilkan saldo" : "Sembunyikan saldo"}
+            className="quiet text-xs px-4 py-2 touch-target"
           >
-            <Sun className="w-4 h-4" aria-hidden="true" />
-            <span>Tema Terang</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTheme("dark")}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-semibold touch-target ${
-              theme === "dark"
-                ? "border-primary bg-primary/10 text-primary"
-                : "border-cardBorder text-mutedForeground hover:bg-muted"
-            }`}
-          >
-            <Moon className="w-4 h-4" aria-hidden="true" />
-            <span>Tema Gelap</span>
+            {hideBalance ? (
+              <>
+                <Eye className="w-4 h-4" aria-hidden="true" />
+                <span>Tampilkan</span>
+              </>
+            ) : (
+              <>
+                <EyeOff className="w-4 h-4" aria-hidden="true" />
+                <span>Sembunyikan</span>
+              </>
+            )}
           </button>
         </div>
       </section>
 
       {/* 4. Apple Shortcut / Personal API Tokens */}
-      <section className="rounded-2xl border border-cardBorder bg-card p-4 sm:p-5 space-y-4">
+      <section className="panel p-5 sm:p-7 space-y-4">
         <div>
-          <h2 className="text-sm font-semibold">Apple Shortcut &amp; Token API</h2>
+          <h2 className="text-base font-semibold">Apple Shortcut &amp; Token API</h2>
           <p className="text-xs text-mutedForeground mt-0.5">
             Gunakan token personal ini agar iPhone Shortcut dapat mengirim draft transaksi secara aman. Kamu dapat mencabut aksesnya kapan saja.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="flex-1 min-w-[200px] space-y-1">
-            <label htmlFor="settings-token-label" className="block text-xs font-medium">
+        <div className="flex flex-wrap items-end gap-2.5">
+          <div className="flex-1 min-w-[200px] space-y-1.5">
+            <label htmlFor="settings-token-label" className="block text-xs font-medium text-mutedForeground">
               Nama Perangkat
             </label>
             <input
@@ -315,13 +340,13 @@ export default function SettingsPage() {
               value={tokenLabel}
               onChange={(e) => setTokenLabel(e.target.value)}
               placeholder="Mis. iPhone 15 Pro Shortcut"
-              className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+              className="control touch-target"
             />
           </div>
           <button
             type="button"
             onClick={() => generateToken()}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary text-primaryForeground text-xs font-semibold touch-target"
+            className="cta px-4 py-2.5 text-xs touch-target"
           >
             <KeyRound className="w-4 h-4" aria-hidden="true" />
             <span>Buat Token Baru</span>
@@ -329,7 +354,7 @@ export default function SettingsPage() {
         </div>
 
         {newlyCreatedToken && (
-          <div className="p-3.5 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 space-y-2.5 text-xs">
+          <div className="p-4 rounded-2xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 space-y-2.5 text-xs">
             <div className="flex items-center justify-between gap-2">
               <div className="font-semibold flex items-center gap-1.5 text-amber-900 dark:text-amber-200">
                 <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
@@ -344,7 +369,7 @@ export default function SettingsPage() {
               </button>
             </div>
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-              <code className="flex-1 p-2.5 rounded-xl bg-background border border-cardBorder font-mono break-all text-xs">
+              <code className="flex-1 p-3 rounded-xl bg-background border border-cardBorder font-mono break-all text-xs">
                 {newlyCreatedToken}
               </code>
               <button
@@ -353,7 +378,7 @@ export default function SettingsPage() {
                   navigator.clipboard?.writeText(newlyCreatedToken).catch(() => {});
                   setCopied(true);
                 }}
-                className="px-3.5 py-2.5 rounded-xl border border-cardBorder bg-card font-semibold touch-target inline-flex items-center justify-center gap-1.5 shrink-0"
+                className="quiet text-xs px-4 py-2.5 touch-target shrink-0"
               >
                 <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{copied ? "Tersalin!" : "Salin Token"}</span>
@@ -362,7 +387,7 @@ export default function SettingsPage() {
           </div>
         )}
 
-        <div className="divide-y divide-cardBorder">
+        <div className="divide-y divide-cardBorder/60">
           {tokens.length === 0 ? (
             <EmptyState
               icon={<KeyRound className="w-5 h-5" aria-hidden="true" />}
@@ -371,7 +396,10 @@ export default function SettingsPage() {
             />
           ) : (
             tokens.map((t) => (
-              <div key={t.id} className="py-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+              <div
+                key={t.id}
+                className="py-3.5 flex flex-wrap items-center justify-between gap-2.5 text-xs"
+              >
                 <div className="space-y-0.5 min-w-0">
                   <div className="font-semibold flex items-center gap-2 flex-wrap">
                     <span>{t.label}</span>
@@ -396,7 +424,7 @@ export default function SettingsPage() {
                     <button
                       type="button"
                       onClick={() => generateToken(t.id)}
-                      className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-cardBorder hover:bg-muted font-semibold touch-target"
+                      className="quiet text-xs px-3.5 py-2 touch-target"
                     >
                       <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Ganti Token</span>
@@ -404,7 +432,7 @@ export default function SettingsPage() {
                     <button
                       type="button"
                       onClick={() => setConfirmAction({ type: "revoke_token", token: t })}
-                      className="px-3 py-2 rounded-xl border border-red-300 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 font-semibold touch-target"
+                      className="quiet text-xs px-3.5 py-2 text-expense border-red-300/80 dark:border-red-900/70 hover:bg-red-50 dark:hover:bg-red-950/30 touch-target"
                     >
                       Cabut
                     </button>
@@ -415,7 +443,7 @@ export default function SettingsPage() {
           )}
         </div>
 
-        <details className="rounded-xl border border-cardBorder bg-muted/40 p-3 text-xs">
+        <details className="rounded-2xl border border-cardBorder bg-muted/40 p-3.5 text-xs">
           <summary className="cursor-pointer font-semibold text-foreground select-none">
             Panduan Teknis Setup Apple Shortcut
           </summary>
@@ -428,9 +456,9 @@ export default function SettingsPage() {
       </section>
 
       {/* 5. Daftar Struk */}
-      <section className="rounded-2xl border border-cardBorder bg-card p-4 sm:p-5 space-y-3">
+      <section className="panel p-5 sm:p-7 space-y-3.5">
         <div>
-          <h2 className="text-sm font-semibold">Daftar Struk</h2>
+          <h2 className="text-base font-semibold">Daftar Struk</h2>
           <p className="text-xs text-mutedForeground mt-0.5">
             Struk yang tertaut ke transaksi tercatat dilindungi agar bukti pembukuan tidak hilang.
           </p>
@@ -443,7 +471,7 @@ export default function SettingsPage() {
           />
         )}
 
-        <div className="divide-y divide-cardBorder text-xs">
+        <div className="divide-y divide-cardBorder/60 text-xs">
           {receipts.length === 0 ? (
             <EmptyState
               icon={<Camera className="w-5 h-5" aria-hidden="true" />}
@@ -454,7 +482,7 @@ export default function SettingsPage() {
             receipts.map((r) => {
               const isProtected = r.linked_transaction_status === "posted";
               return (
-                <div key={r.id} className="py-3 flex flex-wrap items-center justify-between gap-2.5">
+                <div key={r.id} className="py-3.5 flex flex-wrap items-center justify-between gap-2.5">
                   <div className="min-w-0 space-y-0.5">
                     <div className="font-semibold text-sm truncate text-foreground">
                       {r.original_filename}
@@ -474,7 +502,7 @@ export default function SettingsPage() {
                     </div>
                   </div>
                   {isProtected ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-muted text-mutedForeground text-[11px] font-medium">
+                    <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-muted text-mutedForeground text-[11px] font-medium">
                       <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
                       <span>Terlindungi</span>
                     </span>
@@ -483,7 +511,7 @@ export default function SettingsPage() {
                       type="button"
                       onClick={() => setConfirmAction({ type: "delete_receipt", receipt: r })}
                       aria-label={`Hapus struk ${r.original_filename}`}
-                      className="inline-flex items-center justify-center p-2 rounded-xl border border-cardBorder text-mutedForeground hover:text-red-600 hover:bg-muted touch-target shrink-0"
+                      className="round border border-cardBorder hover:text-expense touch-target shrink-0"
                     >
                       <Trash2 className="w-4 h-4" aria-hidden="true" />
                     </button>
@@ -496,21 +524,21 @@ export default function SettingsPage() {
       </section>
 
       {/* 6. Audit Aktivitas (Read-Only) */}
-      <section className="rounded-2xl border border-cardBorder bg-card p-4 sm:p-5 space-y-3">
+      <section className="panel p-5 sm:p-7 space-y-3.5">
         <div>
-          <h2 className="text-sm font-semibold">Audit Aktivitas (Read-Only)</h2>
+          <h2 className="text-base font-semibold">Audit Aktivitas (Read-Only)</h2>
           <p className="text-xs text-mutedForeground mt-0.5">
             Catatan riwayat perubahan sensitif untuk membantu memastikan integritas pencatatan keuanganmu.
           </p>
         </div>
-        <div className="divide-y divide-cardBorder text-xs">
+        <div className="divide-y divide-cardBorder/60 text-xs">
           {auditLogs.length === 0 ? (
             <p className="text-mutedForeground py-3">Belum ada catatan aktivitas.</p>
           ) : (
             auditLogs.map((l) => {
               const safeMeta = sanitizeClientMetadata(l.metadata);
               return (
-                <div key={l.id} className="py-2.5 space-y-1">
+                <div key={l.id} className="py-3 space-y-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0 font-medium text-foreground">
                       <span>{formatAuditActionLabel(l.action)}</span> •{" "}
@@ -527,7 +555,7 @@ export default function SettingsPage() {
                   {safeMeta && (
                     <details className="text-[11px] text-mutedForeground">
                       <summary className="cursor-pointer hover:text-foreground">Detail teknis</summary>
-                      <pre className="mt-1 p-2 rounded-lg bg-muted overflow-x-auto font-mono">
+                      <pre className="mt-1 p-2.5 rounded-xl bg-muted overflow-x-auto font-mono">
                         {JSON.stringify(safeMeta, null, 2)}
                       </pre>
                     </details>

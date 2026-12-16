@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useId, useRef, useState } from "react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, X } from "lucide-react";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -106,7 +106,8 @@ export function ConfirmDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 backdrop-blur-sm"
+      style={{ backgroundColor: "var(--overlay)" }}
       onClick={() => {
         if (!busy) onCancel();
       }}
@@ -118,31 +119,40 @@ export function ConfirmDialog({
         aria-labelledby={titleId}
         aria-describedby={descId}
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-cardBorder bg-card p-5 pb-safe sm:pb-5 shadow-lg space-y-4"
+        className="w-full sm:max-w-md rounded-t-card sm:rounded-card border border-cardBorder bg-card p-6 pb-safe sm:pb-6 shadow-xl space-y-4"
       >
         <div className="flex items-start gap-3">
           <div
-            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+            className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
               variant === "danger"
                 ? "bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300"
-                : "bg-primary/10 text-primary"
+                : "bg-muted text-foreground"
             }`}
           >
             <AlertTriangle className="w-5 h-5" aria-hidden="true" />
           </div>
-          <div className="min-w-0 space-y-1">
-            <h2 id={titleId} className="text-base font-bold text-foreground">
+          <div className="min-w-0 flex-1 space-y-1">
+            <h2 id={titleId} className="text-base font-semibold text-foreground">
               {title}
             </h2>
             <p id={descId} className="text-xs sm:text-sm text-mutedForeground leading-relaxed">
               {description}
             </p>
           </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onCancel}
+            aria-label="Tutup dialog"
+            className="round touch-target"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3">
           {requireReason && (
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <label htmlFor={reasonId} className="block text-xs font-semibold text-foreground">
                 {reasonLabel}
               </label>
@@ -157,10 +167,10 @@ export function ConfirmDialog({
                 }}
                 placeholder={reasonPlaceholder}
                 disabled={busy}
-                className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                className="control touch-target"
               />
               {reasonError && (
-                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                <p role="alert" className="text-xs text-expense">
                   {reasonError}
                 </p>
               )}
@@ -173,17 +183,17 @@ export function ConfirmDialog({
               type="button"
               disabled={busy}
               onClick={onCancel}
-              className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-cardBorder text-sm font-medium hover:bg-muted touch-target disabled:opacity-50"
+              className="quiet w-full sm:w-auto touch-target disabled:opacity-50"
             >
               {cancelLabel}
             </button>
             <button
               type="submit"
               disabled={busy}
-              className={`w-full sm:w-auto px-4 py-2.5 rounded-xl text-sm font-semibold touch-target disabled:opacity-50 ${
+              className={`w-full sm:w-auto px-5 py-2.5 rounded-full text-sm font-semibold touch-target disabled:opacity-50 ${
                 variant === "danger"
                   ? "bg-red-600 text-white hover:bg-red-700"
-                  : "bg-primary text-primaryForeground"
+                  : "cta"
               }`}
             >
               {busy ? "Memproses..." : confirmLabel}

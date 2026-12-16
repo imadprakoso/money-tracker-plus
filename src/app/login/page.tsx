@@ -2,8 +2,9 @@
 
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff, Lock, Mail, Moon, Sun, User, Wallet } from "lucide-react";
+import { Eye, EyeOff, Lock, Mail, Moon, Sun, User } from "lucide-react";
 import { useTheme } from "@/components/Providers";
+import { BrandMark } from "@/components/AppShell";
 import { InlineFeedback } from "@/components/ui/InlineFeedback";
 
 export default function LoginPage() {
@@ -83,7 +84,9 @@ export default function LoginPage() {
         return;
       }
       if (data.needs_confirmation) {
-        setNotice("Akun berhasil dibuat. Periksa kotak masuk email kamu untuk mengonfirmasi akun sebelum masuk.");
+        setNotice(
+          "Akun berhasil dibuat. Periksa kotak masuk email kamu untuk mengonfirmasi akun sebelum masuk."
+        );
         setLoading(false);
         return;
       }
@@ -96,19 +99,17 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen flex flex-col justify-center px-4 py-8 bg-background text-foreground">
-      <div className="w-full max-w-sm mx-auto space-y-4">
+      <div className="w-full max-w-sm mx-auto space-y-5">
         <div className="flex items-center justify-between">
-          <div className="inline-flex items-center gap-2 text-sm font-bold text-primary">
-            <span className="w-8 h-8 rounded-xl bg-primary/10 flex items-center justify-center">
-              <Wallet className="w-4 h-4" aria-hidden="true" />
-            </span>
+          <div className="inline-flex items-center gap-2.5 text-sm font-semibold text-foreground">
+            <BrandMark className="size-9 rounded-xl" />
             <span>Money Tracker+</span>
           </div>
           <button
             type="button"
             onClick={toggleTheme}
             aria-label={theme === "dark" ? "Ganti ke tema terang" : "Ganti ke tema gelap"}
-            className="inline-flex items-center justify-center rounded-xl border border-cardBorder bg-card text-mutedForeground hover:text-foreground hover:bg-muted touch-target"
+            className="round bg-muted text-foreground touch-target"
           >
             {theme === "dark" ? (
               <Sun className="w-4 h-4" aria-hidden="true" />
@@ -118,9 +119,9 @@ export default function LoginPage() {
           </button>
         </div>
 
-        <div className="bg-card border border-cardBorder rounded-2xl p-6 shadow-sm space-y-5">
+        <div className="panel p-6 space-y-5">
           <div className="space-y-1.5">
-            <h1 className="text-xl font-bold tracking-tight text-foreground">
+            <h1 className="text-xl font-semibold tracking-tight text-foreground">
               Kelola keuanganmu dengan lebih rapi
             </h1>
             <p className="text-xs sm:text-sm text-mutedForeground leading-relaxed">
@@ -131,7 +132,7 @@ export default function LoginPage() {
           <div
             role="tablist"
             aria-label="Pilih cara masuk atau daftar"
-            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-muted border border-cardBorder"
+            className="segment"
           >
             <button
               type="button"
@@ -143,11 +144,7 @@ export default function LoginPage() {
                 setNotice(null);
                 setFieldErrors({});
               }}
-              className={`py-2 rounded-lg text-xs font-semibold touch-target transition-colors ${
-                tab === "login"
-                  ? "bg-card text-foreground shadow-sm"
-                  : "text-mutedForeground hover:text-foreground"
-              }`}
+              className="option touch-target"
             >
               Masuk
             </button>
@@ -161,11 +158,7 @@ export default function LoginPage() {
                 setNotice(null);
                 setFieldErrors({});
               }}
-              className={`py-2 rounded-lg text-xs font-semibold touch-target transition-colors ${
-                tab === "register"
-                  ? "bg-card text-foreground shadow-sm"
-                  : "text-mutedForeground hover:text-foreground"
-              }`}
+              className="option touch-target"
             >
               Buat Akun
             </button>
@@ -186,15 +179,15 @@ export default function LoginPage() {
             />
           )}
 
-          <form onSubmit={submit} noValidate className="space-y-3.5">
+          <form onSubmit={submit} noValidate className="space-y-4">
             {tab === "register" && (
-              <div className="space-y-1">
-                <label htmlFor="login-display-name" className="block text-xs font-medium">
+              <div className="space-y-1.5">
+                <label htmlFor="login-display-name" className="block text-xs font-medium text-mutedForeground">
                   Nama Tampilan
                 </label>
                 <div className="relative flex items-center">
                   <User
-                    className="w-4 h-4 absolute left-3 text-mutedForeground pointer-events-none"
+                    className="w-4 h-4 absolute left-3.5 text-mutedForeground pointer-events-none"
                     aria-hidden="true"
                   />
                   <input
@@ -204,28 +197,30 @@ export default function LoginPage() {
                     value={displayName}
                     onChange={(e) => {
                       setDisplayName(e.target.value);
-                      if (fieldErrors.displayName) setFieldErrors({ ...fieldErrors, displayName: undefined });
+                      if (fieldErrors.displayName) {
+                        setFieldErrors({ ...fieldErrors, displayName: undefined });
+                      }
                     }}
                     placeholder="Contoh: Imad"
                     aria-invalid={Boolean(fieldErrors.displayName)}
-                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                    className="control pl-10 touch-target"
                   />
                 </div>
                 {fieldErrors.displayName && (
-                  <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                  <p role="alert" className="text-xs text-expense">
                     {fieldErrors.displayName}
                   </p>
                 )}
               </div>
             )}
 
-            <div className="space-y-1">
-              <label htmlFor="login-email" className="block text-xs font-medium">
+            <div className="space-y-1.5">
+              <label htmlFor="login-email" className="block text-xs font-medium text-mutedForeground">
                 Email
               </label>
               <div className="relative flex items-center">
                 <Mail
-                  className="w-4 h-4 absolute left-3 text-mutedForeground pointer-events-none"
+                  className="w-4 h-4 absolute left-3.5 text-mutedForeground pointer-events-none"
                   aria-hidden="true"
                 />
                 <input
@@ -239,23 +234,23 @@ export default function LoginPage() {
                   }}
                   placeholder="nama@email.com"
                   aria-invalid={Boolean(fieldErrors.email)}
-                  className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                  className="control pl-10 touch-target"
                 />
               </div>
               {fieldErrors.email && (
-                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                <p role="alert" className="text-xs text-expense">
                   {fieldErrors.email}
                 </p>
               )}
             </div>
 
-            <div className="space-y-1">
-              <label htmlFor="login-password" className="block text-xs font-medium">
+            <div className="space-y-1.5">
+              <label htmlFor="login-password" className="block text-xs font-medium text-mutedForeground">
                 Kata Sandi
               </label>
               <div className="relative flex items-center">
                 <Lock
-                  className="w-4 h-4 absolute left-3 text-mutedForeground pointer-events-none"
+                  className="w-4 h-4 absolute left-3.5 text-mutedForeground pointer-events-none"
                   aria-hidden="true"
                 />
                 <input
@@ -265,17 +260,19 @@ export default function LoginPage() {
                   value={password}
                   onChange={(e) => {
                     setPassword(e.target.value);
-                    if (fieldErrors.password) setFieldErrors({ ...fieldErrors, password: undefined });
+                    if (fieldErrors.password) {
+                      setFieldErrors({ ...fieldErrors, password: undefined });
+                    }
                   }}
                   placeholder="Minimal 6 karakter"
                   aria-invalid={Boolean(fieldErrors.password)}
-                  className="w-full pl-9 pr-12 py-2.5 rounded-xl border border-cardBorder bg-background text-sm touch-target"
+                  className="control pl-10 pr-12 touch-target"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
-                  className="absolute right-1 inline-flex items-center justify-center rounded-lg text-mutedForeground hover:text-foreground touch-target"
+                  className="absolute right-1 inline-flex items-center justify-center rounded-full text-mutedForeground hover:text-foreground touch-target"
                 >
                   {showPassword ? (
                     <EyeOff className="w-4 h-4" aria-hidden="true" />
@@ -285,7 +282,7 @@ export default function LoginPage() {
                 </button>
               </div>
               {fieldErrors.password && (
-                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+                <p role="alert" className="text-xs text-expense">
                   {fieldErrors.password}
                 </p>
               )}
@@ -294,7 +291,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-2.5 rounded-xl bg-primary text-primaryForeground font-semibold text-sm touch-target disabled:opacity-60"
+              className="cta w-full py-3 touch-target disabled:opacity-60"
             >
               {loading
                 ? tab === "login"
@@ -315,7 +312,7 @@ export default function LoginPage() {
                 setFieldErrors({});
                 setError(null);
               }}
-              className="w-full py-2 rounded-xl border border-cardBorder text-xs font-medium text-mutedForeground hover:bg-muted touch-target"
+              className="quiet w-full text-xs touch-target"
             >
               Isi Akun Demo Lokal (Dev/Test)
             </button>

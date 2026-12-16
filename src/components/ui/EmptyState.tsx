@@ -21,7 +21,7 @@ export function EmptyState({
   return (
     <div className="py-8 px-4 text-center flex flex-col items-center justify-center space-y-2.5">
       {icon && (
-        <div className="w-10 h-10 rounded-full bg-muted flex items-center justify-center text-mutedForeground">
+        <div className="w-11 h-11 rounded-full bg-muted flex items-center justify-center text-mutedForeground">
           {icon}
         </div>
       )}
@@ -30,19 +30,12 @@ export function EmptyState({
         <p className="text-xs text-mutedForeground">{description}</p>
       </div>
       {actionLabel && actionHref && (
-        <Link
-          href={actionHref}
-          className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-primary text-primaryForeground text-xs font-semibold touch-target mt-1"
-        >
+        <Link href={actionHref} className="cta text-xs px-4 py-2 touch-target mt-1">
           {actionLabel}
         </Link>
       )}
       {actionLabel && onAction && !actionHref && (
-        <button
-          type="button"
-          onClick={onAction}
-          className="inline-flex items-center justify-center px-4 py-2 rounded-xl border border-cardBorder bg-card hover:bg-muted text-xs font-semibold touch-target mt-1"
-        >
+        <button type="button" onClick={onAction} className="quiet text-xs px-4 py-2 touch-target mt-1">
           {actionLabel}
         </button>
       )}
