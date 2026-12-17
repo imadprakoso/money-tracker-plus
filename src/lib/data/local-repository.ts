@@ -38,6 +38,7 @@ import {
   verifyPassword,
 } from "@/lib/security";
 import type {
+  AiProviderConfigRecord,
   CreateAccountInput,
   CreateCategoryInput,
   CreateTransactionInput,
@@ -47,6 +48,7 @@ import type {
   UpdateAccountInput,
   UpdateCategoryInput,
   UpdateTransactionInput,
+  UpsertAiProviderConfigInput,
 } from "./types";
 
 interface LocalStoreData {
@@ -60,6 +62,7 @@ interface LocalStoreData {
   savings_goals: SavingsGoal[];
   receipt_uploads: ReceiptUpload[];
   ai_extraction_jobs: AiExtractionJob[];
+  ai_provider_configs?: AiProviderConfigRecord[];
   import_jobs: ImportJob[];
   personal_api_tokens: PersonalApiToken[];
   audit_logs: AuditLog[];
@@ -84,6 +87,7 @@ function emptyStore(): LocalStoreData {
     savings_goals: [],
     receipt_uploads: [],
     ai_extraction_jobs: [],
+    ai_provider_configs: [],
     import_jobs: [],
     personal_api_tokens: [],
     audit_logs: [],
@@ -2192,5 +2196,117 @@ export class LocalLedgerRepository implements LedgerRepository {
 
   async deleteAuditLog(): Promise<never> {
     throw new Error("audit_logs are immutable and cannot be deleted");
+  }
+
+  async getAiProviderConfig(ownerId: string): Promise<AiProviderConfigRecord | null> {
+    const store = this.readStore();
+    const list = store.ai_provider_configs ?? [];
+    return list.find((item) => item.owner_id === ownerId) ?? null;
+  }
+
+  async upsertAiProviderConfig(
+    ownerId: string,
+    input: UpsertAiProviderConfigInput,
+    _actor?: string
+  ): Promise<AiProviderConfigRecord> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      store.ai_provider_configs ??= [];
+      const ts = nowIso();
+      const idx = store.ai_provider_configs.findIndex((item) => item.owner_id === ownerId);
+      if (idx >= 0) {
+        const updated: AiProviderConfigRecord = {
+          ...store.ai_provider_configs[idx],
+          ...input,
+          updated_at: ts,
+        };
+        store.ai_provider_configs[idx] = updated;
+        this.writeStore(store);
+        return updated;
+      }
+      const created: AiProviderConfigRecord = {
+        id: crypto.randomUUID(),
+        owner_id: ownerId,
+        ...input,
+        created_at: ts,
+        updated_at: ts,
+      };
+      store.ai_provider_configs.push(created);
+      this.writeStore(store);
+      return created;
+    });
+  }
+
+  async updateAiProviderTestStatus(
+    ownerId: string,
+    patch: {
+      status: "verified" | "invalid";
+      last_tested_at: string;
+      last_error_code: string | null;
+    },
+    _actor?: string
+  ): Promise<AiProviderConfigRecord | null> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      store.ai_provider_configs ??= [];
+      const idx = store.ai_provider_configs.findIndex((item) => item.owner_id === ownerId);
+      if (idx < 0) return null;
+      const updated: AiProviderConfigRecord = {
+        ...store.ai_provider_configs[idx],
+        status: patch.status,
+        last_tested_at: patch.last_tested_at,
+        last_error_code: patch.last_error_code,
+        updated_at: nowIso(),
+      };
+      store.ai_provider_configs[idx] = updated;
+      this.writeStore(store);
+      return updated;
+    });
+  }
+
+  async deleteAiProviderConfig(ownerId: string, _actor?: string): Promise<boolean> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      store.ai_provider_configs ??= [];
+      const idx = store.ai_provider_configs.findIndex((item) => item.owner_id === ownerId);
+      if (idx < 0) return false;
+      store.ai_provider_configs.splice(idx, 1);
+      this.writeStore(store);
+      return true;
+    });
+  }
+
+  async logAiConfigAudit(
+    ownerId: string,
+    params: {
+      entityId: string;
+      action: "create" | "edit" | "delete" | "rotate";
+      event: string;
+      provider: UpsertAiProviderConfigInput["provider"];
+      model: string;
+      key_hint: string | null;
+      status: string;
+    },
+    actor?: string
+  ): Promise<void> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      this.appendAudit(
+        store,
+        ownerId,
+        "ai_provider_config",
+        params.entityId,
+        params.action,
+        actor || ownerId,
+        {
+          event: params.event,
+          provider: params.provider,
+          model: params.model,
+          key_hint: params.key_hint,
+          status: params.status,
+        }
+      );
+      this.writeStore(store);
+    });
   }
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceRepository } from "@/lib/data";
-import { getAiProvider } from "@/lib/ai";
+import { getAiProviderForUser } from "@/lib/ai";
 import { AiUnavailableError, ConfigurationError } from "@/lib/config";
 import { hashToken, validateReceiptFile } from "@/lib/security";
 import { parseIdrAmount } from "@/domain/money";
@@ -206,7 +206,7 @@ export async function POST(req: NextRequest) {
 
     let ai;
     try {
-      ai = getAiProvider();
+      ai = await getAiProviderForUser(ownerId, repo);
     } catch (err) {
       if (err instanceof AiUnavailableError) {
         return NextResponse.json(
@@ -215,6 +215,17 @@ export async function POST(req: NextRequest) {
         );
       }
       throw err;
+    }
+
+    if (!ai.capabilities.receipt_vision) {
+      return NextResponse.json(
+        {
+          code: "receipt_vision_unsupported",
+          message:
+            "Active AI provider does not support direct receipt vision extraction.",
+        },
+        { status: 422 }
+      );
     }
 
     const extracted = await ai.extractReceipt({
@@ -250,7 +261,7 @@ export async function POST(req: NextRequest) {
   if (text && !parsedAmount) {
     let ai;
     try {
-      ai = getAiProvider();
+      ai = await getAiProviderForUser(ownerId, repo);
     } catch (err) {
       if (err instanceof AiUnavailableError) {
         return NextResponse.json(

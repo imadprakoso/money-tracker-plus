@@ -1,10 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import { z } from "zod";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { ConfigurationError, isProduction, resolveDataProvider } from "@/lib/config";
 import { getRepository } from "@/lib/data";
 import { LOCAL_SESSION_COOKIE } from "@/lib/auth";
 import { signSessionToken } from "@/lib/security";
+import { noStoreJson } from "@/lib/http";
 
 const RegisterSchema = z.object({
   email: z.string().email(),
@@ -15,7 +16,7 @@ const RegisterSchema = z.object({
 export async function POST(req: NextRequest) {
   const parsed = RegisterSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
-    return NextResponse.json(
+    return noStoreJson(
       { error: "Isi email valid dan password minimal 8 karakter." },
       { status: 400 }
     );
@@ -26,7 +27,7 @@ export async function POST(req: NextRequest) {
     provider = resolveDataProvider();
   } catch (err) {
     if (err instanceof ConfigurationError) {
-      return NextResponse.json(
+      return noStoreJson(
         { code: err.code, error: err.message },
         { status: err.statusCode }
       );
@@ -44,7 +45,7 @@ export async function POST(req: NextRequest) {
       options: { data: { display_name } },
     });
     if (error || !data.user) {
-      return NextResponse.json(
+      return noStoreJson(
         { error: error?.message || "Registrasi gagal." },
         { status: 400 }
       );
@@ -53,7 +54,7 @@ export async function POST(req: NextRequest) {
       const repo = await getRepository();
       await repo.ensureDefaultUserData(data.user.id, email, display_name);
     }
-    return NextResponse.json(
+    return noStoreJson(
       {
         user: { id: data.user.id, email: data.user.email },
         needs_confirmation: !data.session,
@@ -67,10 +68,10 @@ export async function POST(req: NextRequest) {
     const repo = await getRepository();
     const user = await repo.registerUser?.(email, password, display_name);
     if (!user) {
-      return NextResponse.json({ error: "Registrasi tidak didukung" }, { status: 400 });
+      return noStoreJson({ error: "Registrasi tidak didukung" }, { status: 400 });
     }
     const token = signSessionToken({ userId: user.id, email: user.email });
-    const res = NextResponse.json({ user, mode: "local" }, { status: 201 });
+    const res = noStoreJson({ user, mode: "local" }, { status: 201 });
     res.cookies.set(LOCAL_SESSION_COOKIE, token, {
       httpOnly: true,
       secure: isProduction(),
@@ -80,7 +81,7 @@ export async function POST(req: NextRequest) {
     });
     return res;
   } catch (err) {
-    return NextResponse.json(
+    return noStoreJson(
       { error: err instanceof Error ? err.message : "Registrasi gagal" },
       { status: 409 }
     );

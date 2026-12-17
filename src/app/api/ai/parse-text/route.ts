@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireSessionUser } from "@/lib/auth";
 import { AiUnavailableError, ConfigurationError } from "@/lib/config";
 import { getRepository } from "@/lib/data";
-import { getAiProvider } from "@/lib/ai";
+import { getAiProviderForUser } from "@/lib/ai";
 import { detectPossibleDuplicate } from "@/domain/ledger";
 import { toLocalDate } from "@/domain/dates";
 
@@ -13,7 +13,7 @@ const ParseTextSchema = z.object({
 
 /**
  * Parses natural-language Indonesian/English transaction text into a reviewable draft preview.
- * Never posts directly. Fails closed in production if Gemini API key is unconfigured.
+ * Never posts directly. Fails closed in production if AI is unconfigured.
  */
 export async function POST(req: NextRequest) {
   const auth = await requireSessionUser();
@@ -27,9 +27,10 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const repo = await getRepository();
   let ai;
   try {
-    ai = getAiProvider();
+    ai = await getAiProviderForUser(auth.user.id, repo);
   } catch (err) {
     if (err instanceof AiUnavailableError || err instanceof ConfigurationError) {
       return NextResponse.json(
@@ -40,7 +41,6 @@ export async function POST(req: NextRequest) {
     throw err;
   }
 
-  const repo = await getRepository();
   const allowed = await repo.checkAndIncrementRateLimit(
     `ai-text:${auth.user.id}`,
     40,

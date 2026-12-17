@@ -8,7 +8,7 @@ import {
   type AiReceiptExtractionResult,
   type AiTextParseResult,
 } from "./schemas";
-import type { AiExtractionProvider } from "./types";
+import type { AiConnectionTestResult, AiExtractionProvider } from "./types";
 
 /**
  * Deterministic AI provider used for local development and automated tests.
@@ -17,6 +17,15 @@ import type { AiExtractionProvider } from "./types";
 export class MockAiProvider implements AiExtractionProvider {
   public readonly providerName = "mock";
   public readonly modelName = "deterministic-local-v1";
+  public readonly capabilities = { text: true, receipt_vision: true } as const;
+
+  async testConnection(): Promise<AiConnectionTestResult> {
+    return {
+      ok: true,
+      status: "verified",
+      message: "Mode uji lokal aktif.",
+    };
+  }
 
   async parseNaturalLanguage(params: {
     text: string;
