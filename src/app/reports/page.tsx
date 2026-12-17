@@ -286,9 +286,10 @@ export default function ReportsPage() {
 
   const secondaryFilterControls = (
     <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-      <label className="field">
-        <span>{t("Akun")}</span>
+      <div className="field">
+        <label htmlFor="report-filter-account">{t("Akun")}</label>
         <select
+          id="report-filter-account"
           className="control"
           value={filter.accountId}
           onChange={(e) => updateFilter({ accountId: e.target.value })}
@@ -300,11 +301,12 @@ export default function ReportsPage() {
             </option>
           ))}
         </select>
-      </label>
+      </div>
 
-      <label className="field">
-        <span>{t("Kategori")}</span>
+      <div className="field">
+        <label htmlFor="report-filter-category">{t("Kategori")}</label>
         <select
+          id="report-filter-category"
           className="control"
           value={filter.categoryId}
           onChange={(e) => updateFilter({ categoryId: e.target.value })}
@@ -316,11 +318,12 @@ export default function ReportsPage() {
             </option>
           ))}
         </select>
-      </label>
+      </div>
 
-      <label className="field">
-        <span>{t("Jenis")}</span>
+      <div className="field">
+        <label htmlFor="report-filter-type">{t("Jenis")}</label>
         <select
+          id="report-filter-type"
           className="control"
           value={filter.type}
           onChange={(e) =>
@@ -336,11 +339,12 @@ export default function ReportsPage() {
             </option>
           ))}
         </select>
-      </label>
+      </div>
 
-      <label className="field">
-        <span>{t("Kelompokkan")}</span>
+      <div className="field">
+        <label htmlFor="report-filter-group">{t("Kelompokkan")}</label>
         <select
+          id="report-filter-group"
           className="control"
           value={groupChoice}
           onChange={(e) => {
@@ -357,7 +361,7 @@ export default function ReportsPage() {
             </option>
           ))}
         </select>
-      </label>
+      </div>
     </div>
   );
 
