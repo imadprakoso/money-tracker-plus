@@ -189,6 +189,7 @@
     @apply flex flex-1 items-center justify-center gap-2 rounded-full px-2 py-2.5 text-sm text-secondary;
   }
   .option[aria-pressed="true"],
+  .option[aria-selected="true"],
   .option[aria-current="page"] {
     @apply bg-card font-medium text-primary;
     box-shadow: 0 5px 18px rgba(33, 33, 33, 0.09);
