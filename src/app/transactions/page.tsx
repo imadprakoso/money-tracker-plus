@@ -303,12 +303,13 @@ export default function TransactionsPage() {
               const isVoided = Boolean(tx.voided_at);
               const isReversal = Boolean(tx.reverses_transaction_id);
               const isTransfer = tx.type === "transfer";
-              const signedMinor =
+              const baseSigned =
                 tx.type === "income"
                   ? tx.amount_minor
                   : tx.type === "expense"
                     ? -tx.amount_minor
                     : tx.amount_minor;
+              const signedMinor = isReversal ? -baseSigned : baseSigned;
 
               return (
                 <li key={tx.id}>

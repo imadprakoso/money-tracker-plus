@@ -344,7 +344,7 @@ export function TransactionDetailModal({
             >
               {t("Batal")}
             </button>
-            <button type="submit" className="cta bg-expense text-white" disabled={busy}>
+            <button type="submit" className="cta cta-danger" disabled={busy}>
               {t("Batalkan dan buat pembalik")}
             </button>
           </div>
@@ -371,11 +371,12 @@ export function TransactionDetailModal({
             <div className="shrink-0 text-right">
               <PrivateMoney
                 minor={
-                  tx.type === "income"
+                  (isReversal ? -1 : 1) *
+                  (tx.type === "income"
                     ? tx.amount_minor
                     : tx.type === "expense"
                       ? -tx.amount_minor
-                      : tx.amount_minor
+                      : tx.amount_minor)
                 }
                 currency={tx.currency}
                 signed={!isTransfer && !isVoided}

@@ -44,7 +44,7 @@ export function ConfirmDialog({
           </button>
           <button
             type="button"
-            className={destructive ? "cta bg-expense text-white" : "cta"}
+            className={destructive ? "cta cta-danger" : "cta"}
             disabled={busy}
             onClick={onConfirm}
           >

@@ -33,7 +33,9 @@
   --ochre: #997143;
   --pine: #43816a;
   --berry: #a45f77;
-  --warning: #986421;
+  --warning: #925e1d;
+  --danger-fill: #c81e1e;
+  --danger-foreground: #ffffff;
   --shadow: 0 2px 5px rgba(33, 33, 33, 0.06);
   --shadow-hover: 0 3px 8px rgba(33, 33, 33, 0.09);
   --overlay: #16161866;
@@ -55,7 +57,9 @@
   --primary-foreground: #1a1a1c;
   --primary-hover: #cccccc;
   --income-text: #4ade80;
-  --expense-text: #f87171;
+  --expense-text: #fb8181;
+  --danger-fill: #b91c1c;
+  --danger-foreground: #ffffff;
   --active: #343436;
   --medal: #d8d8d8;
   --violet: #b5b7bb;
@@ -167,6 +171,10 @@
   }
   .cta:hover {
     box-shadow: 0 3px 8px rgba(0, 0, 0, 0.14);
+  }
+  .cta-danger {
+    background-color: var(--danger-fill);
+    color: var(--danger-foreground);
   }
   .quiet {
     @apply inline-flex items-center justify-center gap-2 rounded-full bg-card px-4 py-2.5 text-sm hover:bg-muted;

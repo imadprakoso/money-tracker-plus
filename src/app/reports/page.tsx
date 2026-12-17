@@ -766,7 +766,10 @@ export default function ReportsPage() {
                   )}`,
                   match: (tx) =>
                     tx.status === "posted" &&
+                    !tx.is_expected &&
+                    !tx.is_refund &&
                     tx.type !== "transfer" &&
+                    tx.type !== "adjustment" &&
                     tx.local_date >= p.start &&
                     tx.local_date <= p.end,
                 })
@@ -1029,12 +1032,13 @@ export default function ReportsPage() {
                     (tx.category_id && catMap.get(tx.category_id)) ||
                     tx.category_name_snapshot ||
                     "Lainnya";
-                  const signedMinor =
+                  const baseSigned =
                     tx.type === "income"
                       ? tx.amount_minor
                       : tx.type === "expense"
                         ? -tx.amount_minor
                         : tx.amount_minor;
+                  const signedMinor = isReversal ? -baseSigned : baseSigned;
 
                   return (
                     <li key={tx.id}>
