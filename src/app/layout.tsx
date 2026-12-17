@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import React, { Suspense } from "react";
+import React from "react";
 import "./globals.css";
 import { Providers } from "@/components/Providers";
 import { AppShell } from "@/components/AppShell";
@@ -27,15 +27,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="id" suppressHydrationWarning>
       <body>
         <Providers>
-          <Suspense
-            fallback={
-              <div className="p-6 text-sm text-secondary" role="status">
-                Memuat...
-              </div>
-            }
-          >
-            <AppShell>{children}</AppShell>
-          </Suspense>
+          <AppShell>{children}</AppShell>
         </Providers>
       </body>
     </html>

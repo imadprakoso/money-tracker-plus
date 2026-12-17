@@ -157,34 +157,42 @@ export function Providers({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    try {
-      const savedTheme =
-        window.localStorage.getItem("mtp-theme") ??
-        window.localStorage.getItem("mtp_theme");
-      const preferredTheme: Theme =
-        savedTheme === "dark" || savedTheme === "light"
-          ? savedTheme
-          : window.matchMedia("(prefers-color-scheme: dark)").matches
-            ? "dark"
-            : "light";
-      applyTheme(preferredTheme);
+    let cancelled = false;
+    const rafId = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      try {
+        const savedTheme =
+          window.localStorage.getItem("mtp-theme") ??
+          window.localStorage.getItem("mtp_theme");
+        const preferredTheme: Theme =
+          savedTheme === "dark" || savedTheme === "light"
+            ? savedTheme
+            : window.matchMedia("(prefers-color-scheme: dark)").matches
+              ? "dark"
+              : "light";
+        applyTheme(preferredTheme);
 
-      const savedLang = window.localStorage.getItem("mtp-language");
-      const preferredLang: Language = savedLang === "en" ? "en" : "id";
-      setLanguageState(preferredLang);
-      document.documentElement.lang = preferredLang;
+        const savedLang = window.localStorage.getItem("mtp-language");
+        const preferredLang: Language = savedLang === "en" ? "en" : "id";
+        setLanguageState(preferredLang);
+        document.documentElement.lang = preferredLang;
 
-      const savedHidden = window.localStorage.getItem("mtp-hidden");
-      if (savedHidden === "1") setHidden(true);
-    } catch {
-      // Safe fallback defaults
-    }
+        const savedHidden = window.localStorage.getItem("mtp-hidden");
+        if (savedHidden === "1") setHidden(true);
+      } catch {
+        // Safe fallback defaults
+      }
+    });
 
     void refreshSession();
 
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+    };
   }, [applyTheme, refreshSession]);
 
   const toggleTheme = useCallback(() => {
