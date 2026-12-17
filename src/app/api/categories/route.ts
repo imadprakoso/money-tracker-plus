@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSessionUser } from "@/lib/auth";
+import { CANONICAL_PALETTE_COLORS } from "@/lib/category-palette";
 import { getRepository } from "@/lib/data";
 import { toErrorResponse } from "@/lib/http";
 
@@ -9,7 +10,7 @@ const CreateCategorySchema = z.object({
   kind: z.enum(["income", "expense"]),
   parent_id: z.string().uuid().nullable().optional(),
   icon: z.string().max(32).optional(),
-  color: z.string().max(24).optional(),
+  color: z.enum(CANONICAL_PALETTE_COLORS).optional(),
 });
 
 export async function GET(req: NextRequest) {

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Download, RotateCcw, SlidersHorizontal, X } from "lucide-react";
+import { ArrowLeftRight, Download, RotateCcw, SlidersHorizontal, X } from "lucide-react";
 import type {
   Account,
   Budget,
@@ -16,6 +16,8 @@ import { useApp } from "@/components/Providers";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Modal } from "@/components/ui/Modal";
 import { StatusChip } from "@/components/ui/StatusChip";
+import { Tile } from "@/components/ui/Tile";
+import { resolveCategoryVisual } from "@/components/categories/category-icons";
 import { PrivateMoney, VisibilityButton } from "@/components/ui/VisibilityButton";
 import { FeedbackPanel } from "@/components/ui/Feedback";
 import { formatDateShort, formatDecimal } from "@/components/ui/formatters";
@@ -242,6 +244,10 @@ export default function ReportsPage() {
   );
   const catMap = useMemo(
     () => new Map(categories.map((c) => [c.id, c.name])),
+    [categories]
+  );
+  const catObjMap = useMemo(
+    () => new Map(categories.map((c) => [c.id, c])),
     [categories]
   );
 
@@ -1028,10 +1034,16 @@ export default function ReportsPage() {
                   const toName = tx.destination_account_id
                     ? accMap.get(tx.destination_account_id) ?? "—"
                     : null;
+                  const catObj = tx.category_id ? catObjMap.get(tx.category_id) : undefined;
                   const catName =
-                    (tx.category_id && catMap.get(tx.category_id)) ||
+                    catObj?.name ||
                     tx.category_name_snapshot ||
                     "Lainnya";
+                  const visual = resolveCategoryVisual(
+                    catObj?.icon,
+                    catObj?.color,
+                    catName
+                  );
                   const baseSigned =
                     tx.type === "income"
                       ? tx.amount_minor
@@ -1044,10 +1056,25 @@ export default function ReportsPage() {
                     <li key={tx.id}>
                       <button
                         type="button"
-                        className="flex w-full flex-wrap items-center justify-between gap-2 py-4 text-left"
+                        className="flex w-full items-center gap-3 py-4 text-left"
                         onClick={() => setInspectId(tx.id)}
                       >
-                        <span className="min-w-0 flex-1 basis-40">
+                        <Tile
+                          circle
+                          icon={
+                            isTransfer
+                              ? ArrowLeftRight
+                              : isReversal
+                                ? RotateCcw
+                                : visual.icon
+                          }
+                          color={
+                            isTransfer || isReversal
+                              ? "muted-foreground"
+                              : visual.color
+                          }
+                        />
+                        <span className="min-w-0 flex-1 basis-32">
                           <span
                             className={`block break-words font-medium ${
                               isVoided ? "line-through text-secondary" : ""

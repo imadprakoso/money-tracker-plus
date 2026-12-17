@@ -71,7 +71,7 @@ export function DraftReviewStrip({
           </div>
         </div>
         <Link
-          href="/transactions?status=draft"
+          href="/transactions"
           className="text-xs font-medium text-primary hover:underline"
         >
           {t("Lihat Semua")}

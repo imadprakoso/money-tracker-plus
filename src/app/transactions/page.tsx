@@ -33,15 +33,10 @@ export default function TransactionsPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const [statusFilter, setStatusFilter] = useState(
-    searchParams.get("status") || ""
-  );
-  const [typeFilter, setTypeFilter] = useState("");
   const [accountFilter, setAccountFilter] = useState(
     searchParams.get("accountId") || searchParams.get("account") || ""
   );
   const [categoryFilter, setCategoryFilter] = useState("");
-  const [sourceFilter, setSourceFilter] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [pageIndex, setPageIndex] = useState(1);
@@ -54,23 +49,12 @@ export default function TransactionsPage() {
 
   const buildApiQuery = useCallback(() => {
     const p = new URLSearchParams();
-    if (statusFilter === "draft" || statusFilter === "posted" || statusFilter === "voided") {
-      p.set("status", statusFilter);
-    }
-    if (typeFilter) p.set("type", typeFilter);
     if (accountFilter) p.set("accountId", accountFilter);
     if (categoryFilter) p.set("categoryId", categoryFilter);
     if (startDate) p.set("startDate", startDate);
     if (endDate) p.set("endDate", endDate);
     return p.toString();
-  }, [
-    statusFilter,
-    typeFilter,
-    accountFilter,
-    categoryFilter,
-    startDate,
-    endDate,
-  ]);
+  }, [accountFilter, categoryFilter, startDate, endDate]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -107,19 +91,13 @@ export default function TransactionsPage() {
 
   const bookTransactions = useMemo(() => {
     if (badDateRange) return [];
-    return transactions.filter((tx) => {
-      if (tx.currency !== currency) return false;
-      if (statusFilter === "reversal" && !tx.reverses_transaction_id) return false;
-      if (sourceFilter) {
-        if (sourceFilter === "shortcut") {
-          if (!tx.input_source.startsWith("shortcut_")) return false;
-        } else if (tx.input_source !== sourceFilter) {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [badDateRange, currency, sourceFilter, statusFilter, transactions]);
+    return transactions.filter((tx) => tx.currency === currency);
+  }, [badDateRange, currency, transactions]);
+
+  const activeFilterCount =
+    (startDate || endDate ? 1 : 0) +
+    (categoryFilter ? 1 : 0) +
+    (accountFilter ? 1 : 0);
 
   const bookAccounts = useMemo(
     () => accounts.filter((a) => a.currency === currency),
@@ -148,11 +126,8 @@ export default function TransactionsPage() {
   const exportUrl = `/api/export/csv${buildApiQuery() ? `?${buildApiQuery()}` : ""}`;
 
   const resetFilters = () => {
-    setStatusFilter("");
-    setTypeFilter("");
     setAccountFilter("");
     setCategoryFilter("");
-    setSourceFilter("");
     setStartDate("");
     setEndDate("");
     setPageIndex(1);
@@ -250,71 +225,24 @@ export default function TransactionsPage() {
               ))}
             </select>
           </label>
-
-          <label className="field">
-            <span>{t("Status")}</span>
-            <select
-              aria-label={t("Status")}
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value);
-                setPageIndex(1);
-              }}
-              className="control"
-            >
-              <option value="">{t("Semua status")}</option>
-              <option value="posted">{t("Tercatat")}</option>
-              <option value="draft">{t("Draf")}</option>
-              <option value="voided">{t("Dibatalkan")}</option>
-              <option value="reversal">{t("Pembalik")}</option>
-            </select>
-          </label>
-
-          <label className="field">
-            <span>{t("Jenis")}</span>
-            <select
-              aria-label={t("Jenis")}
-              value={typeFilter}
-              onChange={(e) => {
-                setTypeFilter(e.target.value);
-                setPageIndex(1);
-              }}
-              className="control"
-            >
-              <option value="">{t("Semua jenis")}</option>
-              <option value="income">{t("Pemasukan")}</option>
-              <option value="expense">{t("Pengeluaran")}</option>
-              <option value="transfer">{t("Transfer")}</option>
-              <option value="adjustment">{t("Penyesuaian")}</option>
-            </select>
-          </label>
-
-          <label className="field">
-            <span>{t("Sumber")}</span>
-            <select
-              aria-label={t("Sumber")}
-              value={sourceFilter}
-              onChange={(e) => {
-                setSourceFilter(e.target.value);
-                setPageIndex(1);
-              }}
-              className="control"
-            >
-              <option value="">{t("Semua sumber")}</option>
-              <option value="manual">{t("Manual")}</option>
-              <option value="receipt">{t("Upload Struk")}</option>
-              <option value="csv_import">{t("Impor CSV")}</option>
-              <option value="shortcut">{t("Apple Shortcut")}</option>
-            </select>
-          </label>
         </div>
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-b pb-3 text-sm text-secondary">
-          <p>
-            {badDateRange
-              ? "Periksa rentang tanggal"
-              : `${bookTransactions.length} ${t("transaksi")}`}
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p data-testid="transaction-count">
+              {badDateRange
+                ? "Periksa rentang tanggal"
+                : `${bookTransactions.length} ${t("transaksi")}`}
+            </p>
+            {activeFilterCount > 0 && (
+              <span
+                data-testid="active-filter-count"
+                className="rounded-full bg-active px-2.5 py-0.5 text-xs font-medium text-primary"
+              >
+                {activeFilterCount} {t("filter aktif")}
+              </span>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-1 sm:gap-2">
             <button
               type="button"
@@ -426,7 +354,11 @@ export default function TransactionsPage() {
                             ? RotateCcw
                             : visual.icon
                       }
-                      color="muted-foreground"
+                      color={
+                        isTransfer || isReversal
+                          ? "muted-foreground"
+                          : visual.color
+                      }
                     />
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-medium group-hover:text-primary">

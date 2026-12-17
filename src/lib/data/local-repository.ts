@@ -758,7 +758,7 @@ export class LocalLedgerRepository implements LedgerRepository {
         kind: input.kind,
         parent_id: input.parent_id ?? null,
         icon: input.icon ?? "tag",
-        color: input.color ?? "#334155",
+        color: input.color ?? "primary",
         is_archived: false,
         created_at: ts,
         updated_at: ts,

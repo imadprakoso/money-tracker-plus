@@ -444,15 +444,18 @@ export default function AccountsPage() {
     if (!editingCategory) return;
     setErr(null);
     setMsg(null);
+    const payload: Record<string, unknown> = {
+      name: editCatName.trim(),
+      icon: editCatIcon,
+      color: editCatColor,
+    };
+    if (editCatKind !== editingCategory.kind) {
+      payload.kind = editCatKind;
+    }
     const res = await fetch(`/api/categories/${editingCategory.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: editCatName.trim(),
-        kind: editCatKind,
-        icon: editCatIcon,
-        color: editCatColor,
-      }),
+      body: JSON.stringify(payload),
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -460,6 +463,12 @@ export default function AccountsPage() {
         typeof json.error === "string" ? json.error : "Gagal memperbarui kategori."
       );
       return;
+    }
+    if (json.category) {
+      const savedCat = json.category as Category;
+      setCategories((prev) =>
+        prev.map((c) => (c.id === savedCat.id ? savedCat : c))
+      );
     }
     setEditingCategory(null);
     setMsg("Kategori diperbarui.");
@@ -890,12 +899,13 @@ export default function AccountsPage() {
                       return (
                         <div
                           key={cat.id}
+                          data-category-id={cat.id}
                           className="flex min-w-0 items-center gap-3 py-4"
                         >
                           <Tile
                             circle
                             icon={visual.icon}
-                            color="muted-foreground"
+                            color={visual.color}
                           />
                           <div className="min-w-0 flex-1">
                             <p className="break-words font-medium">
@@ -1040,13 +1050,14 @@ export default function AccountsPage() {
                     return (
                       <article
                         key={b.id}
+                        data-budget-category-id={b.category_id}
                         className="panel space-y-3 p-5 sm:p-7"
                       >
                         <div className="flex items-center gap-3">
                           <Tile
                             circle
                             icon={visual.icon}
-                            color="muted-foreground"
+                            color={visual.color}
                           />
                           <h2 className="min-w-0 flex-1 break-words font-medium">
                             {t(cat?.name ?? b.category_id)}

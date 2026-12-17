@@ -9,14 +9,18 @@ export function Tile({
   color = "primary",
   circle = false,
   plain = false,
+  testId,
 }: {
   icon: LucideIcon;
   color?: PaletteColor | string;
   circle?: boolean;
   plain?: boolean;
+  testId?: string;
 }) {
   return (
     <span
+      data-testid={testId}
+      data-color={plain ? "plain" : color}
       className={`grid size-11 shrink-0 place-items-center sm:size-12 ${
         plain ? "text-secondary" : circle ? "rounded-full" : "rounded-2xl"
       }`}

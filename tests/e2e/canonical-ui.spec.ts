@@ -248,11 +248,13 @@ test.describe("Canonical UI Integration & KPI Geometry Gate", () => {
     await page.goto("/");
     await expect(page.getByTestId("kpi-total-balance")).toContainText("18.818.000");
 
-    // 8. Mobile 5-tab navigation & gear MoreMenu verification
+    // 8. Mobile 5-item navigation (Ringkas, Riwayat, Catat, Laporan, Akun) & gear MoreMenu verification
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
     const mobileNav = page.getByRole("navigation", { name: "Navigasi ponsel" });
-    await expect(mobileNav.getByRole("link")).toHaveCount(5);
+    await expect(mobileNav.getByRole("link")).toHaveCount(4);
+    await expect(mobileNav.getByRole("button", { name: "Catat" })).toBeVisible();
+    await expect(mobileNav.getByText("Struk")).toHaveCount(0);
     await expect(mobileNav.getByText("Lainnya")).toHaveCount(0);
     await page.getByRole("button", { name: "Menu lainnya" }).click();
     const moreDialog = page.locator("dialog[open]");

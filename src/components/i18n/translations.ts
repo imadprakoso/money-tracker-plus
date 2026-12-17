@@ -314,6 +314,10 @@ const EN_DICT: Record<string, string> = {
   "Mendukung ekstraksi teks": "Supports text parsing",
   "Mendukung Vision Struk": "Supports Receipt Vision",
   "Tidak mendukung Vision Struk": "Does not support Receipt Vision",
+  "Pilih metode pencatatan": "Choose entry method",
+  "Input pemasukan, pengeluaran, atau transfer": "Record income, expense, or transfer",
+  "Foto atau unggah struk jadi draf": "Snap or upload receipt as draft",
+  "filter aktif": "active filters",
 };
 
 export function translate(input: string, lang: Language): string {

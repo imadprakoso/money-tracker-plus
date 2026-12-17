@@ -349,7 +349,11 @@ export default function DashboardPage() {
                         <Tile
                           circle
                           icon={isReversal ? RotateCcw : visual.icon}
-                          color="muted-foreground"
+                          color={
+                            isTransfer || isReversal
+                              ? "muted-foreground"
+                              : visual.color
+                          }
                         />
                         <div className="min-w-0 flex-1">
                           <p className="truncate font-medium group-hover:text-primary">

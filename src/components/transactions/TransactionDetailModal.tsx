@@ -389,7 +389,9 @@ export function TransactionDetailModal({
                     ? RotateCcw
                     : visual.icon
               }
-              color="muted-foreground"
+              color={
+                isTransfer || isReversal ? "muted-foreground" : visual.color
+              }
             />
             <p className="break-words text-center font-medium">
               {tx.description ||

@@ -630,6 +630,8 @@ export default function AddTransactionPage() {
                         <button
                           key={cat.id}
                           type="button"
+                          data-category-id={cat.id}
+                          data-category-color={visual.color}
                           aria-pressed={active}
                           onClick={() => setCategoryId(cat.id)}
                           className={`flex min-w-0 flex-col items-center gap-2 rounded-badge border py-3 text-xs sm:text-sm ${
@@ -640,11 +642,7 @@ export default function AddTransactionPage() {
                         >
                           <Icon
                             size={23}
-                            style={
-                              active
-                                ? { color: `var(--${visual.color})` }
-                                : undefined
-                            }
+                            style={{ color: `var(--${visual.color})` }}
                             aria-hidden="true"
                           />
                           <span className="max-w-full break-words px-1">
@@ -1073,7 +1071,7 @@ export default function AddTransactionPage() {
                             onChange={(e) => setReceiptAccountId(e.target.value)}
                             className="control"
                           >
-                            {accounts.map((a) => (
+                            {bookAccounts.map((a) => (
                               <option key={a.id} value={a.id}>
                                 {a.name}
                               </option>
