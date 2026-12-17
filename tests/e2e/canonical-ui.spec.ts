@@ -158,16 +158,19 @@ test.describe("Canonical UI Integration & KPI Geometry Gate", () => {
         const infoBtn = document.querySelector(".report-kpi-info");
         const infoRect = infoBtn?.getBoundingClientRect();
         const afterStyle = infoBtn ? window.getComputedStyle(infoBtn, "::after") : null;
+        const periodSelect = document.querySelector("main select")?.getBoundingClientRect();
         return {
           overflow,
           cards,
           infoWidth: infoRect?.width ?? 0,
           infoHeight: infoRect?.height ?? 0,
           afterInset: afterStyle?.inset ?? "",
+          periodWidth: periodSelect?.width ?? 0,
         };
       });
 
       expect(metrics.overflow, `Horizontal overflow at ${cfg.width}px (${cfg.lang})`).toBe(false);
+      expect(metrics.periodWidth, `Compressed Periode control at ${cfg.width}px`).toBeGreaterThanOrEqual(180);
       expect(metrics.cards).toHaveLength(5);
       // Verify inline info button stays compact (<= 22px) so it never pushes value down, while ::after expands hit area
       expect(metrics.infoHeight).toBeLessThanOrEqual(22);

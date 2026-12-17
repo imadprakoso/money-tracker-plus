@@ -494,7 +494,7 @@ export default function ReportsPage() {
 
       <section className="panel report-block">
         <div className="flex flex-wrap items-end gap-3">
-          <label className="field min-w-[130px] flex-1">
+          <label className="field w-full sm:w-auto sm:flex-1">
             <span>{t("Periode")}</span>
             <select
               className="control"
