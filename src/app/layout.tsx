@@ -6,7 +6,8 @@ import { AppShell } from "@/components/AppShell";
 
 export const metadata: Metadata = {
   title: "Money Tracker+",
-  description: "Personal ledger-based money tracker with fast entry, receipt drafts, and Apple Shortcut ingestion.",
+  description:
+    "Personal ledger-based money tracker with fast entry, receipt drafts, and Apple Shortcut ingestion.",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
@@ -18,7 +19,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#0f766e",
+  themeColor: "#525252",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -26,7 +27,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="id" suppressHydrationWarning>
       <body>
         <Providers>
-          <Suspense fallback={<div className="p-6 text-sm text-mutedForeground">Memuat...</div>}>
+          <Suspense
+            fallback={
+              <div className="p-6 text-sm text-secondary" role="status">
+                Memuat...
+              </div>
+            }
+          >
             <AppShell>{children}</AppShell>
           </Suspense>
         </Providers>
