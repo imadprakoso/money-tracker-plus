@@ -1,16 +1,19 @@
 "use client";
 
 import React, { useState } from "react";
-import { Ban, Check, FileClock, Pencil, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowLeftRight, FileClock, RotateCcw } from "lucide-react";
 import type { Account, Category, Transaction } from "@/domain/types";
 import { useApp } from "@/components/Providers";
 import { Modal } from "@/components/ui/Modal";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { StatusChip } from "@/components/ui/StatusChip";
+import { Tile } from "@/components/ui/Tile";
 import { InlineFeedback } from "@/components/ui/Feedback";
 import { PrivateMoney } from "@/components/ui/VisibilityButton";
+import { resolveCategoryVisual } from "@/components/categories/category-icons";
 import {
   formatDateShort,
+  formatInputSourceLabel,
   minorToInputString,
   parseAmountInputToMinor,
 } from "@/components/ui/formatters";
@@ -39,7 +42,6 @@ export function TransactionDetailModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Edit draft fields
   const [editAmount, setEditAmount] = useState(() =>
     minorToInputString(tx.amount_minor, tx.currency)
   );
@@ -48,7 +50,6 @@ export function TransactionDetailModal({
   const [editCategoryId, setEditCategoryId] = useState(tx.category_id ?? "");
   const [editDesc, setEditDesc] = useState(tx.description);
 
-  // Void reason
   const [voidReason, setVoidReason] = useState("");
 
   const isDraft = tx.status === "draft";
@@ -64,6 +65,11 @@ export function TransactionDetailModal({
     ? accMap.get(tx.destination_account_id) ?? "—"
     : null;
   const cat = tx.category_id ? catMap.get(tx.category_id) : undefined;
+  const visual = resolveCategoryVisual(
+    cat?.icon,
+    cat?.color,
+    cat?.name ?? tx.category_name_snapshot
+  );
 
   const relatedReversal = tx.reversal_transaction_id
     ? allTransactions.find((item) => item.id === tx.reversal_transaction_id)
@@ -71,6 +77,26 @@ export function TransactionDetailModal({
   const relatedOriginal = tx.reverses_transaction_id
     ? allTransactions.find((item) => item.id === tx.reverses_transaction_id)
     : undefined;
+
+  const baseSigned =
+    tx.type === "income"
+      ? tx.amount_minor
+      : tx.type === "expense"
+        ? -tx.amount_minor
+        : tx.amount_minor;
+  const displaySigned = isReversal ? -baseSigned : baseSigned;
+
+  const typeLabel = isTransfer
+    ? "Transfer"
+    : isReversal
+      ? tx.type === "income"
+        ? "Pembalik pemasukan"
+        : "Pembalik pengeluaran"
+      : tx.type === "income"
+        ? "Pemasukan"
+        : tx.type === "expense"
+          ? "Pengeluaran"
+          : "Penyesuaian";
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -284,7 +310,9 @@ export function TransactionDetailModal({
               >
                 <option value="">{t("Lainnya")}</option>
                 {categories
-                  .filter((c) => c.kind === (tx.type === "income" ? "income" : "expense"))
+                  .filter(
+                    (c) => c.kind === (tx.type === "income" ? "income" : "expense")
+                  )
                   .map((c) => (
                     <option key={c.id} value={c.id}>
                       {t(c.name)}
@@ -350,194 +378,182 @@ export function TransactionDetailModal({
           </div>
         </form>
       ) : (
-        <div className="space-y-5">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p
-                className={`text-lg font-medium break-words ${
-                  isVoided ? "line-through text-secondary" : ""
-                }`}
-              >
-                {tx.description ||
-                  tx.merchant ||
-                  cat?.name ||
-                  tx.category_name_snapshot ||
-                  tx.type}
-              </p>
-              <p className="mt-1 text-xs text-secondary">
-                {formatDateShort(tx.local_date, language)} · {tx.input_source}
-              </p>
-            </div>
-            <div className="shrink-0 text-right">
+        <div>
+          <div className="flex flex-col items-center gap-3 pb-6">
+            <Tile
+              circle
+              icon={
+                isTransfer
+                  ? ArrowLeftRight
+                  : isReversal
+                    ? RotateCcw
+                    : visual.icon
+              }
+              color="muted-foreground"
+            />
+            <p className="break-words text-center font-medium">
+              {tx.description ||
+                tx.merchant ||
+                cat?.name ||
+                tx.category_name_snapshot ||
+                tx.type}
+            </p>
+            {(isDraft || isVoided || isReversal || isTransfer) && (
+              <div className="flex flex-wrap justify-center gap-2">
+                {isDraft && <StatusChip status="draft" />}
+                {isVoided && <StatusChip status="voided" />}
+                {isReversal && <StatusChip status="reversal" />}
+                {isTransfer && !isDraft && <StatusChip status="transfer" />}
+              </div>
+            )}
+            <div className="max-w-full text-2xl font-bold">
               <PrivateMoney
-                minor={
-                  (isReversal ? -1 : 1) *
-                  (tx.type === "income"
-                    ? tx.amount_minor
-                    : tx.type === "expense"
-                      ? -tx.amount_minor
-                      : tx.amount_minor)
-                }
+                minor={isTransfer ? tx.amount_minor : displaySigned}
                 currency={tx.currency}
-                signed={!isTransfer && !isVoided}
-                className="text-lg font-bold"
+                signed={!isTransfer}
+                className={
+                  isVoided || isReversal || isTransfer
+                    ? "text-foreground"
+                    : tx.type === "income"
+                      ? "text-income"
+                      : "text-expense"
+                }
               />
-              {(isDraft || isVoided || isReversal || isTransfer) && (
-                <div className="mt-1.5 flex flex-wrap justify-end gap-1">
-                  {isDraft && <StatusChip status="draft" />}
-                  {isVoided && <StatusChip status="voided" />}
-                  {isReversal && <StatusChip status="reversal" />}
-                  {isTransfer && !isDraft && <StatusChip status="transfer" />}
-                </div>
-              )}
             </div>
           </div>
 
-          <dl className="divide-y rounded-2xl border px-4 text-sm">
-            <div className="flex justify-between gap-2 py-2.5">
-              <dt className="text-secondary">{isTransfer ? t("Akun asal") : t("Akun")}</dt>
-              <dd className="font-medium">{fromAcc}</dd>
+          <dl className="space-y-4 border-y py-5 text-sm">
+            <div className="flex justify-between gap-5">
+              <dt className="shrink-0 text-secondary">{t("Tanggal")}</dt>
+              <dd className="min-w-0 break-words text-right">
+                {formatDateShort(tx.local_date, language)}
+              </dd>
             </div>
-            {toAcc && (
-              <div className="flex justify-between gap-2 py-2.5">
-                <dt className="text-secondary">{t("Akun tujuan")}</dt>
-                <dd className="font-medium">{toAcc}</dd>
-              </div>
-            )}
+            <div className="flex justify-between gap-5">
+              <dt className="shrink-0 text-secondary">{t("Jenis")}</dt>
+              <dd className="min-w-0 break-words text-right">{t(typeLabel)}</dd>
+            </div>
             {!isTransfer && (
-              <div className="flex justify-between gap-2 py-2.5">
-                <dt className="text-secondary">{t("Kategori")}</dt>
-                <dd className="font-medium">
+              <div className="flex justify-between gap-5">
+                <dt className="shrink-0 text-secondary">{t("Kategori")}</dt>
+                <dd className="min-w-0 break-words text-right">
                   {t(cat?.name ?? tx.category_name_snapshot ?? "Lainnya")}
                 </dd>
               </div>
             )}
-            {tx.merchant && (
-              <div className="flex justify-between gap-2 py-2.5">
-                <dt className="text-secondary">{t("Merchant")}</dt>
-                <dd className="font-medium">{tx.merchant}</dd>
+            <div className="flex justify-between gap-5">
+              <dt className="shrink-0 text-secondary">
+                {isTransfer ? t("Akun asal") : t("Akun")}
+              </dt>
+              <dd className="min-w-0 break-words text-right">{fromAcc}</dd>
+            </div>
+            {toAcc && (
+              <div className="flex justify-between gap-5">
+                <dt className="shrink-0 text-secondary">{t("Akun tujuan")}</dt>
+                <dd className="min-w-0 break-words text-right">{toAcc}</dd>
+              </div>
+            )}
+            <div className="flex justify-between gap-5">
+              <dt className="shrink-0 text-secondary">{t("Sumber")}</dt>
+              <dd className="min-w-0 break-words text-right">
+                {t(formatInputSourceLabel(tx.input_source))}
+              </dd>
+            </div>
+            {isVoided && tx.void_reason && (
+              <div className="flex justify-between gap-5">
+                <dt className="shrink-0 text-secondary">{t("Alasan pembatalan")}</dt>
+                <dd className="min-w-0 break-words text-right">{tx.void_reason}</dd>
               </div>
             )}
             {isVoided && tx.voided_at && (
-              <>
-                <div className="flex justify-between gap-2 py-2.5">
-                  <dt className="text-secondary">{t("Tanggal void")}</dt>
-                  <dd className="font-medium tabular-nums">
-                    {formatDateShort(tx.voided_at.slice(0, 10), language)}
-                  </dd>
-                </div>
-                {tx.void_reason && (
-                  <div className="flex justify-between gap-2 py-2.5">
-                    <dt className="text-secondary">{t("Alasan void")}</dt>
-                    <dd className="max-w-[65%] break-words text-right font-medium">
-                      {tx.void_reason}
-                    </dd>
-                  </div>
-                )}
-              </>
+              <div className="flex justify-between gap-5">
+                <dt className="shrink-0 text-secondary">{t("Tanggal pembatalan")}</dt>
+                <dd className="min-w-0 break-words text-right tabular-nums">
+                  {formatDateShort(tx.voided_at.slice(0, 10), language)}
+                </dd>
+              </div>
             )}
           </dl>
 
-          {isDraft && (
-            <p className="flex items-center gap-2 text-xs text-secondary">
-              <FileClock size={15} aria-hidden="true" />
-              <span>{t("Draf menunggu tinjauan, belum memengaruhi saldo.")}</span>
-            </p>
-          )}
-
-          {isVoided && (
-            <div className="space-y-3 rounded-2xl bg-muted p-3.5 text-xs text-secondary">
-              <p>
-                {t(
-                  "Transaksi asli dipertahankan. Saldo telah dikoreksi melalui pembalik."
-                )}
+          {readOnly ? (
+            <button type="button" className="quiet mt-5 w-full" onClick={onClose}>
+              {t("Tutup")}
+            </button>
+          ) : isDraft ? (
+            <div className="mt-5 space-y-3">
+              <p className="flex items-center gap-2 text-sm text-secondary">
+                <FileClock size={16} aria-hidden="true" />
+                <span>{t("Draf menunggu tinjauan, belum memengaruhi saldo.")}</span>
               </p>
-              {tx.reversal_transaction_id && (
+              <button
+                type="button"
+                className="cta w-full"
+                onClick={() => setMode("post")}
+              >
+                {t("Posting")}
+              </button>
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  className="quiet text-xs"
-                  onClick={() => onSelectTransaction(tx.reversal_transaction_id!)}
+                  className="quiet"
+                  onClick={() => setMode("edit")}
                 >
-                  <RotateCcw size={14} aria-hidden="true" />
-                  <span>
-                    {t("Lihat Transaksi Pembalik")}
-                    {relatedReversal ? ` (#${relatedReversal.id.slice(0, 8)})` : ""}
-                  </span>
+                  {t("Edit")}
                 </button>
-              )}
-            </div>
-          )}
-
-          {isReversal && (
-            <div className="space-y-3 rounded-2xl bg-muted p-3.5 text-xs text-secondary">
-              <p>
-                {t(
-                  "Transaksi pembalik mengoreksi transaksi asli dan tidak dapat dibatalkan lagi."
-                )}
-              </p>
-              {tx.reverses_transaction_id && (
-                <button
-                  type="button"
-                  className="quiet text-xs"
-                  onClick={() => onSelectTransaction(tx.reverses_transaction_id!)}
-                >
-                  <RotateCcw size={14} aria-hidden="true" />
-                  <span>
-                    {t("Lihat Transaksi Asli")}
-                    {relatedOriginal ? ` (#${relatedOriginal.id.slice(0, 8)})` : ""}
-                  </span>
-                </button>
-              )}
-            </div>
-          )}
-
-          {!isDraft && !isVoided && !isReversal && (
-            <p className="text-xs leading-5 text-secondary">
-              {t(
-                "Transaksi tercatat tidak dapat dihapus. Pembatalan membuat transaksi pembalik."
-              )}
-            </p>
-          )}
-
-          {!readOnly && (
-            <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
-              {isDraft && (
-                <>
-                  <button
-                    type="button"
-                    className="quiet text-expense"
-                    onClick={() => setMode("delete")}
-                  >
-                    <Trash2 size={15} aria-hidden="true" />
-                    <span>{t("Hapus")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="quiet"
-                    onClick={() => setMode("edit")}
-                  >
-                    <Pencil size={15} aria-hidden="true" />
-                    <span>{t("Edit")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="cta"
-                    onClick={() => setMode("post")}
-                  >
-                    <Check size={15} aria-hidden="true" />
-                    <span>{t("Posting")}</span>
-                  </button>
-                </>
-              )}
-
-              {canVoid && (
                 <button
                   type="button"
                   className="quiet text-expense"
-                  onClick={() => setMode("void")}
+                  onClick={() => setMode("delete")}
                 >
-                  <Ban size={15} aria-hidden="true" />
-                  <span>{t("Batalkan transaksi")}</span>
+                  {t("Hapus")}
+                </button>
+              </div>
+            </div>
+          ) : canVoid ? (
+            <div className="mt-5 space-y-3">
+              <p className="text-sm leading-6 text-secondary">
+                {isTransfer ? `${t("Transfer tidak dihitung sebagai pemasukan atau pengeluaran.")} ` : ""}
+                {t(
+                  "Transaksi tercatat tidak dapat dihapus. Pembatalan membuat transaksi pembalik."
+                )}
+              </p>
+              <button
+                type="button"
+                className="quiet w-full text-expense"
+                onClick={() => setMode("void")}
+              >
+                {t("Batalkan transaksi")}
+              </button>
+            </div>
+          ) : (
+            <div className="mt-5 space-y-3">
+              <p className="text-sm leading-6 text-secondary">
+                {isVoided
+                  ? t(
+                      "Transaksi asli dipertahankan. Saldo telah dikoreksi melalui pembalik."
+                    )
+                  : t(
+                      "Transaksi pembalik mengoreksi transaksi asli dan tidak dapat dibatalkan lagi."
+                    )}
+              </p>
+              {isVoided && tx.reversal_transaction_id && (
+                <button
+                  type="button"
+                  className="quiet w-full"
+                  onClick={() => onSelectTransaction(tx.reversal_transaction_id!)}
+                >
+                  {t("Lihat Transaksi Pembalik")}
+                  {relatedReversal ? ` (#${relatedReversal.id.slice(0, 8)})` : ""}
+                </button>
+              )}
+              {isReversal && tx.reverses_transaction_id && (
+                <button
+                  type="button"
+                  className="quiet w-full"
+                  onClick={() => onSelectTransaction(tx.reverses_transaction_id!)}
+                >
+                  {t("Lihat Transaksi Asli")}
+                  {relatedOriginal ? ` (#${relatedOriginal.id.slice(0, 8)})` : ""}
                 </button>
               )}
             </div>

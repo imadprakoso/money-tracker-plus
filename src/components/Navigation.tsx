@@ -6,13 +6,11 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   Camera,
   ChartNoAxesCombined,
-  ChevronRight,
   CirclePlus,
   FileUp,
   History,
   LayoutDashboard,
   LogOut,
-  Menu,
   Moon,
   Settings,
   Sun,
@@ -20,8 +18,6 @@ import {
 } from "lucide-react";
 import { useApp, useTheme } from "@/components/Providers";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { Modal } from "@/components/ui/Modal";
-import { VisibilityButton } from "@/components/ui/VisibilityButton";
 
 const PRIMARY_NAV = [
   { href: "/", label: "Ringkas", icon: LayoutDashboard },
@@ -38,8 +34,9 @@ const SECONDARY_NAV = [
 ];
 
 const MOBILE_TABS = [
-  { href: "/", label: "Ringkas", icon: LayoutDashboard },
   { href: "/add", label: "Catat", icon: CirclePlus },
+  { href: "/add?tab=receipt", label: "Struk", icon: Camera },
+  { href: "/", label: "Ringkas", icon: LayoutDashboard },
   { href: "/transactions", label: "Riwayat", icon: History },
   { href: "/accounts", label: "Akun", icon: WalletCards },
 ];
@@ -105,18 +102,14 @@ export function Navigation() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { session, currency, clearSession, t, hidden } = useApp();
+  const { session, currency, clearSession, t } = useApp();
 
-  const [moreOpen, setMoreOpen] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
   const tabParam = searchParams.get("tab");
   const current =
     pathname === "/add" && tabParam === "receipt" ? "/add?tab=receipt" : pathname;
-
-  const isMoreRouteActive = ["/reports", "/import", "/settings"].includes(pathname) ||
-    (pathname === "/add" && tabParam === "receipt");
 
   async function performLogout() {
     setLoggingOut(true);
@@ -126,7 +119,6 @@ export function Navigation() {
       clearSession();
       setLoggingOut(false);
       setLogoutOpen(false);
-      setMoreOpen(false);
       router.replace("/login");
     }
   }
@@ -246,76 +238,8 @@ export function Navigation() {
               </Link>
             );
           })}
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            aria-expanded={moreOpen}
-            className={`pressable flex flex-1 flex-col items-center justify-center gap-1 text-[12px] ${
-              isMoreRouteActive ? "font-medium text-primary" : "text-secondary"
-            }`}
-            onClick={() => setMoreOpen(true)}
-          >
-            <Menu size={21} aria-hidden="true" />
-            <span>{t("Lainnya")}</span>
-          </button>
         </div>
       </nav>
-
-      {moreOpen && (
-        <Modal
-          drawer
-          title={t("Menu tambahan")}
-          close={() => setMoreOpen(false)}
-        >
-          <div className="space-y-5">
-            <nav aria-label={t("Menu lainnya")} className="divide-y">
-              {[
-                { href: "/add?tab=receipt", text: "Struk", icon: Camera },
-                { href: "/reports", text: "Laporan", icon: ChartNoAxesCombined },
-                { href: "/import", text: "Impor CSV", icon: FileUp },
-                { href: "/settings", text: "Pengaturan", icon: Settings },
-              ].map(({ href, text, icon: Icon }) => (
-                <Link
-                  key={href}
-                  href={href}
-                  onClick={() => setMoreOpen(false)}
-                  className="flex min-h-12 items-center gap-3 py-3 hover:text-primary"
-                >
-                  <Icon size={19} aria-hidden="true" />
-                  <span>{t(text)}</span>
-                  <ChevronRight
-                    size={18}
-                    className="ml-auto text-secondary"
-                    aria-hidden="true"
-                  />
-                </Link>
-              ))}
-            </nav>
-
-            <div className="space-y-3 border-t pt-4">
-              <ThemeSwitch />
-              <div className="flex items-center justify-between py-1 text-sm">
-                <span>
-                  {t(hidden ? "Nominal disembunyikan" : "Nominal ditampilkan")}
-                </span>
-                <VisibilityButton />
-              </div>
-            </div>
-
-            <button
-              type="button"
-              className="flex min-h-12 w-full items-center gap-3 border-t pt-4 text-left text-expense"
-              onClick={() => {
-                setMoreOpen(false);
-                setLogoutOpen(true);
-              }}
-            >
-              <LogOut size={19} aria-hidden="true" />
-              <span>{t("Keluar")}</span>
-            </button>
-          </div>
-        </Modal>
-      )}
 
       {logoutOpen && (
         <ConfirmDialog

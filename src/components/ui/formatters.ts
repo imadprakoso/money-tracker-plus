@@ -1,5 +1,22 @@
-import type { CurrencyCode } from "@/domain/types";
+import type { CurrencyCode, InputSource } from "@/domain/types";
 import type { Language } from "@/components/i18n/translations";
+
+export function formatInputSourceLabel(source: InputSource): string {
+  switch (source) {
+    case "manual":
+      return "Manual";
+    case "receipt":
+      return "Upload Struk";
+    case "csv_import":
+      return "Impor CSV";
+    case "nlp":
+      return "Teks";
+    case "system":
+      return "Sistem";
+    default:
+      return "Apple Shortcut";
+  }
+}
 
 /**
  * Format integer minor units cleanly according to currency book and active language.
