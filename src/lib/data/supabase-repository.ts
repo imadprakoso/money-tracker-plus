@@ -29,6 +29,12 @@ import {
 } from "@/domain/ledger";
 import { assertIntegerMinor } from "@/domain/money";
 import { MAX_SIGNED_URL_TTL_SECONDS } from "@/lib/security";
+import {
+  DEFAULT_TARGET_COLOR,
+  DEFAULT_TARGET_ICON,
+  type CanonicalIconId,
+  type PaletteColor,
+} from "@/lib/visual-catalog";
 import type {
   CreateAccountInput,
   CreateCategoryInput,
@@ -942,6 +948,8 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     const { data } = await q;
     return (data ?? []).map((g) => ({
       ...g,
+      icon: (g.icon as string | null | undefined) ?? null,
+      color: (g.color as PaletteColor | null | undefined) ?? null,
       status: (g.status as SavingsGoalStatus | undefined) ?? (g.is_archived ? "archived" : "active"),
       target_amount_minor: toSafeInt(g.target_amount_minor, "target_amount_minor"),
       current_saved_minor: toSafeInt(g.current_saved_minor, "current_saved_minor"),
@@ -958,6 +966,8 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     if (!data) return null;
     return {
       ...data,
+      icon: (data.icon as string | null | undefined) ?? null,
+      color: (data.color as PaletteColor | null | undefined) ?? null,
       status: (data.status as SavingsGoalStatus | undefined) ?? (data.is_archived ? "archived" : "active"),
       target_amount_minor: toSafeInt(data.target_amount_minor, "target_amount_minor"),
       current_saved_minor: toSafeInt(data.current_saved_minor, "current_saved_minor"),
@@ -972,6 +982,8 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       current_saved_minor?: number;
       linked_account_id?: string | null;
       target_date?: string | null;
+      icon?: CanonicalIconId;
+      color?: PaletteColor;
     }
   ): Promise<SavingsGoal> {
     const { data, error } = await this.client
@@ -989,6 +1001,8 @@ export class SupabaseLedgerRepository implements LedgerRepository {
           "current_saved_minor"
         ),
         target_date: input.target_date ?? null,
+        icon: input.icon ?? DEFAULT_TARGET_ICON,
+        color: input.color ?? DEFAULT_TARGET_COLOR,
         status: "active",
       })
       .select("*")
@@ -996,6 +1010,8 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     if (error) throw new Error(error.message);
     return {
       ...data,
+      icon: (data.icon as string | null | undefined) ?? null,
+      color: (data.color as PaletteColor | null | undefined) ?? null,
       status: (data.status as SavingsGoalStatus | undefined) ?? "active",
       target_amount_minor: toSafeInt(data.target_amount_minor, "target_amount_minor"),
       current_saved_minor: toSafeInt(data.current_saved_minor, "current_saved_minor"),
@@ -1008,7 +1024,15 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     patch: Partial<
       Pick<
         SavingsGoal,
-        "name" | "target_amount_minor" | "current_saved_minor" | "linked_account_id" | "target_date" | "status" | "is_archived"
+        | "name"
+        | "target_amount_minor"
+        | "current_saved_minor"
+        | "linked_account_id"
+        | "target_date"
+        | "icon"
+        | "color"
+        | "status"
+        | "is_archived"
       >
     > & { status?: SavingsGoalStatus }
   ): Promise<SavingsGoal | null> {
@@ -1020,8 +1044,12 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       if (!acc) throw new ValidationError("Linked account not found or unauthorized");
     }
 
-    const dbPatch: Record<string, unknown> = { ...patch };
+    const dbPatch: Record<string, unknown> = {};
     if (patch.name !== undefined) dbPatch.name = patch.name.trim();
+    if (patch.linked_account_id !== undefined) dbPatch.linked_account_id = patch.linked_account_id;
+    if (patch.target_date !== undefined) dbPatch.target_date = patch.target_date;
+    if (patch.icon !== undefined) dbPatch.icon = patch.icon;
+    if (patch.color !== undefined) dbPatch.color = patch.color;
     if (patch.target_amount_minor !== undefined) {
       dbPatch.target_amount_minor = assertIntegerMinor(
         patch.target_amount_minor,
@@ -1058,6 +1086,8 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     if (!data) return null;
     return {
       ...data,
+      icon: (data.icon as string | null | undefined) ?? null,
+      color: (data.color as PaletteColor | null | undefined) ?? null,
       status: (data.status as SavingsGoalStatus | undefined) ?? (data.is_archived ? "archived" : "active"),
       target_amount_minor: toSafeInt(data.target_amount_minor, "target_amount_minor"),
       current_saved_minor: toSafeInt(data.current_saved_minor, "current_saved_minor"),

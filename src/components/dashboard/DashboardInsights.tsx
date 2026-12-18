@@ -12,6 +12,7 @@ import type { CurrencyCode, Transaction } from "@/domain/types";
 import { useApp } from "@/components/Providers";
 import { PrivateMoney } from "@/components/ui/VisibilityButton";
 import { formatDateShort } from "@/components/ui/formatters";
+import { resolveTargetVisual } from "@/components/categories/category-icons";
 
 function ProgressBar({
   ratio,
@@ -350,10 +351,22 @@ export function PlansPanel({
               {goals.map((g) => {
                 const reached = g.effective_saved_minor >= g.target_amount_minor;
                 const pct = Math.round(g.progress_ratio * 100);
+                const visual = resolveTargetVisual(g.icon, g.color);
+                const GoalIcon = visual.icon;
                 return (
-                  <li key={g.id} className="space-y-2">
+                  <li key={g.id} data-goal-id={g.id} className="space-y-2">
                     <div className="flex flex-wrap justify-between gap-1 text-sm">
-                      <span className="font-medium">{g.name}</span>
+                      <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
+                        <span
+                          data-color={visual.color}
+                          style={{ color: `var(--${visual.color})` }}
+                          className="inline-flex shrink-0 items-center"
+                          aria-hidden="true"
+                        >
+                          <GoalIcon size={16} />
+                        </span>
+                        <span className="min-w-0 break-words">{g.name}</span>
+                      </span>
                       {reached ? (
                         <span className="flex items-center gap-1 text-income">
                           <CheckCircle2 size={15} aria-hidden="true" />

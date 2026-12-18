@@ -4,14 +4,24 @@ import { assertValidUuid } from "@/domain/errors";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
 import { toErrorResponse } from "@/lib/http";
+import {
+  CANONICAL_ICON_IDS,
+  CANONICAL_PALETTE_COLORS,
+  DEFAULT_TARGET_COLOR,
+  DEFAULT_TARGET_ICON,
+} from "@/lib/visual-catalog";
 
-const CreateGoalSchema = z.object({
-  name: z.string().trim().min(1).max(100),
-  target_amount_minor: z.number().int().positive(),
-  current_saved_minor: z.number().int().nonnegative().default(0),
-  linked_account_id: z.string().nullable().optional(),
-  target_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-});
+const CreateGoalSchema = z
+  .object({
+    name: z.string().trim().min(1).max(100),
+    target_amount_minor: z.number().int().positive(),
+    current_saved_minor: z.number().int().nonnegative().default(0),
+    linked_account_id: z.string().nullable().optional(),
+    target_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    icon: z.enum(CANONICAL_ICON_IDS).default(DEFAULT_TARGET_ICON),
+    color: z.enum(CANONICAL_PALETTE_COLORS).default(DEFAULT_TARGET_COLOR),
+  })
+  .strict();
 
 export async function GET(req: NextRequest) {
   const auth = await requireSessionUser();

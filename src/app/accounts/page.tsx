@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   ChevronDown,
   Pencil,
-  PiggyBank,
   Plus,
   RefreshCw,
   Settings2,
@@ -42,8 +41,13 @@ import {
 } from "@/components/ui/formatters";
 import { WalletCard } from "@/components/dashboard/BalanceCards";
 import { CategoryPicker } from "@/components/categories/CategoryPicker";
+import { IconColorPicker } from "@/components/ui/IconColorPicker";
 import {
+  DEFAULT_TARGET_COLOR,
+  DEFAULT_TARGET_ICON,
   resolveCategoryVisual,
+  resolveTargetVisual,
+  type CanonicalIconId,
   type PaletteColor,
 } from "@/components/categories/category-icons";
 
@@ -129,11 +133,15 @@ export default function AccountsPage() {
   const [goalName, setGoalName] = useState("");
   const [goalTarget, setGoalTarget] = useState("");
   const [goalLinkedAcc, setGoalLinkedAcc] = useState("");
+  const [goalIcon, setGoalIcon] = useState<CanonicalIconId>(DEFAULT_TARGET_ICON);
+  const [goalColor, setGoalColor] = useState<PaletteColor>(DEFAULT_TARGET_COLOR);
   const [editingGoal, setEditingGoal] = useState<SavingsGoal | null>(null);
   const [editGoalName, setEditGoalName] = useState("");
   const [editGoalTarget, setEditGoalTarget] = useState("");
   const [editGoalSaved, setEditGoalSaved] = useState("");
   const [editGoalLinkedAcc, setEditGoalLinkedAcc] = useState("");
+  const [editGoalIcon, setEditGoalIcon] = useState<CanonicalIconId>(DEFAULT_TARGET_ICON);
+  const [editGoalColor, setEditGoalColor] = useState<PaletteColor>(DEFAULT_TARGET_COLOR);
   const [editGoalStatus, setEditGoalStatus] =
     useState<SavingsGoalStatus>("active");
   const [confirmGoalAction, setConfirmGoalAction] = useState<{
@@ -596,11 +604,15 @@ export default function AccountsPage() {
         name: goalName.trim(),
         target_amount_minor: target,
         linked_account_id: goalLinkedAcc || null,
+        icon: goalIcon,
+        color: goalColor,
       }),
     });
     if (res.ok) {
       setGoalName("");
       setGoalTarget("");
+      setGoalIcon(DEFAULT_TARGET_ICON);
+      setGoalColor(DEFAULT_TARGET_COLOR);
       setCreateGoalOpen(false);
       setMsg("Target tabungan dibuat.");
       await loadAll();
@@ -612,11 +624,14 @@ export default function AccountsPage() {
   const openEditGoal = (g: SavingsGoal) => {
     setErr(null);
     setMsg(null);
+    const visual = resolveTargetVisual(g.icon, g.color);
     setEditingGoal(g);
     setEditGoalName(g.name);
     setEditGoalTarget(minorToInputString(g.target_amount_minor, g.currency));
     setEditGoalSaved(minorToInputString(g.current_saved_minor, g.currency));
     setEditGoalLinkedAcc(g.linked_account_id ?? "");
+    setEditGoalIcon(visual.iconKey);
+    setEditGoalColor(visual.color);
     setEditGoalStatus(g.status ?? (g.is_archived ? "archived" : "active"));
   };
 
@@ -641,6 +656,8 @@ export default function AccountsPage() {
         target_amount_minor: target,
         current_saved_minor: saved,
         linked_account_id: editGoalLinkedAcc || null,
+        icon: editGoalIcon,
+        color: editGoalColor,
         status: editGoalStatus,
       }),
     });
@@ -1183,13 +1200,19 @@ export default function AccountsPage() {
                             (g.current_saved_minor / g.target_amount_minor) * 100
                           )
                         : 0;
+                    const visual = resolveTargetVisual(g.icon, g.color);
                     return (
                       <article
                         key={g.id}
+                        data-goal-id={g.id}
                         className="panel space-y-3 p-5 sm:p-7"
                       >
                         <div className="flex items-center gap-2">
-                          <Tile icon={PiggyBank} color="ochre" plain />
+                          <Tile
+                            circle
+                            icon={visual.icon}
+                            color={visual.color}
+                          />
                           <h2 className="min-w-0 flex-1 break-words font-medium">
                             {g.name}
                           </h2>
@@ -1702,17 +1725,20 @@ export default function AccountsPage() {
       {createGoalOpen && (
         <Modal title="Tambah Target" close={() => setCreateGoalOpen(false)}>
           <form onSubmit={saveGoal} className="space-y-4">
-            <label className="field">
-              <span>{t("Nama target")}</span>
-              <input
-                type="text"
-                required
-                value={goalName}
-                onChange={(e) => setGoalName(e.target.value)}
-                placeholder="Contoh: Dana darurat"
-                className="control"
-              />
-            </label>
+            <IconColorPicker
+              name={goalName}
+              onNameChange={setGoalName}
+              icon={goalIcon}
+              onIconChange={setGoalIcon}
+              color={goalColor}
+              onColorChange={setGoalColor}
+              resolveVisual={(i, c) => resolveTargetVisual(i, c)}
+              nameLabel="Nama target"
+              nameInputName="goal_name"
+              namePlaceholder="Contoh: Dana darurat"
+              emptyPreviewName="Target baru"
+              previewTestId="target-preview-tile"
+            />
             <label className="field">
               <span>{t("Target Tabungan")} (IDR)</span>
               <input
@@ -1752,16 +1778,20 @@ export default function AccountsPage() {
       {editingGoal && (
         <Modal title="Edit Target" close={() => setEditingGoal(null)}>
           <form onSubmit={saveEditGoal} className="space-y-4">
-            <label className="field">
-              <span>{t("Nama target")}</span>
-              <input
-                type="text"
-                required
-                value={editGoalName}
-                onChange={(e) => setEditGoalName(e.target.value)}
-                className="control"
-              />
-            </label>
+            <IconColorPicker
+              name={editGoalName}
+              onNameChange={setEditGoalName}
+              icon={editGoalIcon}
+              onIconChange={setEditGoalIcon}
+              color={editGoalColor}
+              onColorChange={setEditGoalColor}
+              resolveVisual={(i, c) => resolveTargetVisual(i, c)}
+              nameLabel="Nama target"
+              nameInputName="goal_name"
+              namePlaceholder="Contoh: Dana darurat"
+              emptyPreviewName="Target baru"
+              previewTestId="target-preview-tile"
+            />
             <label className="field">
               <span>
                 {t("Target Tabungan")} ({editingGoal.currency})

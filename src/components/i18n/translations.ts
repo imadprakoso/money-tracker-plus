@@ -318,6 +318,9 @@ const EN_DICT: Record<string, string> = {
   "Input pemasukan, pengeluaran, atau transfer": "Record income, expense, or transfer",
   "Foto atau unggah struk jadi draf": "Snap or upload receipt as draft",
   "filter aktif": "active filters",
+  "Nama target": "Goal name",
+  "Target baru": "New goal",
+  "Tabungan": "Savings",
 };
 
 export function translate(input: string, lang: Language): string {
