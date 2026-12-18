@@ -8,12 +8,13 @@ import {
 export type AppEnv = "development" | "test" | "production";
 
 export class ConfigurationError extends Error {
-  public readonly code = "misconfigured";
+  public readonly code: string;
   public readonly statusCode = 503;
 
-  constructor(message: string) {
+  constructor(message: string, code = "misconfigured") {
     super(message);
     this.name = "ConfigurationError";
+    this.code = code;
   }
 }
 

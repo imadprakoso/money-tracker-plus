@@ -1,47 +1,55 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import { z } from "zod";
-import {
-  ConfigurationError,
-  isDemoAuthEnabled,
-  resolveAiProviderMode,
-} from "@/lib/config";
+import { ConfigurationError, isDemoAuthEnabled } from "@/lib/config";
 import { getSessionUser, requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
-
-function safeAiStatus(): { ai_provider: string; ai_available: boolean } {
-  try {
-    const mode = resolveAiProviderMode();
-    return { ai_provider: mode, ai_available: true };
-  } catch {
-    return { ai_provider: "disabled", ai_available: false };
-  }
-}
+import { getAiConfigStatusForUser } from "@/lib/ai";
+import { applyNoStoreHeaders, noStoreJson } from "@/lib/http";
 
 export async function GET() {
   try {
     const user = await getSessionUser();
     const repo = await getRepository();
-    const ai = safeAiStatus();
     if (!user) {
-      return NextResponse.json({
+      const unauthAi = await getAiConfigStatusForUser(null);
+      return noStoreJson({
         authenticated: false,
         mode: repo.mode,
         allow_demo_login: isDemoAuthEnabled(),
-        ...ai,
+        ai_provider: unauthAi.provider,
+        ai_provider_label: unauthAi.provider_label,
+        ai_model: unauthAi.model,
+        ai_available: unauthAi.available,
+        ai_configured: unauthAi.configured,
+        ai_source: unauthAi.source,
+        ai_capabilities: unauthAi.capabilities,
+        ai_key_hint: null,
+        ai_status: unauthAi.status,
       });
     }
-    const profile = await repo.getProfile(user.id);
-    return NextResponse.json({
+    const [profile, ai] = await Promise.all([
+      repo.getProfile(user.id),
+      getAiConfigStatusForUser(user.id),
+    ]);
+    return noStoreJson({
       authenticated: true,
       user,
       profile,
       mode: repo.mode,
       allow_demo_login: isDemoAuthEnabled(),
-      ...ai,
+      ai_provider: ai.provider,
+      ai_provider_label: ai.provider_label,
+      ai_model: ai.model,
+      ai_available: ai.available,
+      ai_configured: ai.configured,
+      ai_source: ai.source,
+      ai_capabilities: ai.capabilities,
+      ai_key_hint: ai.key_hint,
+      ai_status: ai.status,
     });
   } catch (err) {
     if (err instanceof ConfigurationError) {
-      return NextResponse.json(
+      return noStoreJson(
         {
           authenticated: false,
           code: err.code,
@@ -66,13 +74,13 @@ const ProfilePatchSchema = z.object({
 
 export async function PATCH(req: NextRequest) {
   const auth = await requireSessionUser();
-  if ("response" in auth) return auth.response;
+  if ("response" in auth) return applyNoStoreHeaders(auth.response);
 
   const parsed = ProfilePatchSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+    return noStoreJson({ error: parsed.error.flatten() }, { status: 400 });
   }
   const repo = await getRepository();
   const profile = await repo.updateProfile(auth.user.id, parsed.data);
-  return NextResponse.json({ profile });
+  return noStoreJson({ profile });
 }

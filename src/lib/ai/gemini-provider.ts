@@ -1,37 +1,179 @@
 import type { Account, Category } from "@/domain/types";
 import { toLocalDate } from "@/domain/dates";
+import { redactAiSecrets } from "./crypto";
+import { isAiConfigTestStubEnabled, isAllowedModel } from "./registry";
 import {
   AiReceiptExtractionSchema,
   AiTextParseResultSchema,
   type AiReceiptExtractionResult,
   type AiTextParseResult,
 } from "./schemas";
-import type { AiExtractionProvider } from "./types";
+import type { AiConnectionTestResult, AiExtractionProvider } from "./types";
+
+const MAX_RESPONSE_BYTES = 256 * 1024;
+
+function runStubConnectionCheck(apiKey: string): AiConnectionTestResult {
+  const lower = apiKey.toLowerCase();
+  if (lower.includes("invalid") || lower.includes("wrong") || lower.includes("salah")) {
+    return {
+      ok: false,
+      status: "invalid",
+      error_code: "invalid_key",
+      message: "Kunci API Gemini ditolak oleh penyedia.",
+    };
+  }
+  if (lower.includes("ratelimit") || lower.includes("429")) {
+    return {
+      ok: false,
+      status: "invalid",
+      error_code: "rate_limited",
+      message: "Batas permintaan API Gemini tercapai. Coba lagi sebentar.",
+    };
+  }
+  if (lower.includes("timeout")) {
+    return {
+      ok: false,
+      status: "invalid",
+      error_code: "timeout",
+      message: "Koneksi ke Gemini habis waktu (timeout).",
+    };
+  }
+  if (lower.includes("unavailable") || lower.includes("503")) {
+    return {
+      ok: false,
+      status: "invalid",
+      error_code: "provider_unavailable",
+      message: "Layanan Gemini sedang tidak tersedia.",
+    };
+  }
+  return {
+    ok: true,
+    status: "verified",
+    message: "Koneksi ke Gemini berhasil diverifikasi.",
+  };
+}
 
 /**
  * Server-only Gemini multimodal extraction provider.
- * Uses structured JSON output and strict Zod validation.
- * Never logs raw sensitive user text or images.
+ * Uses structured JSON output, allowlisted models, and strict Zod validation.
+ * Never logs raw sensitive user text, API keys, or images.
  */
 export class GeminiAiProvider implements AiExtractionProvider {
   public readonly providerName = "gemini";
   public readonly modelName: string;
+  public readonly capabilities = { text: true, receipt_vision: true } as const;
   private readonly apiKey: string;
 
   constructor(apiKey: string, modelName = process.env.GEMINI_MODEL || "gemini-2.5-flash") {
-    if (!apiKey) {
+    const trimmed = apiKey.trim();
+    if (!trimmed) {
       throw new Error("GEMINI_API_KEY is required for GeminiAiProvider");
     }
-    this.apiKey = apiKey;
+    if (!isAllowedModel("gemini", modelName)) {
+      throw new Error(`Model Gemini tidak diizinkan: ${modelName}`);
+    }
+    this.apiKey = trimmed;
     this.modelName = modelName;
   }
 
-  private async callGemini(parts: Array<Record<string, unknown>>): Promise<unknown> {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+  private endpointUrl(): string {
+    return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       this.modelName
     )}:generateContent`;
+  }
 
-    const res = await fetch(endpoint, {
+  private async readBoundedText(res: Response): Promise<string> {
+    const text = await res.text();
+    if (Buffer.byteLength(text, "utf8") > MAX_RESPONSE_BYTES) {
+      throw new Error("Gemini response exceeded maximum allowed size");
+    }
+    return text;
+  }
+
+  async testConnection(): Promise<AiConnectionTestResult> {
+    if (isAiConfigTestStubEnabled()) {
+      return runStubConnectionCheck(this.apiKey);
+    }
+
+    try {
+      const res = await fetch(this.endpointUrl(), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": this.apiKey,
+        },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: "Reply OK" }] }],
+          generationConfig: {
+            temperature: 0,
+            maxOutputTokens: 8,
+          },
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        return {
+          ok: false,
+          status: "invalid",
+          error_code: "invalid_key",
+          message: "Kunci API Gemini ditolak oleh penyedia.",
+        };
+      }
+      if (res.status === 429) {
+        return {
+          ok: false,
+          status: "invalid",
+          error_code: "rate_limited",
+          message: "Batas permintaan API Gemini tercapai. Coba lagi sebentar.",
+        };
+      }
+      if (res.status >= 500) {
+        return {
+          ok: false,
+          status: "invalid",
+          error_code: "provider_unavailable",
+          message: "Layanan Gemini sedang tidak tersedia.",
+        };
+      }
+      if (!res.ok) {
+        return {
+          ok: false,
+          status: "invalid",
+          error_code: "failed",
+          message: `Pengujian koneksi Gemini gagal (HTTP ${res.status}).`,
+        };
+      }
+
+      await this.readBoundedText(res);
+      return {
+        ok: true,
+        status: "verified",
+        message: "Koneksi ke Gemini berhasil diverifikasi.",
+      };
+    } catch (err) {
+      const isTimeout =
+        err instanceof Error &&
+        (err.name === "TimeoutError" || err.name === "AbortError");
+      if (isTimeout) {
+        return {
+          ok: false,
+          status: "invalid",
+          error_code: "timeout",
+          message: "Koneksi ke Gemini habis waktu (timeout).",
+        };
+      }
+      return {
+        ok: false,
+        status: "invalid",
+        error_code: "provider_unavailable",
+        message: redactAiSecrets("Gagal menghubungi layanan Gemini."),
+      };
+    }
+  }
+
+  private async callGemini(parts: Array<Record<string, unknown>>): Promise<unknown> {
+    const res = await fetch(this.endpointUrl(), {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -44,13 +186,15 @@ export class GeminiAiProvider implements AiExtractionProvider {
           responseMimeType: "application/json",
         },
       }),
+      signal: AbortSignal.timeout(15_000),
     });
 
     if (!res.ok) {
       throw new Error(`Gemini API HTTP ${res.status}`);
     }
 
-    const payload = (await res.json()) as {
+    const rawBody = await this.readBoundedText(res);
+    const payload = JSON.parse(rawBody) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     };
     const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;

@@ -36,6 +36,13 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { AccountType } from "@/domain/types";
+import {
+  CANONICAL_PALETTE_COLORS,
+  isCanonicalPaletteColor,
+  type PaletteColor,
+} from "@/lib/category-palette";
+
+export { CANONICAL_PALETTE_COLORS, isCanonicalPaletteColor, type PaletteColor };
 
 export const CATEGORY_ICON_MAP: Record<string, { icon: LucideIcon; defaultColor: PaletteColor; labelId: string }> = {
   Belanja: { icon: ShoppingBag, defaultColor: "berry", labelId: "Belanja" },
@@ -69,8 +76,6 @@ export const CATEGORY_ICON_MAP: Record<string, { icon: LucideIcon; defaultColor:
   Asuransi: { icon: ShieldCheck, defaultColor: "pine", labelId: "Asuransi" },
   Donasi: { icon: HandHeart, defaultColor: "berry", labelId: "Donasi" },
 };
-
-export type PaletteColor = "primary" | "azure" | "iris" | "ochre" | "pine" | "berry";
 
 export const CATEGORY_PALETTE: { id: PaletteColor; labelId: string }[] = [
   { id: "primary", labelId: "Grafit" },
@@ -118,9 +123,8 @@ export function resolveCategoryVisual(
   const iconKey = byIcon ?? byName ?? "Lainnya";
   const def = CATEGORY_ICON_MAP[iconKey] ?? CATEGORY_ICON_MAP.Lainnya;
 
-  const isPalette = CATEGORY_PALETTE.some((p) => p.id === colorName);
-  const color: PaletteColor = isPalette
-    ? (colorName as PaletteColor)
+  const color: PaletteColor = isCanonicalPaletteColor(colorName)
+    ? colorName
     : def.defaultColor;
 
   return { iconKey, icon: def.icon, color };

@@ -1,6 +1,6 @@
-import { NextResponse } from "next/server";
 import { createSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import { LOCAL_SESSION_COOKIE } from "@/lib/auth";
+import { noStoreJson } from "@/lib/http";
 
 export async function POST() {
   try {
@@ -11,7 +11,7 @@ export async function POST() {
   } catch {
     // Still clear local session cookie safely
   }
-  const res = NextResponse.json({ ok: true });
+  const res = noStoreJson({ ok: true });
   res.cookies.set(LOCAL_SESSION_COOKIE, "", {
     httpOnly: true,
     sameSite: "lax",

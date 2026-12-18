@@ -407,7 +407,7 @@ export class SupabaseLedgerRepository implements LedgerRepository {
         kind: input.kind,
         parent_id: input.parent_id ?? null,
         icon: input.icon ?? "tag",
-        color: input.color ?? "#334155",
+        color: input.color ?? "primary",
       })
       .select("*")
       .single();

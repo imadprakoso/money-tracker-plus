@@ -16,7 +16,14 @@ export interface SessionState {
   mode: "local" | "supabase";
   allow_demo_login?: boolean;
   ai_provider: string;
+  ai_provider_label?: string;
+  ai_model?: string | null;
   ai_available?: boolean;
+  ai_configured?: boolean;
+  ai_source?: "user_web" | "deployment_default" | "local_test" | "none";
+  ai_capabilities?: { text: boolean; receipt_vision: boolean };
+  ai_key_hint?: string | null;
+  ai_status?: string;
   user?: { id: string; email: string };
   profile?: Profile | null;
 }

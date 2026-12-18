@@ -42,7 +42,12 @@ export function CategoryPicker({
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3" aria-live="polite">
-        <Tile circle icon={resolved.icon} color={resolved.color} />
+        <Tile
+          circle
+          icon={resolved.icon}
+          color={resolved.color}
+          testId="category-preview-tile"
+        />
         <div className="min-w-0">
           <p className="text-xs text-secondary">{t("Pratinjau")}</p>
           <p className="break-words font-medium">
@@ -74,6 +79,7 @@ export function CategoryPicker({
               <button
                 key={entry.id}
                 type="button"
+                data-color-swatch={entry.id}
                 className="grid size-11 place-items-center rounded-full"
                 aria-pressed={active}
                 aria-label={t(entry.labelId)}
@@ -81,7 +87,9 @@ export function CategoryPicker({
               >
                 <span
                   style={{ backgroundColor: `var(--${entry.id})` }}
-                  className="grid size-8 place-items-center rounded-full text-card"
+                  className={`grid size-8 place-items-center rounded-full text-card ${
+                    active ? "ring-2 ring-foreground ring-offset-2 ring-offset-card" : ""
+                  }`}
                 >
                   {active && <Check size={17} aria-hidden="true" />}
                 </span>
@@ -116,6 +124,7 @@ export function CategoryPicker({
               className={`grid h-11 place-items-center rounded-2xl ${
                 active ? "border bg-muted text-foreground" : "text-secondary hover:bg-muted"
               }`}
+              style={active ? { color: `var(--${resolved.color})` } : undefined}
               aria-pressed={active}
               title={t(id)}
               aria-label={t(id)}

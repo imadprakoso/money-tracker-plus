@@ -2,9 +2,9 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { CalendarDays, ChevronRight } from "lucide-react";
+import { ArrowRight, CalendarDays, ChevronDown, Plus, RotateCcw } from "lucide-react";
 import type { MonthlyReportSummary } from "@/domain/ledger";
-import type { Category, CurrencyCode, Transaction } from "@/domain/types";
+import type { Account, Category, CurrencyCode, Transaction } from "@/domain/types";
 import { getCurrentJakartaMonthKey } from "@/domain/dates";
 import { useApp } from "@/components/Providers";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -14,13 +14,14 @@ import { Tile } from "@/components/ui/Tile";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { PrivateMoney } from "@/components/ui/VisibilityButton";
 import { resolveCategoryVisual } from "@/components/categories/category-icons";
-import { formatDateShort } from "@/components/ui/formatters";
+import { formatDateShort, formatMonthHeading } from "@/components/ui/formatters";
 import { BalanceCards } from "@/components/dashboard/BalanceCards";
 import {
   CashFlowPanel,
   DraftReviewStrip,
   PlansPanel,
 } from "@/components/dashboard/DashboardInsights";
+import { TransactionDetailModal } from "@/components/transactions/TransactionDetailModal";
 
 interface DashboardResponse {
   summary: MonthlyReportSummary;
@@ -34,20 +35,23 @@ export default function DashboardPage() {
   const [month, setMonth] = useState(() => getCurrentJakartaMonthKey());
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [allTransactions, setAllTransactions] = useState<Transaction[]>([]);
+  const [accountsList, setAccountsList] = useState<Account[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [selectedTxId, setSelectedTxId] = useState<string | null>(null);
 
   const loadDashboard = useCallback(async (selectedMonth: string) => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [dashRes, txRes] = await Promise.all([
+      const [dashRes, txRes, accRes] = await Promise.all([
         fetch(`/api/dashboard?month=${encodeURIComponent(selectedMonth)}`, {
           cache: "no-store",
         }),
         fetch(`/api/transactions`, { cache: "no-store" }),
+        fetch(`/api/accounts?includeArchived=true`, { cache: "no-store" }),
       ]);
       if (!dashRes.ok) {
         setErrorMsg("Data belum dapat ditampilkan. Coba muat ulang ringkasan.");
@@ -57,8 +61,12 @@ export default function DashboardPage() {
       const txJson = txRes.ok
         ? ((await txRes.json()) as { transactions: Transaction[] })
         : { transactions: [] };
+      const accJson = accRes.ok
+        ? ((await accRes.json()) as { accounts: Account[] })
+        : { accounts: [] };
       setData(dashJson);
       setAllTransactions(txJson.transactions ?? []);
+      setAccountsList(accJson.accounts ?? []);
     } catch {
       setErrorMsg("Data belum dapat ditampilkan. Coba muat ulang ringkasan.");
     } finally {
@@ -69,6 +77,16 @@ export default function DashboardPage() {
   useEffect(() => {
     void loadDashboard(month);
   }, [month, loadDashboard]);
+
+  const monthOptions = useMemo(() => {
+    const keys = new Set<string>([month, getCurrentJakartaMonthKey()]);
+    for (const tx of allTransactions) {
+      if (!tx.deleted_at && tx.local_date.length >= 7) {
+        keys.add(tx.local_date.slice(0, 7));
+      }
+    }
+    return Array.from(keys).sort().reverse();
+  }, [allTransactions, month]);
 
   const confirmDraft = async (txId: string) => {
     setActionBusyId(txId);
@@ -129,7 +147,6 @@ export default function DashboardPage() {
     // Recompute book-scoped totals consistently with src/domain/ledger.ts
     let incomeMinor = 0;
     let expenseMinor = 0;
-    let transferVolumeMinor = 0;
     const catMap = new Map<string, { category_id: string | null; category_name: string; amount_minor: number; transaction_count: number; color: string }>();
     const catsById = new Map(data.categories.map((c) => [c.id, c]));
 
@@ -170,8 +187,6 @@ export default function DashboardPage() {
           entry.transaction_count += sign;
           catMap.set(key, entry);
         }
-      } else if (tx.type === "transfer") {
-        transferVolumeMinor += sign * tx.amount_minor;
       }
     }
 
@@ -179,17 +194,13 @@ export default function DashboardPage() {
       .filter((x) => x.amount_minor > 0 && x.transaction_count > 0)
       .sort((a, b) => b.amount_minor - a.amount_minor);
 
-    // Filter drafts & recent posted by active book currency
     const bookDrafts = data.drafts.filter((d) => d.currency === currency);
-    const bookRecent = data.recent_posted.filter((tx) => tx.currency === currency);
-
-    // Filter budgets & goals by active book currency (note: API defaults currency to IDR)
-    const activeCatIds = new Set(bookAccounts.map(() => true));
-    void activeCatIds;
-    const bookBudgets = s.budget_usage.filter((b) => {
-      const hasTxOrBook = currency === "IDR";
-      return hasTxOrBook && Boolean(b.budget_id);
-    });
+    const bookRecent = data.recent_posted.filter(
+      (tx) => tx.currency === currency && !tx.reverses_transaction_id
+    );
+    const bookBudgets = s.budget_usage.filter(
+      (b) => currency === "IDR" && Boolean(b.budget_id)
+    );
     const bookGoals = s.savings_progress.filter((g) => g.currency === currency);
 
     return {
@@ -197,7 +208,6 @@ export default function DashboardPage() {
       totalActiveMinor,
       incomeMinor,
       expenseMinor,
-      transferVolumeMinor,
       spendingByCategory,
       bookDrafts,
       bookRecent,
@@ -211,22 +221,44 @@ export default function DashboardPage() {
     [data?.categories]
   );
 
+  const selectedTx = selectedTxId
+    ? allTransactions.find((tx) => tx.id === selectedTxId) ?? null
+    : null;
+
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Ringkasan Keuangan"
+        title="Ringkasan"
         actions={
-          <label className="inline-flex items-center gap-2 rounded-full border bg-card px-3.5 py-2 text-sm">
-            <CalendarDays size={16} className="text-secondary" aria-hidden="true" />
-            <span className="sr-only">{t("Bulan transaksi")}</span>
-            <input
-              id="month-select"
-              type="month"
-              value={month}
-              onChange={(e) => setMonth(e.target.value)}
-              className="bg-transparent text-sm text-foreground focus:outline-none"
-            />
-          </label>
+          <>
+            <label className="quiet relative cursor-pointer gap-2 has-[:focus-visible]:outline has-[:focus-visible]:outline-primary max-sm:border-0 max-sm:bg-transparent max-sm:px-0">
+              <CalendarDays
+                size={17}
+                className="hidden text-secondary sm:block"
+                aria-hidden="true"
+              />
+              <span>{formatMonthHeading(month, language)}</span>
+              <ChevronDown size={16} aria-hidden="true" />
+              <select
+                id="month-select"
+                aria-label={t("Bulan transaksi")}
+                value={month}
+                onChange={(e) => setMonth(e.target.value)}
+                disabled={loading}
+                className="absolute inset-0 w-full cursor-pointer rounded-full opacity-0"
+              >
+                {monthOptions.map((m) => (
+                  <option key={m} value={m}>
+                    {formatMonthHeading(m, language)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Link className="cta hidden text-sm sm:flex" href="/add">
+              <Plus size={19} aria-hidden="true" />
+              <span>{t("Catat Transaksi")}</span>
+            </Link>
+          </>
         }
       />
 
@@ -263,28 +295,20 @@ export default function DashboardPage() {
             onDelete={deleteDraft}
           />
 
-          <CashFlowPanel
-            incomeMinor={bookData.incomeMinor}
-            expenseMinor={bookData.expenseMinor}
-            transferVolumeMinor={bookData.transferVolumeMinor}
-            spendingByCategory={bookData.spendingByCategory}
-            categories={data.categories}
-            bookCurrency={currency as CurrencyCode}
-          />
-
           <section
             aria-labelledby="recent-heading"
-            className="panel min-w-0 p-5 sm:p-7"
+            className="panel min-w-0 px-4 pb-2 pt-5 sm:px-7 sm:pb-3 sm:pt-7"
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="mb-2 flex items-center justify-between gap-2">
               <h2 id="recent-heading" className="text-lg font-medium">
                 {t("Transaksi Terakhir")}
               </h2>
               <Link
                 href="/transactions"
-                className="text-xs font-medium text-primary hover:underline"
+                className="pressable inline-flex items-center gap-1 text-sm text-secondary hover:text-primary"
               >
-                {t("Lihat Semua")}
+                <span>{t("Lihat Semua")}</span>
+                <ArrowRight size={15} aria-hidden="true" />
               </Link>
             </div>
 
@@ -293,8 +317,8 @@ export default function DashboardPage() {
                 {t("Belum ada transaksi pada bulan ini.")}
               </p>
             ) : (
-              <ul className="mt-4 divide-y">
-                {bookData.bookRecent.slice(0, 8).map((tx, idx) => {
+              <ul className="divide-y">
+                {bookData.bookRecent.slice(0, 6).map((tx, idx) => {
                   const cat = tx.category_id ? catsById.get(tx.category_id) : undefined;
                   const visual = resolveCategoryVisual(
                     cat?.icon,
@@ -314,48 +338,50 @@ export default function DashboardPage() {
                   return (
                     <li
                       key={tx.id}
-                      style={{ "--item-index": idx } as React.CSSProperties}
+                      style={{ "--item-index": Math.min(idx, 4) } as React.CSSProperties}
                       className="transaction-enter"
                     >
-                      <Link
-                        href={`/transactions?inspect=${encodeURIComponent(tx.id)}`}
-                        className="group flex items-center gap-3 py-3.5 hover:opacity-90"
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTxId(tx.id)}
+                        className="group flex w-full min-w-0 items-center gap-2.5 overflow-hidden py-4 text-left sm:gap-4"
                       >
-                        <Tile circle icon={visual.icon} color={visual.color} />
+                        <Tile
+                          circle
+                          icon={isReversal ? RotateCcw : visual.icon}
+                          color={
+                            isTransfer || isReversal
+                              ? "muted-foreground"
+                              : visual.color
+                          }
+                        />
                         <div className="min-w-0 flex-1">
-                          <p
-                            className={`truncate font-medium ${
-                              isVoided ? "line-through text-secondary" : ""
-                            }`}
-                          >
+                          <p className="truncate font-medium group-hover:text-primary">
                             {tx.description ||
                               tx.merchant ||
                               cat?.name ||
                               tx.category_name_snapshot ||
                               tx.type}
                           </p>
-                          <p className="truncate text-xs text-secondary">
-                            {formatDateShort(tx.local_date, language)} ·{" "}
-                            {isTransfer
-                              ? t("Transfer")
-                              : t(cat?.name ?? tx.category_name_snapshot ?? "Lainnya")}
+                          <p className="mt-0.5 truncate whitespace-nowrap text-sm text-secondary">
+                            {formatDateShort(tx.local_date, language)}
                           </p>
                         </div>
-                        <div className="shrink-0 space-y-1 text-right">
+                        <div className="min-w-0 max-w-[42%] shrink-0 space-y-1 text-right text-sm sm:text-base">
                           <PrivateMoney
                             minor={isTransfer ? tx.amount_minor : signedMinor}
                             currency={tx.currency}
-                            signed={!isTransfer && !isVoided}
+                            signed={!isTransfer}
                             className={
-                              isVoided || isTransfer
-                                ? "text-secondary"
+                              isVoided || isTransfer || isReversal
+                                ? "text-foreground"
                                 : tx.type === "income"
                                   ? "text-income"
-                                  : ""
+                                  : "text-expense"
                             }
                           />
                           {(isVoided || isReversal || isTransfer) && (
-                            <div className="flex justify-end gap-1">
+                            <div className="flex flex-wrap justify-end gap-1">
                               {isVoided && <StatusChip status="voided" />}
                               {isReversal && <StatusChip status="reversal" />}
                               {isTransfer && !isVoided && !isReversal && (
@@ -364,18 +390,20 @@ export default function DashboardPage() {
                             </div>
                           )}
                         </div>
-                        <ChevronRight
-                          size={17}
-                          aria-hidden="true"
-                          className="hidden text-secondary opacity-60 group-hover:opacity-100 sm:block"
-                        />
-                      </Link>
+                      </button>
                     </li>
                   );
                 })}
               </ul>
             )}
           </section>
+
+          <CashFlowPanel
+            incomeMinor={bookData.incomeMinor}
+            expenseMinor={bookData.expenseMinor}
+            spendingByCategory={bookData.spendingByCategory}
+            bookCurrency={currency as CurrencyCode}
+          />
 
           <PlansPanel
             budgets={bookData.bookBudgets}
@@ -384,6 +412,22 @@ export default function DashboardPage() {
           />
         </>
       ) : null}
+
+      {selectedTx && (
+        <TransactionDetailModal
+          key={selectedTx.id}
+          tx={selectedTx}
+          allTransactions={allTransactions}
+          accounts={accountsList}
+          categories={data?.categories ?? []}
+          onSelectTransaction={(id) => setSelectedTxId(id)}
+          onMutated={async (message) => {
+            setFeedback(message);
+            await loadDashboard(month);
+          }}
+          onClose={() => setSelectedTxId(null)}
+        />
+      )}
     </div>
   );
 }

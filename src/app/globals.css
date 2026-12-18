@@ -271,6 +271,18 @@
   dialog.panel.modal-exit[open] {
     animation: modal-exit 180ms cubic-bezier(0.4, 0, 0.2, 1) both;
   }
+  dialog.catat-sheet[open] {
+    animation: catat-sheet-enter 180ms ease-out both;
+  }
+  dialog.catat-sheet[open]::backdrop {
+    animation: catat-backdrop-enter 180ms ease-out both;
+  }
+  dialog.catat-sheet.modal-exit[open] {
+    animation: catat-sheet-exit 160ms ease-in both;
+  }
+  dialog.catat-sheet.modal-exit[open]::backdrop {
+    animation: catat-backdrop-exit 160ms ease-in both;
+  }
 }
 
 @keyframes page-enter {
@@ -311,6 +323,42 @@
   to {
     opacity: 0;
     transform: translateY(7px) scale(0.985);
+  }
+}
+@keyframes catat-sheet-enter {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes catat-sheet-exit {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@keyframes catat-backdrop-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes catat-backdrop-exit {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
   }
 }
 @keyframes skeleton-sweep {
@@ -449,6 +497,15 @@ dialog,
 .touch-target {
   min-height: 44px;
   min-width: 44px;
+}
+@media (max-width: 1023px) {
+  dialog.catat-sheet {
+    margin: auto auto 0;
+    width: 100%;
+    max-width: 28rem;
+    border-radius: 24px 24px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
 }
 @media (max-width: 767px) {
   dialog.sheet {
