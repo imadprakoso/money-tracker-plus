@@ -3,6 +3,7 @@ import { requireSessionUser } from "@/lib/auth";
 import { AiUnavailableError, ConfigurationError } from "@/lib/config";
 import { getRepository } from "@/lib/data";
 import { getAiProviderForUser } from "@/lib/ai";
+import { enforceServerRateLimit } from "@/lib/rate-limit/server";
 import { validateReceiptFile } from "@/lib/security";
 import { toLocalDate } from "@/domain/dates";
 import type { ReceiptRetentionPolicy } from "@/domain/types";
@@ -25,14 +26,13 @@ export async function POST(req: NextRequest) {
     throw err;
   }
 
-  const allowed = await repo.checkAndIncrementRateLimit(
+  const rateLimitRes = await enforceServerRateLimit(
     `receipt-up:${auth.user.id}`,
     20,
-    60
+    60,
+    "Terlalu banyak upload struk."
   );
-  if (!allowed) {
-    return NextResponse.json({ error: "Terlalu banyak upload struk." }, { status: 429 });
-  }
+  if (rateLimitRes) return rateLimitRes;
 
   const form = await req.formData().catch(() => null);
   if (!form) {
