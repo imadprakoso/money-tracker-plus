@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
   const repo = await getRepository();
   let ai;
   try {
-    ai = await getAiProviderForUser(auth.user.id, repo);
+    ai = await getAiProviderForUser(auth.user.id);
   } catch (err) {
     if (err instanceof AiUnavailableError || err instanceof ConfigurationError) {
       return NextResponse.json(

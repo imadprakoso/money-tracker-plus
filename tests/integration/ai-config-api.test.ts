@@ -24,6 +24,7 @@ vi.mock("next/headers", () => ({
 }));
 
 import { resetLocalRepositoryCacheForTest } from "@/lib/data";
+import { getAiConfigStore } from "@/lib/ai/config-store";
 import { LocalLedgerRepository } from "@/lib/data/local-repository";
 import { LOCAL_SESSION_COOKIE } from "@/lib/auth";
 import { signSessionToken } from "@/lib/security";
@@ -230,7 +231,7 @@ describe("AI Config API, Security Headers, Cross-User Isolation & DeepSeek Hones
       })
     );
     expect(badPut.status).toBe(422);
-    expect(await repo.getAiProviderConfig(userA.id)).toBeNull();
+    expect(await getAiConfigStore().getForOwner(userA.id)).toBeNull();
 
     // Rate limit on /api/ai/config/test (limit 12 / 60s)
     for (let i = 0; i < 12; i++) {

@@ -28,12 +28,8 @@ import {
   validateSavingsGoalTransition,
 } from "@/domain/ledger";
 import { assertIntegerMinor } from "@/domain/money";
-import { ConfigurationError } from "@/lib/config";
-import { getSupabaseSecretKey } from "@/lib/supabase/env";
-import { createSupabaseServiceClient } from "@/lib/supabase/server";
 import { MAX_SIGNED_URL_TTL_SECONDS } from "@/lib/security";
 import type {
-  AiProviderConfigRecord,
   CreateAccountInput,
   CreateCategoryInput,
   CreateTransactionInput,
@@ -42,7 +38,6 @@ import type {
   UpdateAccountInput,
   UpdateCategoryInput,
   UpdateTransactionInput,
-  UpsertAiProviderConfigInput,
 } from "./types";
 
 function toSafeInt(val: unknown, label = "bigint"): number {
@@ -1453,35 +1448,15 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       .eq("id", tokenId);
   }
 
-  private getOptionalServiceClient(): SupabaseClient | null {
-    if (this.adminClient) return this.adminClient;
-    if (!getSupabaseSecretKey()) return null;
-    try {
-      return createSupabaseServiceClient();
-    } catch {
-      return null;
-    }
-  }
-
-  private isMissingAiConfigTableError(error: { code?: string; message?: string } | null): boolean {
-    if (!error) return false;
-    return (
-      error.code === "42P01" ||
-      error.code === "PGRST205" ||
-      Boolean(error.message && error.message.includes("ai_provider_configs"))
-    );
-  }
-
   async checkAndIncrementRateLimit(
     bucketKey: string,
     limit: number,
     windowSeconds: number
   ): Promise<boolean> {
-    const svc = this.getOptionalServiceClient();
-    if (!svc) {
+    if (!this.adminClient) {
       throw new Error("Service client required for rate limiting");
     }
-    const { data, error } = await svc.rpc("check_and_increment_rate_limit", {
+    const { data, error } = await this.adminClient.rpc("check_and_increment_rate_limit", {
       p_bucket_key: bucketKey,
       p_limit: limit,
       p_window_seconds: windowSeconds,
@@ -1503,162 +1478,5 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     if (filters?.entityId) q = q.eq("entity_id", filters.entityId);
     const { data } = await q.order("created_at", { ascending: false }).limit(limit);
     return (data ?? []) as AuditLog[];
-  }
-
-  async getAiProviderConfig(ownerId: string): Promise<AiProviderConfigRecord | null> {
-    const svc = this.getOptionalServiceClient();
-    if (!svc) return null;
-    const { data, error } = await svc
-      .from("ai_provider_configs")
-      .select("*")
-      .eq("owner_id", ownerId)
-      .maybeSingle();
-    if (error) {
-      if (this.isMissingAiConfigTableError(error)) {
-        return null;
-      }
-      throw new Error(error.message);
-    }
-    return (data as AiProviderConfigRecord | null) ?? null;
-  }
-
-  async upsertAiProviderConfig(
-    ownerId: string,
-    input: UpsertAiProviderConfigInput
-  ): Promise<AiProviderConfigRecord> {
-    const svc = this.getOptionalServiceClient();
-    if (!svc) {
-      throw new ConfigurationError(
-        "Penyimpanan konfigurasi AI memerlukan kunci layanan server.",
-        "AI_CONFIG_STORAGE_UNAVAILABLE"
-      );
-    }
-    const { data, error } = await svc
-      .from("ai_provider_configs")
-      .upsert(
-        {
-          owner_id: ownerId,
-          provider: input.provider,
-          model: input.model,
-          encrypted_api_key: input.encrypted_api_key,
-          key_iv: input.key_iv,
-          key_auth_tag: input.key_auth_tag,
-          key_version: input.key_version,
-          key_hint: input.key_hint,
-          status: input.status,
-          last_tested_at: input.last_tested_at,
-          last_error_code: input.last_error_code,
-        },
-        { onConflict: "owner_id" }
-      )
-      .select("*")
-      .single();
-
-    if (error) {
-      if (this.isMissingAiConfigTableError(error)) {
-        throw new ConfigurationError(
-          "Penyimpanan konfigurasi AI belum aktif di database. Jalankan migrasi 202612170001 terlebih dahulu.",
-          "AI_CONFIG_STORAGE_UNAVAILABLE"
-        );
-      }
-      throw new Error(error.message);
-    }
-    return data as AiProviderConfigRecord;
-  }
-
-  async updateAiProviderTestStatus(
-    ownerId: string,
-    patch: {
-      status: "verified" | "invalid";
-      last_tested_at: string;
-      last_error_code: string | null;
-    }
-  ): Promise<AiProviderConfigRecord | null> {
-    const svc = this.getOptionalServiceClient();
-    if (!svc) {
-      throw new ConfigurationError(
-        "Penyimpanan konfigurasi AI memerlukan kunci layanan server.",
-        "AI_CONFIG_STORAGE_UNAVAILABLE"
-      );
-    }
-    const { data, error } = await svc
-      .from("ai_provider_configs")
-      .update({
-        status: patch.status,
-        last_tested_at: patch.last_tested_at,
-        last_error_code: patch.last_error_code,
-      })
-      .eq("owner_id", ownerId)
-      .select("*")
-      .maybeSingle();
-
-    if (error) {
-      if (this.isMissingAiConfigTableError(error)) {
-        throw new ConfigurationError(
-          "Penyimpanan konfigurasi AI belum aktif di database. Jalankan migrasi 202612170001 terlebih dahulu.",
-          "AI_CONFIG_STORAGE_UNAVAILABLE"
-        );
-      }
-      throw new Error(error.message);
-    }
-    return (data as AiProviderConfigRecord | null) ?? null;
-  }
-
-  async deleteAiProviderConfig(ownerId: string): Promise<boolean> {
-    const svc = this.getOptionalServiceClient();
-    if (!svc) {
-      throw new ConfigurationError(
-        "Penyimpanan konfigurasi AI memerlukan kunci layanan server.",
-        "AI_CONFIG_STORAGE_UNAVAILABLE"
-      );
-    }
-    const { data, error } = await svc
-      .from("ai_provider_configs")
-      .delete()
-      .eq("owner_id", ownerId)
-      .select("id")
-      .maybeSingle();
-
-    if (error) {
-      if (this.isMissingAiConfigTableError(error)) {
-        throw new ConfigurationError(
-          "Penyimpanan konfigurasi AI belum aktif di database. Jalankan migrasi 202612170001 terlebih dahulu.",
-          "AI_CONFIG_STORAGE_UNAVAILABLE"
-        );
-      }
-      throw new Error(error.message);
-    }
-    return Boolean(data);
-  }
-
-  async logAiConfigAudit(
-    ownerId: string,
-    params: {
-      entityId: string;
-      action: "create" | "edit" | "delete" | "rotate";
-      event: string;
-      provider: UpsertAiProviderConfigInput["provider"];
-      model: string;
-      key_hint: string | null;
-      status: string;
-    },
-    actor?: string
-  ): Promise<void> {
-    const svc = this.getOptionalServiceClient();
-    if (!svc) return;
-    await svc.from("audit_logs").insert({
-      owner_id: ownerId,
-      entity_type: "ai_provider_config",
-      entity_id: params.entityId,
-      action: params.action,
-      actor: actor || ownerId,
-      metadata: {
-        event: params.event,
-        provider: params.provider,
-        model: params.model,
-        key_hint: params.key_hint,
-        status: params.status,
-      },
-    });
   }
 }

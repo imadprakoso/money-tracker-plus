@@ -21,39 +21,17 @@ import type {
   TransactionStatus,
   TransactionType,
 } from "@/domain/types";
-import type { AiProviderId } from "@/lib/ai/registry";
+import type {
+  AiConfigStatus,
+  AiProviderConfigRecord,
+  UpsertAiProviderConfigInput,
+} from "@/lib/ai/config-store";
 
-export type AiConfigStatus = "configured" | "verified" | "invalid" | "disabled";
-
-export interface AiProviderConfigRecord {
-  id: string;
-  owner_id: string;
-  provider: AiProviderId;
-  model: string;
-  encrypted_api_key: string;
-  key_iv: string;
-  key_auth_tag: string;
-  key_version: number;
-  key_hint: string;
-  status: AiConfigStatus;
-  last_tested_at: string | null;
-  last_error_code: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface UpsertAiProviderConfigInput {
-  provider: AiProviderId;
-  model: string;
-  encrypted_api_key: string;
-  key_iv: string;
-  key_auth_tag: string;
-  key_version: number;
-  key_hint: string;
-  status: AiConfigStatus;
-  last_tested_at: string | null;
-  last_error_code: string | null;
-}
+export type {
+  AiConfigStatus,
+  AiProviderConfigRecord,
+  UpsertAiProviderConfigInput,
+};
 
 export interface ReceiptWithLink extends ReceiptUpload {
   linked_transaction_id: string | null;
@@ -341,35 +319,4 @@ export interface LedgerRepository {
     limit?: number,
     filters?: { entityType?: string; entityId?: string }
   ): Promise<AuditLog[]>;
-
-  // Per-user encrypted AI provider config
-  getAiProviderConfig(ownerId: string): Promise<AiProviderConfigRecord | null>;
-  upsertAiProviderConfig(
-    ownerId: string,
-    input: UpsertAiProviderConfigInput,
-    actor?: string
-  ): Promise<AiProviderConfigRecord>;
-  updateAiProviderTestStatus(
-    ownerId: string,
-    patch: {
-      status: "verified" | "invalid";
-      last_tested_at: string;
-      last_error_code: string | null;
-    },
-    actor?: string
-  ): Promise<AiProviderConfigRecord | null>;
-  deleteAiProviderConfig(ownerId: string, actor?: string): Promise<boolean>;
-  logAiConfigAudit(
-    ownerId: string,
-    params: {
-      entityId: string;
-      action: "create" | "edit" | "delete" | "rotate";
-      event: string;
-      provider: AiProviderId;
-      model: string;
-      key_hint: string | null;
-      status: string;
-    },
-    actor?: string
-  ): Promise<void>;
 }

@@ -117,6 +117,7 @@ export function Navigation() {
   const catatTriggerRef = useRef<HTMLButtonElement>(null);
   const manualOptionRef = useRef<HTMLButtonElement>(null);
   const sheetTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const restoreFocusOnCloseRef = useRef(true);
 
   const tabParam = searchParams.get("tab");
   const current =
@@ -124,13 +125,15 @@ export function Navigation() {
 
   const dismissAddSheet = useCallback((restoreFocus = true) => {
     if (addSheetClosing) return;
+    restoreFocusOnCloseRef.current = restoreFocus;
     const finish = () => {
+      if (addSheetRef.current?.open) {
+        addSheetRef.current.close();
+      }
       setAddSheetOpen(false);
       setAddSheetClosing(false);
       if (restoreFocus && catatTriggerRef.current?.isConnected) {
-        requestAnimationFrame(() => {
-          catatTriggerRef.current?.focus({ preventScroll: true });
-        });
+        catatTriggerRef.current.focus({ preventScroll: true });
       }
     };
     if (
@@ -146,7 +149,9 @@ export function Navigation() {
 
   useEffect(() => {
     const el = addSheetRef.current;
+    const triggerEl = catatTriggerRef.current;
     if (!addSheetOpen || !el) return;
+    restoreFocusOnCloseRef.current = true;
     if (!el.open) {
       el.showModal();
     }
@@ -154,11 +159,18 @@ export function Navigation() {
     return () => {
       if (sheetTimerRef.current) clearTimeout(sheetTimerRef.current);
       if (el.open) el.close();
+      if (restoreFocusOnCloseRef.current && triggerEl?.isConnected) {
+        triggerEl.focus({ preventScroll: true });
+      }
     };
   }, [addSheetOpen]);
 
   function navigateFromSheet(href: string) {
+    restoreFocusOnCloseRef.current = false;
     if (sheetTimerRef.current) clearTimeout(sheetTimerRef.current);
+    if (addSheetRef.current?.open) {
+      addSheetRef.current.close();
+    }
     setAddSheetClosing(false);
     setAddSheetOpen(false);
     router.push(href);

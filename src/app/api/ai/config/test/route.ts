@@ -2,19 +2,21 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireSessionUser } from "@/lib/auth";
 import { ConfigurationError } from "@/lib/config";
-import { getRepository } from "@/lib/data";
 import { instantiateAiProvider } from "@/lib/ai";
+import { getAiConfigStore } from "@/lib/ai/config-store";
 import { decryptAiSecret } from "@/lib/ai/crypto";
 import { isAllowedModel, isAllowedProvider } from "@/lib/ai/registry";
 import { applyNoStoreHeaders, noStoreJson, verifySameOrigin } from "@/lib/http";
 
 const MAX_TEST_BODY_BYTES = 8 * 1024;
 
-const TestAiConfigSchema = z.object({
-  provider: z.enum(["gemini", "deepseek"]),
-  model: z.string().trim().min(1).max(80),
-  api_key: z.string().trim().min(8).max(512).optional(),
-});
+const TestAiConfigSchema = z
+  .object({
+    provider: z.enum(["gemini", "deepseek"]),
+    model: z.string().trim().min(1).max(80),
+    api_key: z.string().trim().min(8).max(512).optional(),
+  })
+  .strict();
 
 function getClientIp(req: NextRequest): string {
   const fwd = req.headers.get("x-forwarded-for");
@@ -73,11 +75,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const repo = await getRepository();
+  const aiStore = getAiConfigStore();
   try {
     const [userAllowed, ipAllowed] = await Promise.all([
-      repo.checkAndIncrementRateLimit(`ai-cfg-test:${auth.user.id}`, 12, 60),
-      repo.checkAndIncrementRateLimit(`ai-cfg-test-ip:${getClientIp(req)}`, 24, 60),
+      aiStore.checkRateLimit(`ai-cfg-test:${auth.user.id}`, 12, 60),
+      aiStore.checkRateLimit(`ai-cfg-test-ip:${getClientIp(req)}`, 24, 60),
     ]);
     if (!userAllowed || !ipAllowed) {
       return noStoreJson(
@@ -92,7 +94,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const existing = await repo.getAiProviderConfig(auth.user.id);
+    const existing = await aiStore.getForOwner(auth.user.id);
     const testingStoredConfig = !providedKey;
 
     let keyToTest: string;
@@ -123,17 +125,13 @@ export async function POST(req: NextRequest) {
     const testedAt = new Date().toISOString();
 
     if (testingStoredConfig && existing) {
-      await repo.updateAiProviderTestStatus(
-        auth.user.id,
-        {
-          status: result.ok ? "verified" : "invalid",
-          last_tested_at: testedAt,
-          last_error_code: result.error_code ?? null,
-        },
-        auth.user.id
-      );
+      await aiStore.updateTestStatusForOwner(auth.user.id, {
+        status: result.ok ? "verified" : "invalid",
+        last_tested_at: testedAt,
+        last_error_code: result.error_code ?? null,
+      });
 
-      await repo.logAiConfigAudit(
+      await aiStore.logAuditForOwner(
         auth.user.id,
         {
           entityId: existing.id,

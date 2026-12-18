@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -46,6 +46,8 @@ export default function TransactionsPage() {
   );
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const requestGenRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const buildApiQuery = useCallback(() => {
     const p = new URLSearchParams();
@@ -57,34 +59,62 @@ export default function TransactionsPage() {
   }, [accountFilter, categoryFilter, startDate, endDate]);
 
   const loadData = useCallback(async () => {
+    const reqId = ++requestGenRef.current;
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     setLoading(true);
     setErr(null);
     try {
       const qs = buildApiQuery();
+      const fetchOpts: RequestInit = {
+        cache: "no-store",
+        signal: controller.signal,
+      };
       const [txRes, accRes, catRes] = await Promise.all([
-        fetch(`/api/transactions${qs ? `?${qs}` : ""}`, {
-          cache: "no-store",
-        }).then((r) => r.json()),
-        fetch("/api/accounts?includeArchived=true", {
-          cache: "no-store",
-        }).then((r) => r.json()),
-        fetch("/api/categories?includeArchived=true", {
-          cache: "no-store",
-        }).then((r) => r.json()),
+        fetch(`/api/transactions${qs ? `?${qs}` : ""}`, fetchOpts).then(async (r) => {
+          if (!r.ok) throw new Error("tx_fetch_failed");
+          return r.json();
+        }),
+        fetch("/api/accounts?includeArchived=true", fetchOpts).then(async (r) => {
+          if (!r.ok) throw new Error("acc_fetch_failed");
+          return r.json();
+        }),
+        fetch("/api/categories?includeArchived=true", fetchOpts).then(async (r) => {
+          if (!r.ok) throw new Error("cat_fetch_failed");
+          return r.json();
+        }),
       ]);
+      if (reqId !== requestGenRef.current || controller.signal.aborted) {
+        return;
+      }
       setTransactions(txRes.transactions ?? []);
       setAccounts(accRes.accounts ?? []);
       setCategories(catRes.categories ?? []);
       setPageIndex(1);
-    } catch {
+    } catch (error) {
+      if (
+        (error instanceof DOMException && error.name === "AbortError") ||
+        controller.signal.aborted ||
+        reqId !== requestGenRef.current
+      ) {
+        return;
+      }
       setErr("Gagal memuat daftar transaksi.");
     } finally {
-      setLoading(false);
+      if (reqId === requestGenRef.current) {
+        setLoading(false);
+      }
     }
   }, [buildApiQuery]);
 
   useEffect(() => {
     void loadData();
+    return () => {
+      requestGenRef.current += 1;
+      abortControllerRef.current?.abort();
+    };
   }, [loadData]);
 
   const badDateRange = Boolean(startDate && endDate && startDate > endDate);

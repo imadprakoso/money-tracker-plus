@@ -11,7 +11,7 @@ export async function GET() {
     const user = await getSessionUser();
     const repo = await getRepository();
     if (!user) {
-      const unauthAi = await getAiConfigStatusForUser(null, repo);
+      const unauthAi = await getAiConfigStatusForUser(null);
       return noStoreJson({
         authenticated: false,
         mode: repo.mode,
@@ -29,7 +29,7 @@ export async function GET() {
     }
     const [profile, ai] = await Promise.all([
       repo.getProfile(user.id),
-      getAiConfigStatusForUser(user.id, repo),
+      getAiConfigStatusForUser(user.id),
     ]);
     return noStoreJson({
       authenticated: true,

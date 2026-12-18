@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS public.ai_provider_configs (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+DROP TRIGGER IF EXISTS trg_ai_provider_configs_updated_at
+  ON public.ai_provider_configs;
+
 CREATE TRIGGER trg_ai_provider_configs_updated_at
   BEFORE UPDATE ON public.ai_provider_configs
   FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
@@ -28,4 +31,4 @@ ALTER TABLE public.ai_provider_configs FORCE ROW LEVEL SECURITY;
 
 -- Zero direct client access to encrypted_api_key / key_iv / key_auth_tag;
 -- all reads/writes pass exclusively through authenticated server routes using service role after requireSessionUser().
-REVOKE ALL ON TABLE public.ai_provider_configs FROM anon, authenticated;
+REVOKE ALL ON TABLE public.ai_provider_configs FROM PUBLIC, anon, authenticated;

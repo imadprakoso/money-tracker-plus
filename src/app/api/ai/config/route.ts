@@ -2,11 +2,11 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireSessionUser } from "@/lib/auth";
 import { ConfigurationError } from "@/lib/config";
-import { getRepository } from "@/lib/data";
 import {
   getAiConfigStatusForUser,
   instantiateAiProvider,
 } from "@/lib/ai";
+import { getAiConfigStore } from "@/lib/ai/config-store";
 import {
   decryptAiSecret,
   encryptAiSecret,
@@ -22,11 +22,13 @@ import { applyNoStoreHeaders, noStoreJson, verifySameOrigin } from "@/lib/http";
 
 const MAX_CONFIG_BODY_BYTES = 8 * 1024;
 
-const UpsertAiConfigSchema = z.object({
-  provider: z.enum(["gemini", "deepseek"]),
-  model: z.string().trim().min(1).max(80),
-  api_key: z.string().trim().min(8).max(512).optional(),
-});
+const UpsertAiConfigSchema = z
+  .object({
+    provider: z.enum(["gemini", "deepseek"]),
+    model: z.string().trim().min(1).max(80),
+    api_key: z.string().trim().min(8).max(512).optional(),
+  })
+  .strict();
 
 async function readBoundedJson(req: NextRequest): Promise<{ ok: true; data: unknown } | { ok: false; status: number; error: string }> {
   const contentLength = Number(req.headers.get("content-length") ?? 0);
@@ -54,12 +56,26 @@ export async function GET() {
   const auth = await requireSessionUser();
   if ("response" in auth) return applyNoStoreHeaders(auth.response);
 
-  const repo = await getRepository();
-  const config = await getAiConfigStatusForUser(auth.user.id, repo);
-  return noStoreJson({
-    config,
-    providers: getPublicProviderRegistry(),
-  });
+  try {
+    const config = await getAiConfigStatusForUser(auth.user.id, {
+      failClosedOnStorageUnavailable: true,
+    });
+    return noStoreJson({
+      config,
+      providers: getPublicProviderRegistry(),
+    });
+  } catch (err) {
+    if (err instanceof ConfigurationError) {
+      return noStoreJson(
+        { code: err.code, error: err.message },
+        { status: err.statusCode }
+      );
+    }
+    return noStoreJson(
+      { code: "config_unavailable", error: "Gagal membaca konfigurasi AI." },
+      { status: 503 }
+    );
+  }
 }
 
 export async function PUT(req: NextRequest) {
@@ -101,9 +117,9 @@ export async function PUT(req: NextRequest) {
     );
   }
 
-  const repo = await getRepository();
+  const aiStore = getAiConfigStore();
   try {
-    const allowed = await repo.checkAndIncrementRateLimit(
+    const allowed = await aiStore.checkRateLimit(
       `ai-cfg-write:${auth.user.id}`,
       15,
       60
@@ -118,7 +134,7 @@ export async function PUT(req: NextRequest) {
     // Fail closed if server encryption key is missing or invalid in production
     getAiEncryptionKey();
 
-    const existing = await repo.getAiProviderConfig(auth.user.id);
+    const existing = await aiStore.getForOwner(auth.user.id);
 
     let plainKey: string;
     let encryptedPayload: {
@@ -172,21 +188,17 @@ export async function PUT(req: NextRequest) {
       );
     }
 
-    const saved = await repo.upsertAiProviderConfig(
-      auth.user.id,
-      {
-        provider,
-        model,
-        ...encryptedPayload,
-        key_hint: keyHint,
-        status: "verified",
-        last_tested_at: testedAt,
-        last_error_code: null,
-      },
-      auth.user.id
-    );
+    const saved = await aiStore.upsertForOwner(auth.user.id, {
+      provider,
+      model,
+      ...encryptedPayload,
+      key_hint: keyHint,
+      status: "verified",
+      last_tested_at: testedAt,
+      last_error_code: null,
+    });
 
-    await repo.logAiConfigAudit(
+    await aiStore.logAuditForOwner(
       auth.user.id,
       {
         entityId: saved.id,
@@ -200,7 +212,9 @@ export async function PUT(req: NextRequest) {
       auth.user.id
     );
 
-    const config = await getAiConfigStatusForUser(auth.user.id, repo);
+    const config = await getAiConfigStatusForUser(auth.user.id, {
+      failClosedOnStorageUnavailable: true,
+    });
     return noStoreJson({
       config,
       test_result: testResult,
@@ -230,13 +244,13 @@ export async function DELETE(req: NextRequest) {
     );
   }
 
-  const repo = await getRepository();
+  const aiStore = getAiConfigStore();
   try {
-    const existing = await repo.getAiProviderConfig(auth.user.id);
-    const deleted = await repo.deleteAiProviderConfig(auth.user.id, auth.user.id);
+    const existing = await aiStore.getForOwner(auth.user.id);
+    const deleted = await aiStore.deleteForOwner(auth.user.id);
 
     if (deleted && existing && isAllowedProvider(existing.provider)) {
-      await repo.logAiConfigAudit(
+      await aiStore.logAuditForOwner(
         auth.user.id,
         {
           entityId: existing.id,
@@ -251,7 +265,9 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    const config = await getAiConfigStatusForUser(auth.user.id, repo);
+    const config = await getAiConfigStatusForUser(auth.user.id, {
+      failClosedOnStorageUnavailable: true,
+    });
     return noStoreJson({ deleted, config });
   } catch (err) {
     if (err instanceof ConfigurationError) {

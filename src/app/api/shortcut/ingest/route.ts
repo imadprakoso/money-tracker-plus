@@ -206,7 +206,7 @@ export async function POST(req: NextRequest) {
 
     let ai;
     try {
-      ai = await getAiProviderForUser(ownerId, repo);
+      ai = await getAiProviderForUser(ownerId);
     } catch (err) {
       if (err instanceof AiUnavailableError) {
         return NextResponse.json(
@@ -261,7 +261,7 @@ export async function POST(req: NextRequest) {
   if (text && !parsedAmount) {
     let ai;
     try {
-      ai = await getAiProviderForUser(ownerId, repo);
+      ai = await getAiProviderForUser(ownerId);
     } catch (err) {
       if (err instanceof AiUnavailableError) {
         return NextResponse.json(

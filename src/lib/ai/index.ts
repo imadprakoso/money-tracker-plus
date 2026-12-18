@@ -1,6 +1,14 @@
-import { AiUnavailableError, isProduction, resolveAiProviderMode } from "@/lib/config";
-import { getRepository } from "@/lib/data";
-import type { AiConfigStatus, LedgerRepository } from "@/lib/data/types";
+import {
+  AiUnavailableError,
+  ConfigurationError,
+  isProduction,
+  resolveAiProviderMode,
+} from "@/lib/config";
+import {
+  getAiConfigStore,
+  type AiConfigStatus,
+  type AiProviderConfigRecord,
+} from "./config-store";
 import { decryptAiSecret, isAiEncryptionConfigured } from "./crypto";
 import { DeepSeekAiProvider } from "./deepseek-provider";
 import { GeminiAiProvider } from "./gemini-provider";
@@ -55,7 +63,7 @@ export function getAiProvider(): AiExtractionProvider {
 
 export async function getAiConfigStatusForUser(
   ownerId: string | null,
-  repoOverride?: LedgerRepository
+  opts?: { failClosedOnStorageUnavailable?: boolean }
 ): Promise<SanitizedAiConfigStatus> {
   const encryptionReady = isAiEncryptionConfigured();
 
@@ -77,8 +85,16 @@ export async function getAiConfigStatusForUser(
     };
   }
 
-  const repo = repoOverride ?? (await getRepository());
-  const userConfig = await repo.getAiProviderConfig(ownerId);
+  let userConfig: AiProviderConfigRecord | null = null;
+  try {
+    userConfig = await getAiConfigStore().getForOwner(ownerId);
+  } catch (err) {
+    if (err instanceof ConfigurationError && !opts?.failClosedOnStorageUnavailable) {
+      userConfig = null;
+    } else {
+      throw err;
+    }
+  }
 
   if (userConfig && userConfig.status !== "disabled" && isAllowedProvider(userConfig.provider)) {
     const def = getProviderDefinition(userConfig.provider);
@@ -160,11 +176,18 @@ export async function getAiConfigStatusForUser(
 }
 
 export async function getAiProviderForUser(
-  ownerId: string,
-  repoOverride?: LedgerRepository
+  ownerId: string
 ): Promise<AiExtractionProvider> {
-  const repo = repoOverride ?? (await getRepository());
-  const userConfig = await repo.getAiProviderConfig(ownerId);
+  let userConfig: AiProviderConfigRecord | null = null;
+  try {
+    userConfig = await getAiConfigStore().getForOwner(ownerId);
+  } catch (err) {
+    if (err instanceof ConfigurationError) {
+      userConfig = null;
+    } else {
+      throw err;
+    }
+  }
 
   if (userConfig && userConfig.status !== "disabled") {
     if (!isAllowedProvider(userConfig.provider) || !isAllowedModel(userConfig.provider, userConfig.model)) {
