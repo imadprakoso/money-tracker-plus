@@ -17,7 +17,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Modal } from "@/components/ui/Modal";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { Tile } from "@/components/ui/Tile";
-import { resolveCategoryVisual } from "@/components/categories/category-icons";
+import { resolveCategoryVisual, resolveTargetVisual } from "@/components/categories/category-icons";
 import { PrivateMoney, VisibilityButton } from "@/components/ui/VisibilityButton";
 import { FeedbackPanel } from "@/components/ui/Feedback";
 import { formatDateShort, formatDecimal } from "@/components/ui/formatters";
@@ -946,10 +946,22 @@ export default function ReportsPage() {
                       100,
                       Math.round((g.current_saved_minor / g.target_amount_minor) * 100)
                     );
+                    const visual = resolveTargetVisual(g.icon, g.color);
+                    const GoalIcon = visual.icon;
                     return (
-                      <div key={g.id} className="space-y-2 text-sm">
+                      <div key={g.id} data-goal-id={g.id} className="space-y-2 text-sm">
                         <div className="flex flex-wrap justify-between gap-1">
-                          <span className="break-words font-medium">{g.name}</span>
+                          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
+                            <span
+                              data-color={visual.color}
+                              style={{ color: `var(--${visual.color})` }}
+                              className="inline-flex shrink-0 items-center"
+                              aria-hidden="true"
+                            >
+                              <GoalIcon size={16} />
+                            </span>
+                            <span className="min-w-0 break-words">{g.name}</span>
+                          </span>
                           <span className="tabular-nums">
                             {hidden ? "—" : `${pct}%`}
                           </span>

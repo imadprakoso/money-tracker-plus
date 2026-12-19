@@ -1,3 +1,5 @@
+import type { CanonicalIconId, PaletteColor } from "@/lib/visual-catalog";
+
 export type CurrencyCode = "IDR" | "USD" | "SGD" | "JPY";
 
 export type AccountType =
@@ -160,6 +162,8 @@ export interface SavingsGoal {
   current_saved_minor: number;
   target_date: string | null;
   currency: CurrencyCode;
+  icon?: CanonicalIconId | string | null;
+  color?: PaletteColor | null;
   status?: SavingsGoalStatus;
   completed_at?: string | null;
   cancelled_at?: string | null;

@@ -37,14 +37,32 @@ import {
 } from "lucide-react";
 import type { AccountType } from "@/domain/types";
 import {
+  CANONICAL_ICON_IDS,
   CANONICAL_PALETTE_COLORS,
+  DEFAULT_TARGET_COLOR,
+  DEFAULT_TARGET_ICON,
+  isCanonicalIconId,
   isCanonicalPaletteColor,
+  type CanonicalIconId,
   type PaletteColor,
-} from "@/lib/category-palette";
+} from "@/lib/visual-catalog";
 
-export { CANONICAL_PALETTE_COLORS, isCanonicalPaletteColor, type PaletteColor };
+export {
+  CANONICAL_ICON_IDS,
+  CANONICAL_PALETTE_COLORS,
+  DEFAULT_TARGET_COLOR,
+  DEFAULT_TARGET_ICON,
+  isCanonicalIconId,
+  isCanonicalPaletteColor,
+  type CanonicalIconId,
+  type PaletteColor,
+};
 
-export const CATEGORY_ICON_MAP: Record<string, { icon: LucideIcon; defaultColor: PaletteColor; labelId: string }> = {
+export const CATEGORY_ICON_MAP: Record<
+  CanonicalIconId,
+  { icon: LucideIcon; defaultColor: PaletteColor; labelId: string }
+> = {
+  Tabungan: { icon: PiggyBank, defaultColor: "ochre", labelId: "Tabungan" },
   Belanja: { icon: ShoppingBag, defaultColor: "berry", labelId: "Belanja" },
   Makanan: { icon: Utensils, defaultColor: "ochre", labelId: "Makanan" },
   Rumah: { icon: House, defaultColor: "primary", labelId: "Rumah" },
@@ -86,7 +104,7 @@ export const CATEGORY_PALETTE: { id: PaletteColor; labelId: string }[] = [
   { id: "berry", labelId: "Mawar" },
 ];
 
-export const CATEGORY_ICON_IDS = Object.keys(CATEGORY_ICON_MAP);
+export const CATEGORY_ICON_IDS = Object.keys(CATEGORY_ICON_MAP) as CanonicalIconId[];
 
 const LEGACY_ICON_ALIASES: Record<string, string> = {
   utensils: "Makanan",
@@ -107,25 +125,38 @@ export function resolveCategoryVisual(
   iconName?: string | null,
   colorName?: string | null,
   categoryName?: string | null
-): { iconKey: string; icon: LucideIcon; color: PaletteColor } {
-  const byIcon =
-    iconName && Object.hasOwn(CATEGORY_ICON_MAP, iconName)
-      ? iconName
-      : iconName && LEGACY_ICON_ALIASES[iconName.toLowerCase()]
-        ? LEGACY_ICON_ALIASES[iconName.toLowerCase()]
-        : null;
-
-  const byName =
-    categoryName && Object.hasOwn(CATEGORY_ICON_MAP, categoryName)
-      ? categoryName
+): { iconKey: CanonicalIconId; icon: LucideIcon; color: PaletteColor } {
+  const byIcon: CanonicalIconId | null = isCanonicalIconId(iconName)
+    ? iconName
+    : iconName && isCanonicalIconId(LEGACY_ICON_ALIASES[iconName.toLowerCase()])
+      ? (LEGACY_ICON_ALIASES[iconName.toLowerCase()] as CanonicalIconId)
       : null;
 
-  const iconKey = byIcon ?? byName ?? "Lainnya";
+  const byName: CanonicalIconId | null = isCanonicalIconId(categoryName)
+    ? categoryName
+    : null;
+
+  const iconKey: CanonicalIconId = byIcon ?? byName ?? "Lainnya";
   const def = CATEGORY_ICON_MAP[iconKey] ?? CATEGORY_ICON_MAP.Lainnya;
 
   const color: PaletteColor = isCanonicalPaletteColor(colorName)
     ? colorName
     : def.defaultColor;
+
+  return { iconKey, icon: def.icon, color };
+}
+
+export function resolveTargetVisual(
+  iconName?: string | null,
+  colorName?: string | null
+): { iconKey: CanonicalIconId; icon: LucideIcon; color: PaletteColor } {
+  const iconKey: CanonicalIconId = isCanonicalIconId(iconName)
+    ? iconName
+    : DEFAULT_TARGET_ICON;
+  const def = CATEGORY_ICON_MAP[iconKey] ?? CATEGORY_ICON_MAP[DEFAULT_TARGET_ICON];
+  const color: PaletteColor = isCanonicalPaletteColor(colorName)
+    ? colorName
+    : DEFAULT_TARGET_COLOR;
 
   return { iconKey, icon: def.icon, color };
 }

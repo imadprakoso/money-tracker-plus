@@ -32,6 +32,12 @@ import {
 import { assertIntegerMinor } from "@/domain/money";
 import { ConfigurationError, isDemoAuthEnabled, isProduction } from "@/lib/config";
 import {
+  DEFAULT_TARGET_COLOR,
+  DEFAULT_TARGET_ICON,
+  type CanonicalIconId,
+  type PaletteColor,
+} from "@/lib/visual-catalog";
+import {
   hashPassword,
   sanitizeAuditMetadata,
   signReceiptDownloadToken,
@@ -1562,14 +1568,24 @@ export class LocalLedgerRepository implements LedgerRepository {
     const store = this.readStore();
     return store.savings_goals
       .filter((g) => g.owner_id === ownerId && (includeArchived || !g.is_archived))
-      .map((g) => ({ ...g, status: g.status ?? (g.is_archived ? "archived" : "active") }));
+      .map((g) => ({
+        ...g,
+        icon: g.icon ?? null,
+        color: g.color ?? null,
+        status: g.status ?? (g.is_archived ? "archived" : "active"),
+      }));
   }
 
   async getSavingsGoal(ownerId: string, goalId: string): Promise<SavingsGoal | null> {
     const store = this.readStore();
     const g = store.savings_goals.find((x) => x.owner_id === ownerId && x.id === goalId);
     if (!g) return null;
-    return { ...g, status: g.status ?? (g.is_archived ? "archived" : "active") };
+    return {
+      ...g,
+      icon: g.icon ?? null,
+      color: g.color ?? null,
+      status: g.status ?? (g.is_archived ? "archived" : "active"),
+    };
   }
 
   async createSavingsGoal(
@@ -1580,6 +1596,8 @@ export class LocalLedgerRepository implements LedgerRepository {
       current_saved_minor?: number;
       linked_account_id?: string | null;
       target_date?: string | null;
+      icon?: CanonicalIconId;
+      color?: PaletteColor;
     }
   ): Promise<SavingsGoal> {
     return this.withLock(() => {
@@ -1606,6 +1624,8 @@ export class LocalLedgerRepository implements LedgerRepository {
         ),
         target_date: input.target_date ?? null,
         currency: "IDR",
+        icon: input.icon ?? DEFAULT_TARGET_ICON,
+        color: input.color ?? DEFAULT_TARGET_COLOR,
         status: "active",
         completed_at: null,
         cancelled_at: null,
@@ -1636,7 +1656,15 @@ export class LocalLedgerRepository implements LedgerRepository {
     patch: Partial<
       Pick<
         SavingsGoal,
-        "name" | "target_amount_minor" | "current_saved_minor" | "linked_account_id" | "target_date" | "status" | "is_archived"
+        | "name"
+        | "target_amount_minor"
+        | "current_saved_minor"
+        | "linked_account_id"
+        | "target_date"
+        | "icon"
+        | "color"
+        | "status"
+        | "is_archived"
       >
     > & { status?: SavingsGoalStatus }
   ): Promise<SavingsGoal | null> {
@@ -1661,6 +1689,8 @@ export class LocalLedgerRepository implements LedgerRepository {
         ...prev,
         ...patch,
         name: patch.name !== undefined ? patch.name.trim() : prev.name,
+        icon: patch.icon !== undefined ? patch.icon : (prev.icon ?? null),
+        color: patch.color !== undefined ? patch.color : (prev.color ?? null),
         target_amount_minor:
           patch.target_amount_minor !== undefined
             ? assertIntegerMinor(patch.target_amount_minor, "target_amount_minor")

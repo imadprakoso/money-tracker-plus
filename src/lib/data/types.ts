@@ -21,6 +21,7 @@ import type {
   TransactionStatus,
   TransactionType,
 } from "@/domain/types";
+import type { CanonicalIconId, PaletteColor } from "@/lib/visual-catalog";
 import type {
   AiConfigStatus,
   AiProviderConfigRecord,
@@ -245,6 +246,8 @@ export interface LedgerRepository {
       current_saved_minor?: number;
       linked_account_id?: string | null;
       target_date?: string | null;
+      icon?: CanonicalIconId;
+      color?: PaletteColor;
     }
   ): Promise<SavingsGoal>;
   updateSavingsGoal(
@@ -253,7 +256,15 @@ export interface LedgerRepository {
     patch: Partial<
       Pick<
         SavingsGoal,
-        "name" | "target_amount_minor" | "current_saved_minor" | "linked_account_id" | "target_date" | "status" | "is_archived"
+        | "name"
+        | "target_amount_minor"
+        | "current_saved_minor"
+        | "linked_account_id"
+        | "target_date"
+        | "icon"
+        | "color"
+        | "status"
+        | "is_archived"
       >
     > & { status?: SavingsGoalStatus }
   ): Promise<SavingsGoal | null>;
