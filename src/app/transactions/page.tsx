@@ -153,7 +153,11 @@ export default function TransactionsPage() {
   const selectedTx =
     selectedId ? transactions.find((tx) => tx.id === selectedId) ?? null : null;
 
-  const exportUrl = `/api/export/csv${buildApiQuery() ? `?${buildApiQuery()}` : ""}`;
+  const exportUrl = useMemo(() => {
+    const p = new URLSearchParams(buildApiQuery());
+    p.set("currency", currency);
+    return `/api/export/csv?${p.toString()}`;
+  }, [buildApiQuery, currency]);
 
   const resetFilters = () => {
     setAccountFilter("");

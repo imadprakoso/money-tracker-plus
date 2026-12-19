@@ -4,7 +4,7 @@ import { ConfigurationError, isDemoAuthEnabled } from "@/lib/config";
 import { getSessionUser, requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
 import { getAiConfigStatusForUser } from "@/lib/ai";
-import { applyNoStoreHeaders, noStoreJson } from "@/lib/http";
+import { applyNoStoreHeaders, noStoreJson, verifySameOrigin } from "@/lib/http";
 
 export async function GET() {
   try {
@@ -75,6 +75,13 @@ const ProfilePatchSchema = z.object({
 export async function PATCH(req: NextRequest) {
   const auth = await requireSessionUser();
   if ("response" in auth) return applyNoStoreHeaders(auth.response);
+
+  if (!verifySameOrigin(req)) {
+    return noStoreJson(
+      { code: "forbidden_origin", error: "Asal permintaan tidak diizinkan." },
+      { status: 403 }
+    );
+  }
 
   const parsed = ProfilePatchSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {

@@ -179,6 +179,7 @@ test.describe("Mobile Navbar Action Sheet, Simplified History Filters & Category
         expect(href).toContain("endDate=2030-12-31");
         expect(href).toContain(`categoryId=${firstCategoryVal}`);
         expect(href).toContain(`accountId=${firstAccountVal}`);
+        expect(href).toContain("currency=IDR");
         expect(href).not.toContain("status=");
         expect(href).not.toContain("type=");
       }

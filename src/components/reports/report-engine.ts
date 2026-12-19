@@ -122,6 +122,22 @@ export function touchesAccount(tx: Transaction, accountId: string): boolean {
   return tx.account_id === accountId || tx.destination_account_id === accountId;
 }
 
+export function getFilteredExpenseAmountMinor(
+  tx: Transaction,
+  categoryId?: string
+): number {
+  if (!categoryId) {
+    return tx.amount_minor;
+  }
+  if (tx.splits.length > 0) {
+    return tx.splits.reduce(
+      (sum, split) => (split.category_id === categoryId ? sum + split.amount_minor : sum),
+      0
+    );
+  }
+  return tx.category_id === categoryId ? tx.amount_minor : 0;
+}
+
 function matchesNonDateFilter(
   tx: Transaction,
   filter: ReportFilter,
@@ -135,9 +151,11 @@ function matchesNonDateFilter(
   if (filter.type && tx.type !== filter.type) return false;
   if (filter.categoryId) {
     if (tx.type === "transfer" || tx.type === "adjustment") return false;
-    const mainMatch = tx.category_id === filter.categoryId;
-    const splitMatch = tx.splits.some((s) => s.category_id === filter.categoryId);
-    if (!mainMatch && !splitMatch) return false;
+    if (tx.splits.length > 0) {
+      if (!tx.splits.some((s) => s.category_id === filter.categoryId)) return false;
+    } else if (tx.category_id !== filter.categoryId) {
+      return false;
+    }
   }
   return true;
 }
@@ -288,7 +306,7 @@ export function computeCanonicalReport(params: {
         refundsMinor += sign * tx.amount_minor;
         continue;
       }
-      expensesMinor += sign * tx.amount_minor;
+      expensesMinor += sign * getFilteredExpenseAmountMinor(tx, filter.categoryId);
       if (tx.splits.length > 0) {
         for (const split of tx.splits) {
           if (filter.categoryId && split.category_id !== filter.categoryId) {
@@ -335,7 +353,18 @@ export function computeCanonicalReport(params: {
     const hasNarrowTypeOrCat = Boolean(filter.categoryId || filter.type);
     const openingMinor =
       (hasNarrowTypeOrCat ? 0 : acc.opening_balance_minor) +
-      priorTxs.reduce((sum, tx) => sum + getAccountDeltaMinor(tx, acc.id), 0);
+      priorTxs.reduce((sum, tx) => {
+        if (
+          filter.categoryId &&
+          tx.type === "expense" &&
+          !tx.is_refund &&
+          tx.account_id === acc.id
+        ) {
+          const sign = tx.reverses_transaction_id ? -1 : 1;
+          return sum - sign * getFilteredExpenseAmountMinor(tx, filter.categoryId);
+        }
+        return sum + getAccountDeltaMinor(tx, acc.id);
+      }, 0);
 
     let accIncome = 0;
     let accExpenses = 0;
@@ -354,7 +383,7 @@ export function computeCanonicalReport(params: {
         !tx.is_refund &&
         tx.account_id === acc.id
       ) {
-        accExpenses += sign * tx.amount_minor;
+        accExpenses += sign * getFilteredExpenseAmountMinor(tx, filter.categoryId);
       } else if (tx.type === "transfer") {
         // Reversal already swapped account_id and destination_account_id
         if (tx.account_id === acc.id) accTransferOut += tx.amount_minor;
@@ -439,9 +468,12 @@ export function computeCanonicalReport(params: {
 
 export function computeBucketPoints(
   rows: Transaction[],
-  interval: ReportInterval,
-  grain: ReportGrain
+  interval: ReportInterval | ReportFilter,
+  grain: ReportGrain,
+  categoryId?: string
 ): ReportBucketPoint[] {
+  const activeCategoryId =
+    categoryId ?? ("categoryId" in interval ? interval.categoryId : undefined);
   const groups = new Map<string, Transaction[]>();
 
   for (const tx of rows) {
@@ -491,7 +523,9 @@ export function computeBucketPoints(
       for (const tx of items) {
         const sign = tx.reverses_transaction_id ? -1 : 1;
         if (tx.type === "income") incomeMinor += sign * tx.amount_minor;
-        if (tx.type === "expense") expensesMinor += sign * tx.amount_minor;
+        if (tx.type === "expense") {
+          expensesMinor += sign * getFilteredExpenseAmountMinor(tx, activeCategoryId);
+        }
       }
 
       return {

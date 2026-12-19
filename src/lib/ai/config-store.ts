@@ -216,21 +216,48 @@ class SupabaseAiConfigStore implements AiConfigStore {
     params: AiConfigAuditParams,
     actor?: string
   ): Promise<void> {
-    const svc = this.requirePrivilegedClient();
-    await svc.from("audit_logs").insert({
-      owner_id: ownerId,
-      entity_type: "ai_provider_config",
-      entity_id: params.entityId,
-      action: params.action,
-      actor: actor || ownerId,
-      metadata: {
-        event: params.event,
-        provider: params.provider,
-        model: params.model,
-        key_hint: params.key_hint,
-        status: params.status,
-      },
-    });
+    try {
+      const svc = this.requirePrivilegedClient();
+      const { error } = await svc.from("audit_logs").insert({
+        owner_id: ownerId,
+        entity_type: "ai_provider_config",
+        entity_id: params.entityId,
+        action: params.action,
+        actor: actor || ownerId,
+        metadata: {
+          event: params.event,
+          provider: params.provider,
+          model: params.model,
+          key_hint: params.key_hint,
+          status: params.status,
+        },
+      });
+      if (error) {
+        const safeCode =
+          typeof error.code === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(error.code)
+            ? error.code
+            : "audit_insert_error";
+        console.warn(
+          JSON.stringify({
+            event: "ai_config.audit_insert_failed",
+            audit_event: params.event,
+            action: params.action,
+            provider: params.provider,
+            error_code: safeCode,
+          })
+        );
+      }
+    } catch {
+      console.warn(
+        JSON.stringify({
+          event: "ai_config.audit_insert_failed",
+          audit_event: params.event,
+          action: params.action,
+          provider: params.provider,
+          error_code: "audit_insert_error",
+        })
+      );
+    }
   }
 
   async checkRateLimit(

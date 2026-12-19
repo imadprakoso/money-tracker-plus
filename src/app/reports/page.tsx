@@ -222,15 +222,26 @@ export default function ReportsPage() {
     groupChoice === "auto" ? getAutoGrain(safeFilter) : groupChoice;
 
   const bucketPoints = useMemo(
-    () => computeBucketPoints(report.rows, safeFilter, effectiveGrain),
+    () =>
+      computeBucketPoints(
+        report.rows,
+        safeFilter,
+        effectiveGrain,
+        safeFilter.categoryId
+      ),
     [report.rows, safeFilter, effectiveGrain]
   );
   const previousBucketPoints = useMemo(
     () =>
       hasPreviousData
-        ? computeBucketPoints(previousReport.rows, prevInterval, effectiveGrain)
+        ? computeBucketPoints(
+            previousReport.rows,
+            prevInterval,
+            effectiveGrain,
+            safeFilter.categoryId
+          )
         : [],
-    [hasPreviousData, previousReport.rows, prevInterval, effectiveGrain]
+    [hasPreviousData, previousReport.rows, prevInterval, effectiveGrain, safeFilter.categoryId]
   );
 
   const sourceList = useMemo(
