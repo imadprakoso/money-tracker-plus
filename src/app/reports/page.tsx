@@ -2,7 +2,14 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeftRight, Download, RotateCcw, SlidersHorizontal, X } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowLeftRight,
+  Download,
+  RotateCcw,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import type {
   Account,
   Budget,
@@ -18,6 +25,10 @@ import { Modal } from "@/components/ui/Modal";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { Tile } from "@/components/ui/Tile";
 import { resolveCategoryVisual, resolveTargetVisual } from "@/components/categories/category-icons";
+import {
+  getBudgetProgressPresentation,
+  resolveBudgetVisual,
+} from "@/components/budgets/budget-visuals";
 import { PrivateMoney, VisibilityButton } from "@/components/ui/VisibilityButton";
 import { FeedbackPanel } from "@/components/ui/Feedback";
 import { formatDateShort, formatDecimal } from "@/components/ui/formatters";
@@ -867,63 +878,104 @@ export default function ReportsPage() {
                 <p className="text-sm text-secondary">{t("Belum ada anggaran.")}</p>
               ) : (
                 <div className="space-y-4">
-                  {report.budgets.map((b) => (
-                    <button
-                      key={b.id}
-                      type="button"
-                      className="w-full space-y-2 text-left text-sm"
-                      onClick={() =>
-                        drillByCategories([b.categoryId], t(b.categoryName))
-                      }
-                    >
-                      <div className="flex flex-wrap justify-between gap-1">
-                        <span className="font-medium">{t(b.categoryName)}</span>
-                        <span className="tabular-nums">
-                          {t(
-                            b.percent > 100
-                              ? "Melebihi anggaran"
-                              : b.percent >= 80
-                                ? "Mendekati batas"
-                                : "Aman"
-                          )}{" "}
-                          · {hidden ? "—" : `${Math.round(b.percent)}%`}
-                        </span>
-                      </div>
-                      <div
-                        className="h-2 overflow-hidden rounded-full bg-muted"
-                        aria-hidden="true"
+                  {report.budgets.map((b) => {
+                    const cat = catObjMap.get(b.categoryId);
+                    const visual = resolveBudgetVisual(cat, b.categoryName);
+                    const progress = getBudgetProgressPresentation({
+                      spentMinor: b.spentMinor,
+                      limitMinor: b.limitMinor,
+                      hidden,
+                    });
+                    const BudgetIcon = visual.icon;
+                    const over = progress.isOverBudget;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        data-budget-id={b.id}
+                        data-budget-category-id={b.categoryId}
+                        data-budget-status={progress.status}
+                        className="w-full space-y-2 text-left text-sm"
+                        onClick={() =>
+                          drillByCategories([b.categoryId], t(b.categoryName))
+                        }
                       >
+                        <div className="flex flex-wrap justify-between gap-1">
+                          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
+                            <span
+                              data-color={visual.color}
+                              data-icon={visual.iconKey}
+                              style={{ color: `var(--${visual.color})` }}
+                              className="inline-flex shrink-0 items-center"
+                              aria-hidden="true"
+                            >
+                              <BudgetIcon size={16} />
+                            </span>
+                            <span className="min-w-0 break-words">
+                              {t(b.categoryName)}
+                            </span>
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 tabular-nums ${
+                              over ? "text-expense" : "text-secondary"
+                            }`}
+                          >
+                            {over && <AlertCircle size={15} aria-hidden="true" />}
+                            {t(
+                              over
+                                ? "Melebihi anggaran"
+                                : progress.isNearLimit
+                                  ? "Mendekati batas"
+                                  : "Aman"
+                            )}{" "}
+                            · {progress.displayPercentText}
+                          </span>
+                        </div>
                         <div
-                          className={`h-full rounded-full ${
-                            b.percent > 100 ? "bg-expense" : "bg-primary"
-                          }`}
-                          style={{
-                            width: `${hidden ? 0 : Math.min(100, b.percent)}%`,
-                          }}
-                        />
-                      </div>
-                      <div className="flex flex-wrap justify-between gap-1 text-xs text-secondary">
-                        <span>
-                          <ReportValue
-                            minor={b.spentMinor}
-                            currency={currency as CurrencyCode}
-                          />{" "}
-                          /{" "}
-                          <ReportValue
-                            minor={b.limitMinor}
-                            currency={currency as CurrencyCode}
+                          className="h-2 overflow-hidden rounded-full bg-muted"
+                          role="progressbar"
+                          aria-label={`${t("Anggaran")} ${t(b.categoryName)}`}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={progress.barPercent}
+                        >
+                          <div
+                            className={`h-full rounded-full ${
+                              over ? "bg-expense" : ""
+                            }`}
+                            style={
+                              over
+                                ? { width: `${progress.barPercent}%` }
+                                : {
+                                    width: `${progress.barPercent}%`,
+                                    backgroundColor: `var(--${visual.color})`,
+                                  }
+                            }
                           />
-                        </span>
-                        <span>
-                          {t(b.spentMinor > b.limitMinor ? "Lebih" : "Sisa")}{" "}
-                          <ReportValue
-                            minor={Math.abs(b.limitMinor - b.spentMinor)}
-                            currency={currency as CurrencyCode}
-                          />
-                        </span>
-                      </div>
-                    </button>
-                  ))}
+                        </div>
+                        <div className="flex flex-wrap justify-between gap-1 text-xs text-secondary">
+                          <span>
+                            <ReportValue
+                              minor={b.spentMinor}
+                              currency={currency as CurrencyCode}
+                            />{" "}
+                            /{" "}
+                            <ReportValue
+                              minor={b.limitMinor}
+                              currency={currency as CurrencyCode}
+                            />
+                          </span>
+                          <span>
+                            {t(b.spentMinor > b.limitMinor ? "Lebih" : "Sisa")}{" "}
+                            <ReportValue
+                              minor={Math.abs(b.limitMinor - b.spentMinor)}
+                              currency={currency as CurrencyCode}
+                            />
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </section>
