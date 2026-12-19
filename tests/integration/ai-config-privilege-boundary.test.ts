@@ -319,4 +319,109 @@ describe("Blocker 1: User-Scoped Repository Boundary & Dedicated AI Config Store
     expect(auditText).not.toContain(secretA);
     expect(auditText).not.toMatch(/encrypted_api_key|key_iv|key_auth_tag|sb_secret_/);
   });
+
+  it("Slice G: handles audit_logs insert errors with a bounded sanitized diagnostic without failing committed writes or leaking secrets", async () => {
+    process.env.APP_ENV = "test";
+    process.env.DATA_PROVIDER = "supabase";
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_dummy";
+    process.env.SUPABASE_SECRET_KEY = "sb_secret_dummy_test_audit";
+    process.env.AI_CONFIG_TEST_MODE = "stub";
+    process.env.AI_CONFIG_ENCRYPTION_KEY =
+      "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    let savedRecord: Record<string, unknown> | null = null;
+    let auditResult: { error: { code: string; message: string } | null } = {
+      error: {
+        code: "42501",
+        message:
+          "permission denied AIzaSecretLeak12345678 encrypted_api_key=AAA key_iv=BBB key_auth_tag=CCC",
+      },
+    };
+
+    adminClientFromMock.mockImplementation((table: string) => {
+      if (table === "ai_provider_configs") {
+        return {
+          select: vi.fn().mockReturnThis(),
+          eq: vi.fn().mockReturnThis(),
+          maybeSingle: vi.fn().mockImplementation(async () => ({
+            data: savedRecord,
+            error: null,
+          })),
+          upsert: vi.fn((payload: Record<string, unknown>) => {
+            savedRecord = {
+              id: "22222222-2222-4222-8222-222222222222",
+              created_at: "2026-12-19T00:00:00Z",
+              updated_at: "2026-12-19T00:00:00Z",
+              ...payload,
+            };
+            return {
+              select: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValue({ data: savedRecord, error: null }),
+              }),
+            };
+          }),
+        };
+      }
+      if (table === "audit_logs") {
+        return {
+          insert: vi.fn().mockImplementation(async () => auditResult),
+        };
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    });
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const secret = "AIzaSecretLeak12345678";
+      const res = await putAiConfigRoute(
+        jsonReq(
+          "https://example.com/api/ai/config",
+          "PUT",
+          {
+            provider: "gemini",
+            model: "gemini-2.5-flash",
+            api_key: secret,
+          },
+          { Origin: "https://example.com" }
+        )
+      );
+      expect(res.status).toBe(200);
+      const bodyText = await res.text();
+      expect(bodyText).not.toContain(secret);
+      expect(bodyText).not.toMatch(/encrypted_api_key|key_iv|key_auth_tag|permission denied/i);
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const diagText = String(warnSpy.mock.calls[0]?.[0] ?? "");
+      const diag = JSON.parse(diagText) as Record<string, unknown>;
+      expect(diag.event).toBe("ai_config.audit_insert_failed");
+      expect(diag.action).toBe("create");
+      expect(diag.provider).toBe("gemini");
+      expect(diag.error_code).toBe("42501");
+      expect(diagText).not.toContain(secret);
+      expect(diagText).not.toMatch(/encrypted_api_key|key_iv|key_auth_tag|permission denied/i);
+      expect(diagText).not.toContain("11111111-1111-4111-8111-111111111111");
+      expect(diagText).not.toContain("5678");
+
+      // Normal success path must not emit a warning
+      warnSpy.mockClear();
+      auditResult = { error: null };
+      const okRes = await putAiConfigRoute(
+        jsonReq(
+          "https://example.com/api/ai/config",
+          "PUT",
+          {
+            provider: "gemini",
+            model: "gemini-2.5-flash",
+            api_key: secret,
+          },
+          { Origin: "https://example.com" }
+        )
+      );
+      expect(okRes.status).toBe(200);
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
 });

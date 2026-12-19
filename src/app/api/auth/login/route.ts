@@ -5,7 +5,7 @@ import { ConfigurationError, isProduction, resolveDataProvider } from "@/lib/con
 import { getRepository } from "@/lib/data";
 import { LOCAL_SESSION_COOKIE } from "@/lib/auth";
 import { signSessionToken } from "@/lib/security";
-import { noStoreJson } from "@/lib/http";
+import { noStoreJson, verifySameOrigin } from "@/lib/http";
 
 const LoginSchema = z.object({
   email: z.string().email(),
@@ -13,6 +13,13 @@ const LoginSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  if (!verifySameOrigin(req)) {
+    return noStoreJson(
+      { code: "forbidden_origin", error: "Asal permintaan tidak diizinkan." },
+      { status: 403 }
+    );
+  }
+
   const parsed = LoginSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
     return noStoreJson(
