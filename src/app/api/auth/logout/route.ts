@@ -1,8 +1,15 @@
+import { NextRequest } from "next/server";
 import { createSupabaseServerClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import { LOCAL_SESSION_COOKIE } from "@/lib/auth";
-import { noStoreJson } from "@/lib/http";
+import { noStoreJson, verifySameOrigin } from "@/lib/http";
 
-export async function POST() {
+export async function POST(req: NextRequest) {
+  if (!verifySameOrigin(req)) {
+    return noStoreJson(
+      { code: "forbidden_origin", error: "Asal permintaan tidak diizinkan." },
+      { status: 403 }
+    );
+  }
   try {
     if (isSupabaseConfigured()) {
       const supabase = await createSupabaseServerClient();
