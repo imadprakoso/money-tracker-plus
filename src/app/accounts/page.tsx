@@ -795,7 +795,7 @@ export default function AccountsPage() {
         aria-label={label}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={safePct}
+        aria-valuenow={hidden ? 0 : safePct}
       >
         <div
           className={`h-full rounded-full ${over ? "bg-expense" : accentColor ? "" : "bg-primary"}`}
@@ -1739,6 +1739,7 @@ export default function AccountsPage() {
       {createBudgetOpen && (
         <Modal
           title="Tambah Anggaran"
+          dismissDisabled={budgetSubmitting}
           close={() => {
             if (!budgetSubmitting) {
               setBudgetModalErr(null);
@@ -1800,6 +1801,7 @@ export default function AccountsPage() {
       {editingBudget && (
         <Modal
           title="Edit Anggaran"
+          dismissDisabled={budgetEditSubmitting}
           close={() => {
             if (!budgetEditSubmitting) {
               setBudgetEditModalErr(null);

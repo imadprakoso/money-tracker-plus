@@ -80,8 +80,11 @@ test.describe("Budget UI Visual Consistency E2E", () => {
     });
     expect(catBRes.status()).toBe(201);
     const catB = (await catBRes.json()).category as { id: string; name: string };
+    let createdBudgetId: string | null = null;
+    let createdTxId: string | null = null;
 
-    // 1. Open Budget tab & Create modal
+    try {
+      // 1. Open Budget tab & Create modal
     await page.goto("/accounts?tab=budgets");
     await page.getByRole("button", { name: /Tambah Anggaran/i }).click();
     const createModal = page.locator("dialog[open]");
@@ -129,6 +132,7 @@ test.describe("Budget UI Visual Consistency E2E", () => {
     };
     expect(createdBudget.icon).toBeUndefined();
     expect(createdBudget.color).toBeUndefined();
+    createdBudgetId = createdBudget.id;
     await expect(createModal).toHaveCount(0);
 
     // 4. Card renders inherited Category visual + 5. survives reload
@@ -199,12 +203,16 @@ test.describe("Budget UI Visual Consistency E2E", () => {
     await expect(dashBudget.locator("[data-color]")).toHaveAttribute("data-color", "berry");
     await expect(dashBudget.locator("[data-icon]")).toHaveAttribute("data-icon", "Pesawat");
 
-    // 9. Reports renders the same Category visual & drill-down works
+    // 9. Reports renders the same Category visual, avoids nested progressbar inside button, & drill-down works
     await page.goto("/reports");
     const reportBudget = page.locator(`[data-budget-id="${createdBudget.id}"]`);
     await expect(reportBudget).toBeVisible();
     await expect(reportBudget.locator("[data-color]")).toHaveAttribute("data-color", "berry");
     await expect(reportBudget.locator("[data-icon]")).toHaveAttribute("data-icon", "Pesawat");
+    await expect(reportBudget.locator('[role="progressbar"]')).toHaveCount(0);
+    await expect(
+      reportBudget.locator('[aria-hidden="true"].rounded-full.bg-muted')
+    ).toHaveCount(1);
     await reportBudget.click();
     await expect(
       page.locator("#sources").getByRole("button", { name: catA.name })
@@ -227,6 +235,7 @@ test.describe("Budget UI Visual Consistency E2E", () => {
     });
     expect(txRes.status()).toBe(201);
     const createdTx = (await txRes.json()).transaction as { id: string };
+    createdTxId = createdTx.id;
 
     // Accounts Budget card over-budget keeps Category visual + explicit danger text
     await page.goto("/accounts?tab=budgets");
@@ -246,6 +255,39 @@ test.describe("Budget UI Visual Consistency E2E", () => {
     const repOver = page.locator(`[data-budget-id="${createdBudget.id}"]`);
     await expect(repOver).toHaveAttribute("data-budget-status", "over");
     await expect(repOver).toContainText("Melebihi anggaran");
+
+    // 10b. Hidden-money mode masks amounts, visible percentages, and progressbar aria-valuenow across all 3 surfaces
+    await page.goto("/accounts?tab=budgets");
+    await page.getByRole("button", { name: "Sembunyikan saldo" }).click();
+    const hiddenCard = page.locator(`[data-budget-id="${createdBudget.id}"]`);
+    await expect(hiddenCard).not.toContainText("1.500.000");
+    await expect(hiddenCard).not.toContainText("400.000");
+    await expect(hiddenCard).not.toContainText("%");
+    await expect(hiddenCard).toContainText("—");
+    await expect(hiddenCard).toContainText("••••••");
+    await expect(hiddenCard.locator('[role="progressbar"]')).toHaveAttribute(
+      "aria-valuenow",
+      "0"
+    );
+
+    await page.goto("/");
+    const dashHidden = page.locator(`#anggaran [data-budget-id="${createdBudget.id}"]`);
+    await expect(dashHidden).not.toContainText("1.500.000");
+    await expect(dashHidden).not.toContainText("%");
+    await expect(dashHidden).toContainText("—");
+    await expect(dashHidden.locator('[role="progressbar"]')).toHaveAttribute(
+      "aria-valuenow",
+      "0"
+    );
+
+    await page.goto("/reports");
+    const repHidden = page.locator(`[data-budget-id="${createdBudget.id}"]`);
+    await expect(repHidden).not.toContainText("1.500.000");
+    await expect(repHidden).not.toContainText("%");
+    await expect(repHidden).toContainText("—");
+    await expect(repHidden).toContainText("••••••");
+
+    await page.getByRole("button", { name: "Tampilkan saldo" }).click();
 
     // 11. Responsive zero horizontal overflow at 1280x800, 375x812, 320x640 + Escape closes modal
     for (const vp of [
@@ -285,15 +327,263 @@ test.describe("Budget UI Visual Consistency E2E", () => {
       .evaluate((el) => window.getComputedStyle(el).color);
     expect(darkRgb).toBe(expectedBerryRgb);
 
-    // 13. Clean up test-created Budget, void/clean test tx & categories
-    expect((await page.request.delete(`/api/budgets/${createdBudget.id}`)).status()).toBe(200);
-    await page.request.post(`/api/transactions/${createdTx.id}/void`, {
-      data: { reason: "QA cleanup" },
-    });
-    await page.request.delete(`/api/categories/${catB.id}`);
+      // 13. Clean up test-created Budget, void/clean test tx & categories
+      expect((await page.request.delete(`/api/budgets/${createdBudget.id}`)).status()).toBe(200);
+      createdBudgetId = null;
+      await page.request.post(`/api/transactions/${createdTx.id}/void`, {
+        data: { reason: "QA cleanup" },
+      });
+      createdTxId = null;
+      await page.request.delete(`/api/categories/${catB.id}`);
 
-    expect(consoleErrors).toEqual([]);
-    expect(pageErrors).toEqual([]);
-    expect(serverErrors).toEqual([]);
+      expect(consoleErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+      expect(serverErrors).toEqual([]);
+    } finally {
+      if (createdBudgetId) {
+        await page.request.delete(`/api/budgets/${createdBudgetId}`).catch(() => {});
+      }
+      if (createdTxId) {
+        await page.request
+          .post(`/api/transactions/${createdTxId}/void`, {
+            data: { reason: "QA cleanup" },
+          })
+          .catch(() => {});
+      }
+      await page.request.delete(`/api/categories/${catB.id}`).catch(() => {});
+    }
+  });
+
+  test("Pending Budget create and edit modals reject Escape/X/backdrop dismiss without locking, recover after error, and allow retry", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    const serverErrors: Array<{ url: string; status: number }> = [];
+    let expectingIntentional400 = false;
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        const text = msg.text();
+        if (expectingIntentional400 && /status of 400/i.test(text)) {
+          return;
+        }
+        consoleErrors.push(text);
+      }
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+    page.on("response", (res) => {
+      if (res.status() >= 500) {
+        serverErrors.push({ url: res.url(), status: res.status() });
+      }
+    });
+
+    await registerIsolatedUser(page);
+
+    const catRes = await page.request.post("/api/categories", {
+      data: {
+        name: "Pending QA Budget",
+        kind: "expense",
+        icon: "Kopi",
+        color: "pine",
+      },
+    });
+    expect(catRes.status()).toBe(201);
+    const cat = (await catRes.json()).category as { id: string; name: string };
+    let createdBudgetId: string | null = null;
+
+    try {
+      await page.goto("/accounts?tab=budgets");
+
+      // Non-busy backdrop click closes a non-busy modal cleanly
+      await page.getByRole("button", { name: /Tambah Anggaran/i }).click();
+      const nonBusyModal = page.locator("dialog[open]");
+      await expect(nonBusyModal).toBeVisible();
+      await page.mouse.click(5, 5);
+      await expect(nonBusyModal).toHaveCount(0);
+
+      // A. Create Budget pending dismissal + error recovery + retry
+      await page.getByRole("button", { name: /Tambah Anggaran/i }).click();
+      const createModal = page.locator("dialog[open]");
+      await expect(createModal).toBeVisible();
+      await createModal.locator("select").selectOption(cat.id);
+      await createModal.getByPlaceholder("Contoh: 1500000").fill("500000");
+
+      let releaseCreate!: () => void;
+      let createCaptured!: () => void;
+      const createHold = new Promise<void>((resolve) => {
+        releaseCreate = resolve;
+      });
+      const createStarted = new Promise<void>((resolve) => {
+        createCaptured = resolve;
+      });
+
+      const createRouteHandler = async (
+        route: Parameters<Parameters<Page["route"]>[1]>[0]
+      ) => {
+        if (route.request().method() === "POST") {
+          createCaptured();
+          await createHold;
+          expectingIntentional400 = true;
+          await route.fulfill({
+            status: 400,
+            contentType: "application/json",
+            body: JSON.stringify({ error: "Nominal ditolak server" }),
+          });
+          return;
+        }
+        await route.continue();
+      };
+
+      await page.route("**/api/budgets", createRouteHandler);
+      await createModal.getByRole("button", { name: "Simpan Anggaran" }).click();
+      await createStarted;
+
+      const createSubmit = createModal.locator('button[type="submit"]');
+      const createCloseBtn = createModal.getByRole("button", { name: "Tutup" });
+      await expect(createSubmit).toHaveText("Menyimpan…");
+      await expect(createSubmit).toHaveAttribute("aria-busy", "true");
+      await expect(createSubmit).toBeDisabled();
+
+      await page.keyboard.press("Escape");
+      await expect(createModal).toBeVisible();
+      await expect(createModal).not.toHaveClass(/modal-exit/);
+      await page.mouse.click(5, 5);
+      await expect(createModal).toBeVisible();
+      await expect(createModal).not.toHaveClass(/modal-exit/);
+      const createOpacity = await createModal.evaluate(
+        (el) => window.getComputedStyle(el).opacity
+      );
+      expect(createOpacity).toBe("1");
+      await expect(createCloseBtn).toBeDisabled();
+
+      releaseCreate();
+      await expect(createModal).toContainText("Nominal ditolak server");
+      await page.unroute("**/api/budgets", createRouteHandler);
+      expectingIntentional400 = false;
+
+      await expect(createSubmit).toHaveText("Simpan Anggaran");
+      await expect(createSubmit).toHaveAttribute("aria-busy", "false");
+      await expect(createSubmit).toBeEnabled();
+      await expect(createCloseBtn).toBeEnabled();
+      await expect(createModal).toBeVisible();
+      await expect(createModal).not.toHaveClass(/modal-exit/);
+
+      await page.keyboard.press("Escape");
+      await expect(createModal).toHaveCount(0);
+
+      // Retry Create succeeds
+      await page.getByRole("button", { name: /Tambah Anggaran/i }).click();
+      const retryCreateModal = page.locator("dialog[open]");
+      await retryCreateModal.locator("select").selectOption(cat.id);
+      await retryCreateModal.getByPlaceholder("Contoh: 1500000").fill("500000");
+      const retryPostPromise = page.waitForResponse(
+        (r) => r.url().includes("/api/budgets") && r.request().method() === "POST"
+      );
+      await retryCreateModal.getByRole("button", { name: "Simpan Anggaran" }).click();
+      const retryPostRes = await retryPostPromise;
+      expect(retryPostRes.status()).toBe(201);
+      createdBudgetId = ((await retryPostRes.json()).budget as { id: string }).id;
+      await expect(retryCreateModal).toHaveCount(0);
+      await expect(page.locator(`[data-budget-id="${createdBudgetId}"]`)).toBeVisible();
+
+      // B. Edit Budget pending dismissal (normal + reduced motion) + error recovery + retry
+      await page.getByLabel(`Edit anggaran ${cat.name}`).click();
+      const editModal = page.locator("dialog[open]");
+      await expect(editModal).toBeVisible();
+      await editModal.locator('input[inputmode="decimal"]').fill("600000");
+
+      let releaseEdit!: () => void;
+      let editCaptured!: () => void;
+      const editHold = new Promise<void>((resolve) => {
+        releaseEdit = resolve;
+      });
+      const editStarted = new Promise<void>((resolve) => {
+        editCaptured = resolve;
+      });
+
+      const editRouteHandler = async (
+        route: Parameters<Parameters<Page["route"]>[1]>[0]
+      ) => {
+        if (route.request().method() === "PATCH") {
+          editCaptured();
+          await editHold;
+          expectingIntentional400 = true;
+          await route.fulfill({
+            status: 400,
+            contentType: "application/json",
+            body: JSON.stringify({ error: "Batas ditolak server" }),
+          });
+          return;
+        }
+        await route.continue();
+      };
+
+      await page.route(`**/api/budgets/${createdBudgetId}`, editRouteHandler);
+      await editModal.getByRole("button", { name: "Simpan", exact: true }).click();
+      await editStarted;
+
+      const editSubmit = editModal.locator('button[type="submit"]');
+      const editCloseBtn = editModal.getByRole("button", { name: "Tutup" });
+      await expect(editSubmit).toHaveText("Menyimpan…");
+      await expect(editSubmit).toHaveAttribute("aria-busy", "true");
+      await expect(editSubmit).toBeDisabled();
+      await expect(editCloseBtn).toBeDisabled();
+
+      await page.keyboard.press("Escape");
+      await page.mouse.click(5, 5);
+      await expect(editModal).toBeVisible();
+      await expect(editModal).not.toHaveClass(/modal-exit/);
+
+      // Reduced motion must also respect dismissDisabled before calling close()
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.keyboard.press("Escape");
+      await expect(editModal).toBeVisible();
+      await expect(editModal).not.toHaveClass(/modal-exit/);
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+
+      releaseEdit();
+      await expect(editModal).toContainText("Batas ditolak server");
+      await page.unroute(`**/api/budgets/${createdBudgetId}`, editRouteHandler);
+      expectingIntentional400 = false;
+
+      await expect(editSubmit).toHaveText("Simpan");
+      await expect(editSubmit).toHaveAttribute("aria-busy", "false");
+      await expect(editSubmit).toBeEnabled();
+      await expect(editCloseBtn).toBeEnabled();
+      await expect(editModal).toBeVisible();
+
+      await editCloseBtn.click();
+      await expect(editModal).toHaveCount(0);
+
+      // Retry Edit succeeds
+      await page.getByLabel(`Edit anggaran ${cat.name}`).click();
+      const retryEditModal = page.locator("dialog[open]");
+      await retryEditModal.locator('input[inputmode="decimal"]').fill("600000");
+      const retryPatchPromise = page.waitForResponse(
+        (r) =>
+          r.url().includes(`/api/budgets/${createdBudgetId}`) &&
+          r.request().method() === "PATCH"
+      );
+      await retryEditModal.getByRole("button", { name: "Simpan", exact: true }).click();
+      expect((await retryPatchPromise).status()).toBe(200);
+      await expect(retryEditModal).toHaveCount(0);
+      await expect(page.locator(`[data-budget-id="${createdBudgetId}"]`)).toContainText(
+        "600.000"
+      );
+
+      expect(consoleErrors).toEqual([]);
+      expect(pageErrors).toEqual([]);
+      expect(serverErrors).toEqual([]);
+    } finally {
+      await page.emulateMedia({ reducedMotion: "no-preference" }).catch(() => {});
+      if (createdBudgetId) {
+        await page.request.delete(`/api/budgets/${createdBudgetId}`).catch(() => {});
+      }
+      await page.request.delete(`/api/categories/${cat.id}`).catch(() => {});
+    }
   });
 });
