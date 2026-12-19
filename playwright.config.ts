@@ -22,7 +22,7 @@ export default defineConfig({
       : {}),
   },
   webServer: {
-    command: "PORT=3100 APP_ENV=test DATA_PROVIDER=local AI_PROVIDER=mock LOCAL_DATA_DIR=.local-data-e2e npm run start",
+    command: "PORT=3100 APP_ENV=test DATA_PROVIDER=local AI_PROVIDER=mock AI_CONFIG_TEST_MODE=stub LOCAL_DATA_DIR=.local-data-e2e npm run start",
     url: "http://127.0.0.1:3100/login",
     reuseExistingServer: false,
     timeout: 60_000,

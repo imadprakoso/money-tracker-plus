@@ -176,12 +176,25 @@ const SENSITIVE_AUDIT_KEYS = new Set([
   "password",
   "password_hash",
   "api_key",
+  "encrypted_api_key",
+  "key_iv",
+  "key_auth_tag",
+  "deepseek_api_key",
+  "gemini_api_key",
   "secret",
   "bytes",
   "storage_path",
   "extracted_payload",
   "authorization",
 ]);
+
+function containsSensitiveSecretString(value: string): boolean {
+  return (
+    value.startsWith("mtp_live_") ||
+    /\bAIza[0-9A-Za-z\-_]{20,}\b/.test(value) ||
+    /\bsk-[0-9A-Za-z\-_]{16,}\b/.test(value)
+  );
+}
 
 export function sanitizeAuditMetadata(
   input: Record<string, unknown> | null | undefined
@@ -190,7 +203,7 @@ export function sanitizeAuditMetadata(
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(input)) {
     if (SENSITIVE_AUDIT_KEYS.has(k.toLowerCase())) continue;
-    if (typeof v === "string" && v.startsWith("mtp_live_")) continue;
+    if (typeof v === "string" && containsSensitiveSecretString(v)) continue;
     if (v && typeof v === "object" && !Array.isArray(v)) {
       out[k] = sanitizeAuditMetadata(v as Record<string, unknown>);
     } else {

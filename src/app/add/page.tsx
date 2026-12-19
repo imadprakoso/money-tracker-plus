@@ -1,36 +1,65 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  AlertCircle,
   AlertTriangle,
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
   Camera,
-  CheckCircle2,
-  MessageSquareText,
-  PenLine,
-  Sparkles,
+  ImagePlus,
+  PencilLine,
+  X,
 } from "lucide-react";
-import type { Account, Category, ReceiptRetentionPolicy, TransactionType } from "@/domain/types";
-import { formatMoney, parseIdrAmount } from "@/domain/money";
+import type {
+  Account,
+  Category,
+  ReceiptRetentionPolicy,
+  TransactionType,
+} from "@/domain/types";
 import { toLocalDate } from "@/domain/dates";
-import type { AiReceiptExtractionResult, AiTextParseResult } from "@/lib/ai/schemas";
+import type { AiReceiptExtractionResult } from "@/lib/ai/schemas";
+import { useApp } from "@/components/Providers";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { FeedbackPanel, InlineFeedback } from "@/components/ui/Feedback";
+import { resolveCategoryVisual } from "@/components/categories/category-icons";
+import {
+  formatCurrencyMinor,
+  minorToInputString,
+  parseAmountInputToMinor,
+} from "@/components/ui/formatters";
 
-type AddTab = "manual" | "nlp" | "receipt";
+type AddTab = "manual" | "receipt";
+
+interface AiConfigSummary {
+  configured: boolean;
+  available: boolean;
+  source: string;
+  provider: string;
+  provider_label: string;
+  model: string | null;
+  capabilities: {
+    text: boolean;
+    receipt_vision: boolean;
+  };
+}
 
 export default function AddTransactionPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const initialTab =
-    searchParams.get("tab") === "receipt"
-      ? "receipt"
-      : searchParams.get("tab") === "nlp"
-        ? "nlp"
-        : "manual";
+  const { currency, session, t } = useApp();
+
+  const initialTab: AddTab =
+    searchParams.get("tab") === "receipt" ? "receipt" : "manual";
 
   const [tab, setTab] = useState<AddTab>(initialTab);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loadingMeta, setLoadingMeta] = useState(true);
+  const [aiConfig, setAiConfig] = useState<AiConfigSummary | null>(null);
 
   // Manual form state
   const [txType, setTxType] = useState<TransactionType>("expense");
@@ -40,26 +69,18 @@ export default function AddTransactionPage() {
   const [categoryId, setCategoryId] = useState("");
   const [localDate, setLocalDate] = useState(() => toLocalDate(new Date()));
   const [description, setDescription] = useState("");
-  const [merchant, setMerchant] = useState("");
-  const [isRefund, setIsRefund] = useState(false);
-  const [isExpected, setIsExpected] = useState(false);
-  const [adjDirection, setAdjDirection] = useState<"credit" | "debit">("credit");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [dupWarning, setDupWarning] = useState<string | null>(null);
 
-  // NLP state
-  const [nlpText, setNlpText] = useState("");
-  const [nlpParsing, setNlpParsing] = useState(false);
-  const [nlpDraft, setNlpDraft] = useState<AiTextParseResult | null>(null);
-  const [nlpDupWarn, setNlpDupWarn] = useState<string | null>(null);
-
-  // Receipt state
+  // Receipt AI & Manual fallback state
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
   const [receiptHint, setReceiptHint] = useState("");
   const [retention, setRetention] = useState<ReceiptRetentionPolicy>("keep");
   const [uploadingReceipt, setUploadingReceipt] = useState(false);
+  const [receiptWarning, setReceiptWarning] = useState<string | null>(null);
   const [receiptResult, setReceiptResult] = useState<{
     receiptId: string;
     draftTxId: string | null;
@@ -76,42 +97,104 @@ export default function AddTransactionPage() {
   useEffect(() => {
     const paramTab = searchParams.get("tab");
     if (paramTab === "receipt") setTab("receipt");
-    else if (paramTab === "nlp") setTab("nlp");
     else setTab("manual");
   }, [searchParams]);
 
   useEffect(() => {
     Promise.all([
-      fetch("/api/accounts?includeArchived=false").then((r) => r.json()),
-      fetch("/api/categories?includeArchived=false").then((r) => r.json()),
+      fetch("/api/accounts?includeArchived=false", { cache: "no-store" }).then((r) =>
+        r.json()
+      ),
+      fetch("/api/categories?includeArchived=false", { cache: "no-store" }).then((r) =>
+        r.json()
+      ),
+      fetch("/api/ai/config", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
     ])
-      .then(([accRes, catRes]) => {
+      .then(([accRes, catRes, aiRes]) => {
         const accs: Account[] = accRes.accounts ?? [];
         const cats: Category[] = catRes.categories ?? [];
         setAccounts(accs);
         setCategories(cats);
-
-        const lastAcc = window.localStorage.getItem("mtp_last_account");
-        const lastCat = window.localStorage.getItem("mtp_last_category");
-        const defaultAcc =
-          accs.find((a) => a.id === lastAcc)?.id ?? accs[0]?.id ?? "";
-        setAccountId(defaultAcc);
-        if (accs.length > 1) {
-          setDestAccountId(accs.find((a) => a.id !== defaultAcc)?.id ?? accs[1].id);
+        if (aiRes?.config) {
+          setAiConfig(aiRes.config as AiConfigSummary);
         }
-        const expCat =
-          cats.find((c) => c.id === lastCat && c.kind === "expense")?.id ??
-          cats.find((c) => c.kind === "expense")?.id ??
-          "";
-        setCategoryId(expCat);
-        setReceiptAccountId(defaultAcc);
-        setReceiptCategoryId(expCat);
       })
       .finally(() => setLoadingMeta(false));
   }, []);
 
-  const filteredCategories = categories.filter(
-    (c) => c.kind === (txType === "income" ? "income" : "expense")
+  const effectiveAi = useMemo<AiConfigSummary>(() => {
+    if (aiConfig) return aiConfig;
+    return {
+      configured: Boolean(session?.ai_configured),
+      available: Boolean(session?.ai_available),
+      source: session?.ai_source ?? "none",
+      provider: session?.ai_provider ?? "disabled",
+      provider_label: session?.ai_provider_label ?? "Belum dikonfigurasi",
+      model: session?.ai_model ?? null,
+      capabilities: session?.ai_capabilities ?? { text: false, receipt_vision: false },
+    };
+  }, [aiConfig, session]);
+
+  const bookAccounts = useMemo(
+    () => accounts.filter((a) => a.currency === currency),
+    [accounts, currency]
+  );
+
+  useEffect(() => {
+    if (loadingMeta) return;
+    const pool = bookAccounts;
+    const lastAcc =
+      typeof window !== "undefined"
+        ? window.localStorage.getItem("mtp_last_account")
+        : null;
+    const validAccount = pool.find((a) => a.id === accountId);
+    const defaultAcc =
+      validAccount?.id ?? pool.find((a) => a.id === lastAcc)?.id ?? pool[0]?.id ?? "";
+    if (defaultAcc !== accountId) {
+      setAccountId(defaultAcc);
+    }
+    if (!pool.some((a) => a.id === destAccountId) || destAccountId === defaultAcc) {
+      const other = pool.find((a) => a.id !== defaultAcc)?.id ?? "";
+      setDestAccountId(other);
+    }
+    if (!pool.some((a) => a.id === receiptAccountId)) {
+      setReceiptAccountId(defaultAcc);
+    }
+    const expCat = categories.find((c) => c.kind === "expense")?.id ?? "";
+    if (!categoryId && expCat) setCategoryId(expCat);
+    if (!receiptCategoryId && expCat) setReceiptCategoryId(expCat);
+  }, [
+    accountId,
+    bookAccounts,
+    categories,
+    categoryId,
+    destAccountId,
+    loadingMeta,
+    receiptAccountId,
+    receiptCategoryId,
+  ]);
+
+  useEffect(() => {
+    if (!receiptFile) {
+      setReceiptPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(receiptFile);
+    setReceiptPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [receiptFile]);
+
+  const activeAccount = bookAccounts.find((a) => a.id === accountId);
+  const activeCurrency = activeAccount?.currency ?? currency;
+
+  const filteredCategories = useMemo(
+    () =>
+      categories.filter(
+        (c) => c.kind === (txType === "income" ? "income" : "expense")
+      ),
+    [categories, txType]
   );
 
   useEffect(() => {
@@ -128,9 +211,13 @@ export default function AddTransactionPage() {
     setSuccessMsg(null);
     setDupWarning(null);
 
-    const parsedAmt = parseIdrAmount(amountInput);
+    const parsedAmt = parseAmountInputToMinor(amountInput, activeCurrency);
     if (!parsedAmt) {
-      setErrorMsg("Nominal tidak valid. Contoh: 45000 atau 45 ribu.");
+      setErrorMsg(
+        activeCurrency === "USD"
+          ? "Masukkan jumlah positif dengan maksimal dua desimal (mis. 12.34)."
+          : "Nominal tidak valid. Contoh: 45000 atau 45 ribu."
+      );
       return;
     }
     if (!accountId) {
@@ -152,105 +239,40 @@ export default function AddTransactionPage() {
           status,
           account_id: accountId,
           destination_account_id: txType === "transfer" ? destAccountId : null,
-          category_id:
-            txType === "transfer" || txType === "adjustment" ? null : categoryId || null,
+          category_id: txType === "transfer" ? null : categoryId || null,
           amount_minor: parsedAmt,
+          currency: activeCurrency,
           local_date: localDate,
           description: description.trim(),
-          merchant: merchant.trim() || null,
-          is_refund: isRefund,
-          is_expected: isExpected,
-          adjustment_direction: txType === "adjustment" ? adjDirection : null,
           input_source: "manual",
         }),
       });
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setErrorMsg(typeof json.error === "string" ? json.error : "Gagal menyimpan.");
+        setErrorMsg(
+          typeof json.error === "string" ? json.error : "Gagal menyimpan transaksi."
+        );
         return;
       }
 
-      window.localStorage.setItem("mtp_last_account", accountId);
-      if (categoryId) window.localStorage.setItem("mtp_last_category", categoryId);
+      try {
+        window.localStorage.setItem("mtp_last_account", accountId);
+        if (categoryId) window.localStorage.setItem("mtp_last_category", categoryId);
+      } catch {
+        // ignore storage errors
+      }
       if (json.possible_duplicate_warning) {
         setDupWarning(json.possible_duplicate_warning);
       }
 
+      const moneyText = formatCurrencyMinor(parsedAmt, activeCurrency);
       setSuccessMsg(
         status === "draft"
-          ? `Draft ${formatMoney(parsedAmt)} disimpan untuk review.`
-          : `Transaksi ${formatMoney(parsedAmt)} berhasil diposting!`
+          ? `Draft ${moneyText} disimpan untuk review.`
+          : `Transaksi ${moneyText} berhasil diposting!`
       );
       setAmountInput("");
       setDescription("");
-      setMerchant("");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleParseNlp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    setNlpParsing(true);
-    try {
-      const res = await fetch("/api/ai/parse-text", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: nlpText }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setErrorMsg(json.error || "Gagal membaca teks.");
-        return;
-      }
-      setNlpDraft(json.draft);
-      setNlpDupWarn(json.duplicate_check?.duplicate ? json.duplicate_check.reason : null);
-    } finally {
-      setNlpParsing(false);
-    }
-  };
-
-  const confirmNlpDraft = async (status: "draft" | "posted") => {
-    if (!nlpDraft) return;
-    setErrorMsg(null);
-    if (!nlpDraft.amount_minor || !nlpDraft.account_id) {
-      setErrorMsg("Lengkapi nominal dan akun terlebih dahulu sebelum menyimpan.");
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const res = await fetch("/api/transactions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          type: nlpDraft.type,
-          status,
-          account_id: nlpDraft.account_id,
-          destination_account_id: nlpDraft.destination_account_id,
-          category_id: nlpDraft.type === "transfer" ? null : nlpDraft.category_id,
-          amount_minor: nlpDraft.amount_minor,
-          local_date: nlpDraft.local_date || toLocalDate(new Date()),
-          description: nlpDraft.description,
-          merchant: nlpDraft.merchant,
-          input_source: "nlp",
-          ai_confidence: nlpDraft.field_confidence.amount ?? null,
-          ai_field_confidence: nlpDraft.field_confidence,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setErrorMsg(typeof json.error === "string" ? json.error : "Gagal menyimpan.");
-        return;
-      }
-      setSuccessMsg(
-        status === "draft"
-          ? "Hasil NLP disimpan sebagai draft."
-          : "Draft NLP dikonfirmasi dan diposting!"
-      );
-      setNlpDraft(null);
-      setNlpText("");
     } finally {
       setSubmitting(false);
     }
@@ -260,6 +282,7 @@ export default function AddTransactionPage() {
     e.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
+    setReceiptWarning(null);
     if (!receiptFile) {
       setErrorMsg("Pilih foto struk atau PDF terlebih dahulu.");
       return;
@@ -276,9 +299,13 @@ export default function AddTransactionPage() {
         method: "POST",
         body: fd,
       });
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         setErrorMsg(json.error || "Gagal memproses struk.");
+        return;
+      }
+      if (json.warning_code === "receipt_vision_unsupported") {
+        setReceiptWarning(json.warning);
         return;
       }
       const ex: AiReceiptExtractionResult = json.extracted;
@@ -290,8 +317,11 @@ export default function AddTransactionPage() {
         suggestedCategoryId: json.suggested_category_id,
       });
       if (json.suggested_account_id) setReceiptAccountId(json.suggested_account_id);
-      if (json.suggested_category_id) setReceiptCategoryId(json.suggested_category_id);
-      setReceiptAmountText(ex.total_minor ? String(ex.total_minor) : "");
+      if (json.suggested_category_id)
+        setReceiptCategoryId(json.suggested_category_id);
+      setReceiptAmountText(
+        ex.total_minor ? minorToInputString(ex.total_minor, currency) : ""
+      );
       setReceiptDate(ex.occurred_date || toLocalDate(new Date()));
       setReceiptMerchant(ex.merchant || "");
     } finally {
@@ -302,7 +332,9 @@ export default function AddTransactionPage() {
   const confirmReceiptDraft = async () => {
     if (!receiptResult) return;
     setErrorMsg(null);
-    const amt = parseIdrAmount(receiptAmountText);
+    const recAcc = accounts.find((a) => a.id === receiptAccountId);
+    const recCurr = recAcc?.currency ?? currency;
+    const amt = parseAmountInputToMinor(receiptAmountText, recCurr);
     if (!amt || !receiptAccountId) {
       setErrorMsg("Total struk dan akun pembayaran wajib diisi.");
       return;
@@ -321,7 +353,9 @@ export default function AddTransactionPage() {
             amount_minor: amt,
             local_date: receiptDate,
             merchant: receiptMerchant || null,
-            description: receiptMerchant ? `Struk: ${receiptMerchant}` : "Struk Terkonfirmasi",
+            description: receiptMerchant
+              ? `Struk: ${receiptMerchant}`
+              : "Struk Terkonfirmasi",
           }),
         });
       } else {
@@ -334,9 +368,12 @@ export default function AddTransactionPage() {
             account_id: receiptAccountId,
             category_id: receiptCategoryId || null,
             amount_minor: amt,
+            currency: recCurr,
             local_date: receiptDate,
             merchant: receiptMerchant || null,
-            description: receiptMerchant ? `Struk: ${receiptMerchant}` : "Struk Terkonfirmasi",
+            description: receiptMerchant
+              ? `Struk: ${receiptMerchant}`
+              : "Struk Terkonfirmasi",
             input_source: "receipt",
             receipt_id: receiptResult.receiptId,
           }),
@@ -346,10 +383,62 @@ export default function AddTransactionPage() {
         setErrorMsg("Gagal mengonfirmasi struk.");
         return;
       }
-      setSuccessMsg(`Struk dikonfirmasi & diposting (${formatMoney(amt)}).`);
+      setSuccessMsg(
+        `Struk dikonfirmasi & diposting (${formatCurrencyMinor(amt, recCurr)}).`
+      );
       setReceiptResult(null);
       setReceiptFile(null);
       setReceiptHint("");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const submitManualReceiptFallback = async (status: "draft" | "posted") => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    const recAcc = accounts.find((a) => a.id === receiptAccountId);
+    const recCurr = recAcc?.currency ?? currency;
+    const amt = parseAmountInputToMinor(receiptAmountText, recCurr);
+    if (!amt || !receiptAccountId) {
+      setErrorMsg("Nominal struk dan akun pembayaran wajib diisi.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/transactions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "expense",
+          status,
+          account_id: receiptAccountId,
+          category_id: receiptCategoryId || null,
+          amount_minor: amt,
+          currency: recCurr,
+          local_date: receiptDate,
+          merchant: receiptMerchant.trim() || null,
+          description: receiptMerchant.trim()
+            ? `Struk: ${receiptMerchant.trim()}`
+            : "Transaksi dari struk",
+          notes: receiptHint.trim(),
+          input_source: "manual",
+        }),
+      });
+      if (!res.ok) {
+        setErrorMsg("Gagal menyimpan transaksi.");
+        return;
+      }
+      const moneyText = formatCurrencyMinor(amt, recCurr);
+      setSuccessMsg(
+        status === "draft"
+          ? `Draft ${moneyText} disimpan.`
+          : `Transaksi ${moneyText} berhasil diposting!`
+      );
+      setReceiptAmountText("");
+      setReceiptMerchant("");
+      setReceiptHint("");
+      setReceiptFile(null);
     } finally {
       setSubmitting(false);
     }
@@ -359,574 +448,669 @@ export default function AddTransactionPage() {
     setTab(next);
     setErrorMsg(null);
     setSuccessMsg(null);
-    router.replace(next === "manual" ? "/add" : `/add?tab=${next}`);
+    setReceiptWarning(null);
+    router.replace(next === "manual" ? "/add" : "/add?tab=receipt");
   };
 
+  const isTransfer = txType === "transfer";
+  const isExpense = txType === "expense";
+  const currencyPrefix =
+    activeCurrency === "USD" ? "$" : activeCurrency === "JPY" ? "¥" : "Rp";
+  const amountPrefix = `${isTransfer ? "" : isExpense ? "-" : "+"}${currencyPrefix}`;
+
+  const canUseReceiptVision =
+    effectiveAi.available && effectiveAi.capabilities.receipt_vision;
+  const isNonVisionProvider =
+    effectiveAi.configured && !effectiveAi.capabilities.receipt_vision;
+
   return (
-    <div className="max-w-xl mx-auto space-y-4">
-      <div>
-        <h1 className="text-xl font-bold tracking-tight">Catat Transaksi</h1>
-        <p className="text-xs text-mutedForeground">
-          Input cepat satu tangan, kalimat bebas, atau foto struk. Hasil AI selalu menjadi draft.
-        </p>
-      </div>
+    <div className="mx-auto max-w-3xl space-y-5">
+      <PageHeader title="Catat Transaksi" />
 
-      {/* Mode Switcher */}
-      <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-muted border border-cardBorder">
-        <button
-          type="button"
-          onClick={() => switchTab("manual")}
-          className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold touch-target ${
-            tab === "manual" ? "bg-card text-foreground shadow-sm" : "text-mutedForeground"
-          }`}
-        >
-          <PenLine className="w-4 h-4" />
-          <span>Manual</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => switchTab("nlp")}
-          className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold touch-target ${
-            tab === "nlp" ? "bg-card text-foreground shadow-sm" : "text-mutedForeground"
-          }`}
-        >
-          <MessageSquareText className="w-4 h-4" />
-          <span>Teks AI</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => switchTab("receipt")}
-          className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold touch-target ${
-            tab === "receipt" ? "bg-card text-foreground shadow-sm" : "text-mutedForeground"
-          }`}
-        >
-          <Camera className="w-4 h-4" />
-          <span>Struk</span>
-        </button>
-      </div>
-
-      {errorMsg && (
-        <div className="p-3 rounded-xl border border-red-300 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
-          {errorMsg}
-        </div>
-      )}
-      {dupWarning && (
-        <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-200 flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 shrink-0" />
-          <span>Kemungkinan duplikat: {dupWarning}</span>
-        </div>
-      )}
-      {successMsg && (
-        <div className="p-3 rounded-xl border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{successMsg}</span>
-        </div>
+      {!loadingMeta && bookAccounts.length === 0 && (
+        <FeedbackPanel
+          kind="empty"
+          title="Belum ada akun aktif"
+          description={`Tambahkan akun ${currency} terlebih dahulu sebelum mencatat transaksi.`}
+          action={
+            <Link href="/accounts" className="cta">
+              {t("Buka Akun")}
+            </Link>
+          }
+        />
       )}
 
-      {/* TAB 1: MANUAL ENTRY */}
-      {tab === "manual" && (
-        <div className="rounded-xl border border-cardBorder bg-card p-4 space-y-4">
-          <div className="grid grid-cols-4 gap-1.5">
-            {(
-              [
-                { id: "expense", label: "Keluar" },
-                { id: "income", label: "Masuk" },
-                { id: "transfer", label: "Transfer" },
-                { id: "adjustment", label: "Koreksi" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setTxType(opt.id)}
-                className={`py-2 rounded-lg border text-xs font-semibold touch-target ${
-                  txType === opt.id
-                    ? "border-primary bg-primary text-primaryForeground"
-                    : "border-cardBorder text-mutedForeground hover:bg-muted"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          <div>
-            <label htmlFor="manual-amount" className="block text-xs font-medium mb-1">
-              Nominal (IDR — bisa ketik 45000 atau &ldquo;45 ribu&rdquo;)
-            </label>
-            <input
-              id="manual-amount"
-              type="text"
-              inputMode="decimal"
-              value={amountInput}
-              onChange={(e) => setAmountInput(e.target.value)}
-              placeholder="Contoh: 45000 atau 150k"
-              className="w-full px-3 py-3 rounded-xl border border-cardBorder bg-background text-lg font-bold tabular-nums touch-target focus:outline-none focus:ring-2 focus:ring-primary"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="manual-account" className="block text-xs font-medium mb-1">
-                {txType === "transfer" ? "Dari Akun" : "Akun"}
-              </label>
-              <select
-                id="manual-account"
-                value={accountId}
-                disabled={loadingMeta}
-                onChange={(e) => setAccountId(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-              >
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name} ({a.type})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {txType === "transfer" ? (
-              <div>
-                <label htmlFor="manual-dest-account" className="block text-xs font-medium mb-1">
-                  Ke Akun Tujuan
-                </label>
-                <select
-                  id="manual-dest-account"
-                  value={destAccountId}
-                  onChange={(e) => setDestAccountId(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-                >
-                  {accounts
-                    .filter((a) => a.id !== accountId)
-                    .map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name} ({a.type})
-                      </option>
-                    ))}
-                </select>
-              </div>
-            ) : txType === "adjustment" ? (
-              <div>
-                <label htmlFor="adj-dir" className="block text-xs font-medium mb-1">
-                  Arah Penyesuaian
-                </label>
-                <select
-                  id="adj-dir"
-                  value={adjDirection}
-                  onChange={(e) => setAdjDirection(e.target.value as "credit" | "debit")}
-                  className="w-full px-3 py-2.5 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-                >
-                  <option value="credit">Tambah Saldo (+)</option>
-                  <option value="debit">Kurangi Saldo (-)</option>
-                </select>
-              </div>
-            ) : (
-              <div>
-                <label htmlFor="manual-category" className="block text-xs font-medium mb-1">
-                  Kategori
-                </label>
-                <select
-                  id="manual-category"
-                  value={categoryId}
-                  onChange={(e) => setCategoryId(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-                >
-                  {filteredCategories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="manual-date" className="block text-xs font-medium mb-1">
-                Tanggal (WIB)
-              </label>
-              <input
-                id="manual-date"
-                type="date"
-                value={localDate}
-                onChange={(e) => setLocalDate(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-              />
-            </div>
-            <div>
-              <label htmlFor="manual-desc" className="block text-xs font-medium mb-1">
-                Keterangan
-              </label>
-              <input
-                id="manual-desc"
-                type="text"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Mis. Kopi Kenangan / Makan siang"
-                className="w-full px-3 py-2.5 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-4 text-xs">
-            <label className="inline-flex items-center gap-2 min-h-[36px]">
-              <input
-                type="checkbox"
-                checked={isRefund}
-                onChange={(e) => setIsRefund(e.target.checked)}
-              />
-              <span>Ini Refund</span>
-            </label>
-            {txType === "income" && (
-              <label className="inline-flex items-center gap-2 min-h-[36px]">
-                <input
-                  type="checkbox"
-                  checked={isExpected}
-                  onChange={(e) => setIsExpected(e.target.checked)}
-                />
-                <span>Pemasukan Ekspektasi (belum cair)</span>
-              </label>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 pt-1">
+      {bookAccounts.length > 0 && (
+        <div className="panel space-y-6 p-5 sm:p-7">
+          <div className="segment" role="group" aria-label={t("Catat Transaksi")}>
             <button
               type="button"
-              disabled={submitting}
-              onClick={() => submitManual("draft")}
-              className="py-2.5 px-3 rounded-xl border border-cardBorder font-semibold text-sm hover:bg-muted touch-target disabled:opacity-60"
+              aria-pressed={tab === "manual"}
+              onClick={() => switchTab("manual")}
+              className="option"
             >
-              Simpan Draft
+              <PencilLine size={17} aria-hidden="true" />
+              <span>{t("Catat Manual")}</span>
             </button>
             <button
               type="button"
-              disabled={submitting}
-              onClick={() => submitManual("posted")}
-              className="py-2.5 px-3 rounded-xl bg-primary text-primaryForeground font-semibold text-sm touch-target disabled:opacity-60"
+              aria-pressed={tab === "receipt"}
+              onClick={() => switchTab("receipt")}
+              className="option"
             >
-              {submitting ? "Menyimpan..." : "Catat & Posting"}
+              <Camera size={17} aria-hidden="true" />
+              <span>{t("Upload Struk")}</span>
             </button>
           </div>
-        </div>
-      )}
 
-      {/* TAB 2: NATURAL LANGUAGE INPUT */}
-      {tab === "nlp" && (
-        <div className="rounded-xl border border-cardBorder bg-card p-4 space-y-4">
-          <form onSubmit={handleParseNlp} className="space-y-3">
-            <div>
-              <label htmlFor="nlp-input" className="block text-xs font-medium mb-1">
-                Ketik transaksi dalam bahasa sehari-hari
-              </label>
-              <textarea
-                id="nlp-input"
-                rows={3}
-                value={nlpText}
-                onChange={(e) => setNlpText(e.target.value)}
-                placeholder='Contoh: "Makan siang 45 ribu pakai BCA hari ini"'
-                className="w-full px-3 py-2.5 rounded-xl border border-cardBorder bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-              />
+          {errorMsg && <InlineFeedback kind="error">{errorMsg}</InlineFeedback>}
+          {receiptWarning && (
+            <InlineFeedback kind="error">{receiptWarning}</InlineFeedback>
+          )}
+          {dupWarning && (
+            <div className="flex items-start gap-2.5 rounded-2xl border p-4 text-sm text-[var(--warning)]">
+              <AlertTriangle size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <span>Kemungkinan duplikat: {dupWarning}</span>
             </div>
+          )}
+          {successMsg && <InlineFeedback kind="success">{successMsg}</InlineFeedback>}
 
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                "Makan siang 45 ribu pakai BCA hari ini",
-                "Gaji masuk 8 juta ke BCA tanggal 25",
-                "Transfer 500 ribu dari BCA ke GoPay",
-                "Beli bensin 150k cash kemarin",
-              ].map((ex) => (
-                <button
-                  key={ex}
-                  type="button"
-                  onClick={() => setNlpText(ex)}
-                  className="text-[11px] px-2.5 py-1 rounded-full bg-muted text-mutedForeground hover:text-foreground"
-                >
-                  {ex}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="submit"
-              disabled={nlpParsing || !nlpText.trim()}
-              className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target disabled:opacity-60"
+          {tab === "manual" && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitManual("posted");
+              }}
+              className="space-y-6"
             >
-              <Sparkles className="w-4 h-4" />
-              <span>{nlpParsing ? "Menganalisis..." : "Buat Preview Draft"}</span>
-            </button>
-          </form>
+              <div
+                className="grid grid-cols-3 gap-2"
+                role="group"
+                aria-label={t("Jenis transaksi")}
+              >
+                {(
+                  [
+                    {
+                      id: "expense",
+                      label: "Pengeluaran",
+                      icon: ArrowUpRight,
+                      colorVar: "var(--expense-text)",
+                      borderVar: "var(--expense)",
+                    },
+                    {
+                      id: "income",
+                      label: "Pemasukan",
+                      icon: ArrowDownLeft,
+                      colorVar: "var(--income-text)",
+                      borderVar: "var(--income)",
+                    },
+                    {
+                      id: "transfer",
+                      label: "Transfer",
+                      icon: ArrowLeftRight,
+                      colorVar: "var(--primary)",
+                      borderVar: "var(--primary)",
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const Icon = opt.icon;
+                  const active = txType === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setTxType(opt.id);
+                        setErrorMsg(null);
+                      }}
+                      style={
+                        active
+                          ? { borderColor: opt.borderVar, color: opt.colorVar }
+                          : undefined
+                      }
+                      className={`flex min-h-12 flex-col items-center justify-center gap-1 rounded-full border py-2 text-xs sm:text-sm ${
+                        active ? "bg-active font-medium" : "text-secondary hover:bg-muted"
+                      }`}
+                    >
+                      <Icon size={17} aria-hidden="true" />
+                      <span>{t(opt.label)}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
-          {nlpDraft && (
-            <div className="pt-3 border-t border-cardBorder space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold">Review Draft AI</h2>
-                <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
-                  Belum Diposting
+              <label className="field" htmlFor="manual-amount">
+                <span>
+                  {t("Nominal")} ({activeCurrency})
                 </span>
-              </div>
+                <span
+                  className="flex min-w-0 items-baseline gap-2 border-b pb-3 text-[34px] font-bold tracking-tight sm:text-[42px]"
+                  style={{
+                    color: isTransfer
+                      ? "var(--foreground)"
+                      : isExpense
+                        ? "var(--expense)"
+                        : "var(--income)",
+                  }}
+                >
+                  <span className="shrink-0 whitespace-nowrap">{amountPrefix}</span>
+                  <input
+                    id="manual-amount"
+                    type="text"
+                    inputMode={activeCurrency === "USD" ? "decimal" : "numeric"}
+                    value={amountInput}
+                    onChange={(e) => {
+                      setAmountInput(e.target.value);
+                      setErrorMsg(null);
+                    }}
+                    placeholder="0"
+                    autoComplete="off"
+                    maxLength={18}
+                    className="min-w-0 w-full bg-transparent tabular-nums placeholder:text-current focus:outline-none"
+                  />
+                </span>
+              </label>
 
-              {(nlpDraft.warnings.length > 0 || nlpDupWarn) && (
-                <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-300 text-xs space-y-1">
-                  {nlpDupWarn && <div className="font-semibold">Duplikat terdeteksi: {nlpDupWarn}</div>}
-                  {nlpDraft.warnings.map((w, i) => (
-                    <div key={i}>• {w}</div>
-                  ))}
-                </div>
+              {!isTransfer && (
+                <fieldset>
+                  <legend className="mb-3 text-sm text-secondary">
+                    {t("Kategori")}
+                  </legend>
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 sm:gap-3">
+                    {filteredCategories.map((cat) => {
+                      const visual = resolveCategoryVisual(
+                        cat.icon,
+                        cat.color,
+                        cat.name
+                      );
+                      const Icon = visual.icon;
+                      const active = categoryId === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          data-category-id={cat.id}
+                          data-category-color={visual.color}
+                          aria-pressed={active}
+                          onClick={() => setCategoryId(cat.id)}
+                          className={`flex min-w-0 flex-col items-center gap-2 rounded-badge border py-3 text-xs sm:text-sm ${
+                            active
+                              ? "border-primary bg-active font-medium text-primary"
+                              : "text-secondary hover:bg-muted"
+                          }`}
+                        >
+                          <Icon
+                            size={23}
+                            style={{ color: `var(--${visual.color})` }}
+                            aria-hidden="true"
+                          />
+                          <span className="max-w-full break-words px-1">
+                            {t(cat.name)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
               )}
 
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div>
-                  <label className="block text-mutedForeground mb-1">Jenis</label>
-                  <select
-                    value={nlpDraft.type}
-                    onChange={(e) =>
-                      setNlpDraft({ ...nlpDraft, type: e.target.value as TransactionType })
-                    }
-                    className="w-full px-2.5 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-                  >
-                    <option value="expense">Expense</option>
-                    <option value="income">Income</option>
-                    <option value="transfer">Transfer</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-mutedForeground mb-1">
-                    Nominal (Conf: {Math.round((nlpDraft.field_confidence.amount ?? 0) * 100)}%)
+              {isTransfer ? (
+                <div className="space-y-4">
+                  {bookAccounts.length < 2 ? (
+                    <div className="space-y-3 rounded-2xl border p-4">
+                      <p className="text-sm text-secondary">
+                        {t("Transfer memerlukan minimal dua akun aktif.")}
+                      </p>
+                      <Link href="/accounts" className="quiet text-sm">
+                        {t("Buka Akun")}
+                      </Link>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid min-w-0 gap-3 sm:grid-cols-[1fr_auto_1fr] sm:items-end">
+                        <label className="field" htmlFor="manual-account">
+                          <span>{t("Akun asal")}</span>
+                          <select
+                            id="manual-account"
+                            value={accountId}
+                            disabled={loadingMeta}
+                            onChange={(e) => setAccountId(e.target.value)}
+                            className="control"
+                          >
+                            {bookAccounts.map((a) => (
+                              <option key={a.id} value={a.id}>
+                                {a.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <button
+                          type="button"
+                          aria-label={t("Tukar akun")}
+                          title={t("Tukar akun")}
+                          className="quiet mx-auto size-12 rotate-90 px-0 sm:rotate-0"
+                          onClick={() => {
+                            const prevSrc = accountId;
+                            setAccountId(destAccountId);
+                            setDestAccountId(prevSrc);
+                          }}
+                        >
+                          <ArrowLeftRight size={20} aria-hidden="true" />
+                        </button>
+                        <label className="field" htmlFor="manual-dest-account">
+                          <span>{t("Akun tujuan")}</span>
+                          <select
+                            id="manual-dest-account"
+                            value={destAccountId}
+                            onChange={(e) => setDestAccountId(e.target.value)}
+                            className="control"
+                          >
+                            <option value="">{t("Pilih akun tujuan")}</option>
+                            {bookAccounts
+                              .filter((a) => a.id !== accountId)
+                              .map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  {a.name}
+                                </option>
+                              ))}
+                          </select>
+                        </label>
+                      </div>
+                      <p className="text-sm leading-5 text-secondary">
+                        Saldo akun asal berkurang dan saldo akun tujuan bertambah. Saldo total, pemasukan, dan pengeluaran tidak berubah.
+                      </p>
+                    </>
+                  )}
+                  <label className="field" htmlFor="manual-date">
+                    <span>{t("Tanggal")}</span>
+                    <input
+                      id="manual-date"
+                      type="date"
+                      value={localDate}
+                      onChange={(e) => setLocalDate(e.target.value)}
+                      className="control"
+                    />
                   </label>
-                  <input
-                    type="number"
-                    value={nlpDraft.amount_minor ?? ""}
-                    onChange={(e) =>
-                      setNlpDraft({
-                        ...nlpDraft,
-                        amount_minor: e.target.value ? Number(e.target.value) : null,
-                      })
-                    }
-                    className="w-full px-2.5 py-2 rounded-lg border border-cardBorder bg-background text-sm font-semibold tabular-nums touch-target"
-                  />
                 </div>
-                <div>
-                  <label className="block text-mutedForeground mb-1">Akun</label>
-                  <select
-                    value={nlpDraft.account_id ?? ""}
-                    onChange={(e) => setNlpDraft({ ...nlpDraft, account_id: e.target.value })}
-                    className="w-full px-2.5 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-                  >
-                    <option value="">-- Pilih Akun --</option>
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                {nlpDraft.type === "transfer" ? (
-                  <div>
-                    <label className="block text-mutedForeground mb-1">Akun Tujuan</label>
+              ) : (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className="field" htmlFor="manual-account">
+                    <span>{t("Akun")}</span>
                     <select
-                      value={nlpDraft.destination_account_id ?? ""}
-                      onChange={(e) =>
-                        setNlpDraft({ ...nlpDraft, destination_account_id: e.target.value })
-                      }
-                      className="w-full px-2.5 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
+                      id="manual-account"
+                      value={accountId}
+                      disabled={loadingMeta}
+                      onChange={(e) => setAccountId(e.target.value)}
+                      className="control"
                     >
-                      <option value="">-- Pilih Tujuan --</option>
-                      {accounts.map((a) => (
+                      {bookAccounts.map((a) => (
                         <option key={a.id} value={a.id}>
                           {a.name}
                         </option>
                       ))}
                     </select>
-                  </div>
-                ) : (
-                  <div>
-                    <label className="block text-mutedForeground mb-1">Kategori</label>
-                    <select
-                      value={nlpDraft.category_id ?? ""}
-                      onChange={(e) => setNlpDraft({ ...nlpDraft, category_id: e.target.value })}
-                      className="w-full px-2.5 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-                    >
-                      <option value="">-- Pilih Kategori --</option>
-                      {categories
-                        .filter((c) => c.kind === (nlpDraft.type === "income" ? "income" : "expense"))
-                        .map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => confirmNlpDraft("draft")}
-                  className="py-2.5 rounded-xl border border-cardBorder text-sm font-semibold touch-target"
-                >
-                  Simpan Draft
-                </button>
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => confirmNlpDraft("posted")}
-                  className="py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target"
-                >
-                  Konfirmasi &amp; Posting
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB 3: RECEIPT SCAN / UPLOAD */}
-      {tab === "receipt" && (
-        <div className="rounded-xl border border-cardBorder bg-card p-4 space-y-4">
-          <form onSubmit={handleUploadReceipt} className="space-y-3">
-            <div>
-              <label htmlFor="receipt-file" className="block text-xs font-medium mb-1">
-                Foto Struk atau Bukti Bayar (JPEG, PNG, WebP, PDF maks 5MB)
-              </label>
-              <input
-                id="receipt-file"
-                type="file"
-                accept="image/jpeg,image/png,image/webp,application/pdf"
-                capture="environment"
-                onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
-                className="w-full text-xs file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-muted file:text-foreground file:font-medium"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="receipt-hint" className="block text-xs font-medium mb-1">
-                Catatan Tambahan (opsional)
-              </label>
-              <input
-                id="receipt-hint"
-                type="text"
-                value={receiptHint}
-                onChange={(e) => setReceiptHint(e.target.value)}
-                placeholder="Mis. Kopi Tuku pakai BCA"
-                className="w-full px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-              />
-            </div>
-
-            <div>
-              <span className="block text-xs font-medium mb-1">Kebijakan Penyimpanan Gambar</span>
-              <div className="space-y-1.5 text-xs">
-                {(
-                  [
-                    { id: "keep", label: "Simpan file struk di storage privat" },
-                    { id: "delete_after_extraction", label: "Hapus gambar segera setelah ekstraksi" },
-                    { id: "delete_after_confirm", label: "Hapus gambar setelah transaksi dikonfirmasi" },
-                  ] as const
-                ).map((p) => (
-                  <label key={p.id} className="flex items-center gap-2">
-                    <input
-                      type="radio"
-                      name="retention"
-                      checked={retention === p.id}
-                      onChange={() => setRetention(p.id)}
-                    />
-                    <span>{p.label}</span>
                   </label>
-                ))}
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={uploadingReceipt || !receiptFile}
-              className="w-full py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target disabled:opacity-60"
-            >
-              {uploadingReceipt ? "Mengekstrak Struk..." : "Ekstrak ke Draft"}
-            </button>
-          </form>
-
-          {receiptResult && (
-            <div className="pt-3 border-t border-cardBorder space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold">Review Hasil Ekstraksi Struk</h2>
-                <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
-                  Draft
-                </span>
-              </div>
-
-              {receiptResult.extracted.unresolved_fields.length > 0 && (
-                <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-300 text-xs">
-                  Field belum terbaca (unresolved):{" "}
-                  <span className="font-semibold">
-                    {receiptResult.extracted.unresolved_fields.join(", ")}
-                  </span>
+                  <label className="field" htmlFor="manual-date">
+                    <span>{t("Tanggal")}</span>
+                    <input
+                      id="manual-date"
+                      type="date"
+                      value={localDate}
+                      onChange={(e) => setLocalDate(e.target.value)}
+                      className="control"
+                    />
+                  </label>
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div>
-                  <label className="block text-mutedForeground mb-1">Merchant</label>
-                  <input
-                    type="text"
-                    value={receiptMerchant}
-                    onChange={(e) => setReceiptMerchant(e.target.value)}
-                    placeholder="Tidak terbaca"
-                    className="w-full px-2.5 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-                  />
-                </div>
-                <div>
-                  <label className="block text-mutedForeground mb-1">Total (IDR)</label>
-                  <input
-                    type="text"
-                    value={receiptAmountText}
-                    onChange={(e) => setReceiptAmountText(e.target.value)}
-                    placeholder="Wajib diisi"
-                    className="w-full px-2.5 py-2 rounded-lg border border-cardBorder bg-background text-sm font-bold tabular-nums touch-target"
-                  />
-                </div>
-                <div>
-                  <label className="block text-mutedForeground mb-1">Akun</label>
-                  <select
-                    value={receiptAccountId}
-                    onChange={(e) => setReceiptAccountId(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-                  >
-                    {accounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-mutedForeground mb-1">Kategori</label>
-                  <select
-                    value={receiptCategoryId}
-                    onChange={(e) => setReceiptCategoryId(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-                  >
-                    <option value="">-- Pilih --</option>
-                    {categories
-                      .filter((c) => c.kind === "expense")
-                      .map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                  </select>
-                </div>
-              </div>
+              <label className="field" htmlFor="manual-desc">
+                <span>{t("Catatan")}</span>
+                <input
+                  id="manual-desc"
+                  type="text"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Nama transaksi (opsional)"
+                  className="control"
+                />
+              </label>
 
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={confirmReceiptDraft}
-                className="w-full py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target"
-              >
-                {submitting ? "Memposting..." : "Konfirmasi & Posting Struk"}
-              </button>
+              <div className="sticky-action space-y-2 border-t pt-4">
+                <button
+                  type="submit"
+                  disabled={submitting || (isTransfer && bookAccounts.length < 2)}
+                  className="cta w-full"
+                >
+                  {submitting ? t("Menyimpan...") : t("Simpan Transaksi")}
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting || (isTransfer && bookAccounts.length < 2)}
+                  onClick={() => void submitManual("draft")}
+                  className="quiet w-full text-xs"
+                >
+                  {t("Simpan Draft")}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {tab === "receipt" && (
+            <div className="space-y-5">
+              {!canUseReceiptVision ? (
+                <div className="space-y-5">
+                  <div className="rounded-badge border border-dashed bg-background p-5 text-center">
+                    {receiptPreviewUrl ? (
+                      <div className="mb-3">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={receiptPreviewUrl}
+                          alt="Pratinjau struk"
+                          className="mx-auto max-h-64 max-w-full rounded-xl object-contain"
+                        />
+                        <p className="mt-2 truncate text-xs text-secondary">
+                          {receiptFile?.name}
+                        </p>
+                      </div>
+                    ) : (
+                      <Camera
+                        size={30}
+                        className="mx-auto mb-3 text-primary"
+                        aria-hidden="true"
+                      />
+                    )}
+
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <label className="quiet cursor-pointer focus-within:ring-2">
+                        <ImagePlus size={17} aria-hidden="true" />
+                        <span>{receiptFile ? "Ganti gambar" : "Pilih gambar"}</span>
+                        <input
+                          id="receipt-file"
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          className="sr-only"
+                          onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
+                        />
+                      </label>
+                      {receiptFile && (
+                        <button
+                          type="button"
+                          className="quiet"
+                          onClick={() => setReceiptFile(null)}
+                        >
+                          <X size={16} aria-hidden="true" />
+                          <span>Hapus gambar</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="mt-4 flex items-start gap-2.5 rounded-2xl border p-3.5 text-left text-sm text-secondary">
+                      <AlertCircle
+                        size={17}
+                        className="mt-0.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0 space-y-1.5">
+                        <p className="font-medium text-foreground">
+                          {isNonVisionProvider
+                            ? `${effectiveAi.provider_label} tidak mendukung pembacaan gambar struk`
+                            : t("OCR / AI belum tersedia")}
+                        </p>
+                        <p className="leading-5">
+                          {isNonVisionProvider
+                            ? `Penyedia aktif (${effectiveAi.provider_label} · ${effectiveAi.model}) hanya mendukung pemrosesan teks dan belum mendukung ekstraksi gambar struk langsung. Beralihlah ke Gemini di Pengaturan atau isi detail transaksi di bawah secara manual.`
+                            : "Ekstraksi otomatis tidak aktif. Isi detail transaksi di bawah secara manual atau aktifkan AI Assist di Pengaturan."}
+                        </p>
+                        <div className="flex flex-wrap gap-3 pt-1 text-xs font-medium">
+                          <Link href="/settings" className="text-primary hover:underline">
+                            {t("Pengaturan")} AI Assist
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => switchTab("manual")}
+                            className="text-secondary hover:text-primary hover:underline"
+                          >
+                            {t("Catat Manual")}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="field">
+                      <span>{t("Merchant")}</span>
+                      <input
+                        type="text"
+                        value={receiptMerchant}
+                        onChange={(e) => setReceiptMerchant(e.target.value)}
+                        placeholder="Nama toko / merchant"
+                        className="control"
+                      />
+                    </label>
+                    <label className="field">
+                      <span>
+                        {t("Nominal")} ({currency})
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={receiptAmountText}
+                        onChange={(e) => setReceiptAmountText(e.target.value)}
+                        placeholder={currency === "USD" ? "12.34" : "45000"}
+                        className="control font-bold tabular-nums"
+                      />
+                    </label>
+                    <label className="field">
+                      <span>{t("Akun")}</span>
+                      <select
+                        value={receiptAccountId}
+                        onChange={(e) => setReceiptAccountId(e.target.value)}
+                        className="control"
+                      >
+                        {bookAccounts.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="field">
+                      <span>{t("Kategori")}</span>
+                      <select
+                        value={receiptCategoryId}
+                        onChange={(e) => setReceiptCategoryId(e.target.value)}
+                        className="control"
+                      >
+                        <option value="">-- Pilih --</option>
+                        {categories
+                          .filter((c) => c.kind === "expense")
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {t(c.name)}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      disabled={submitting || !bookAccounts.length}
+                      onClick={() => submitManualReceiptFallback("draft")}
+                      className="quiet"
+                    >
+                      {t("Simpan Draft")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting || !bookAccounts.length}
+                      onClick={() => submitManualReceiptFallback("posted")}
+                      className="cta"
+                    >
+                      {t("Simpan Transaksi")}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <form onSubmit={handleUploadReceipt} className="space-y-4">
+                    <label className="field" htmlFor="receipt-file">
+                      <span>
+                        Foto Struk atau Bukti Bayar (JPEG, PNG, WebP, PDF maks 5MB)
+                      </span>
+                      <input
+                        id="receipt-file"
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,application/pdf"
+                        capture="environment"
+                        onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
+                        className="w-full text-xs file:mr-3 file:rounded-full file:border file:bg-muted file:px-4 file:py-2 file:font-medium file:text-foreground"
+                      />
+                    </label>
+
+                    <label className="field" htmlFor="receipt-hint">
+                      <span>Catatan Tambahan (opsional)</span>
+                      <input
+                        id="receipt-hint"
+                        type="text"
+                        value={receiptHint}
+                        onChange={(e) => setReceiptHint(e.target.value)}
+                        placeholder="Mis. Kopi Tuku pakai BCA"
+                        className="control"
+                      />
+                    </label>
+
+                    <fieldset className="space-y-2 text-sm">
+                      <legend className="text-secondary">
+                        Kebijakan Penyimpanan Gambar
+                      </legend>
+                      {(
+                        [
+                          { id: "keep", label: "Simpan file struk di storage privat" },
+                          {
+                            id: "delete_after_extraction",
+                            label: "Hapus gambar segera setelah ekstraksi",
+                          },
+                          {
+                            id: "delete_after_confirm",
+                            label: "Hapus gambar setelah transaksi dikonfirmasi",
+                          },
+                        ] as const
+                      ).map((p) => (
+                        <label key={p.id} className="flex min-h-9 items-center gap-2">
+                          <input
+                            type="radio"
+                            name="retention"
+                            checked={retention === p.id}
+                            onChange={() => setRetention(p.id)}
+                          />
+                          <span>{p.label}</span>
+                        </label>
+                      ))}
+                    </fieldset>
+
+                    <button
+                      type="submit"
+                      disabled={uploadingReceipt || !receiptFile}
+                      className="cta w-full"
+                    >
+                      {uploadingReceipt
+                        ? "Mengekstrak Struk..."
+                        : "Ekstrak ke Draft"}
+                    </button>
+                  </form>
+
+                  {receiptResult && (
+                    <div className="space-y-4 border-t pt-5">
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-base font-medium">
+                          Review Hasil Ekstraksi Struk
+                        </h2>
+                        <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-[var(--warning)]">
+                          Draft
+                        </span>
+                      </div>
+
+                      {receiptResult.extracted.unresolved_fields.length > 0 && (
+                        <div className="rounded-2xl border bg-muted p-3 text-xs text-[var(--warning)]">
+                          Field belum terbaca (unresolved):{" "}
+                          <span className="font-semibold">
+                            {receiptResult.extracted.unresolved_fields.join(", ")}
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <label className="field">
+                          <span>{t("Merchant")}</span>
+                          <input
+                            type="text"
+                            value={receiptMerchant}
+                            onChange={(e) => setReceiptMerchant(e.target.value)}
+                            placeholder="Tidak terbaca"
+                            className="control"
+                          />
+                        </label>
+                        <label className="field">
+                          <span>Total ({currency})</span>
+                          <input
+                            type="text"
+                            value={receiptAmountText}
+                            onChange={(e) => setReceiptAmountText(e.target.value)}
+                            placeholder="Wajib diisi"
+                            className="control font-bold tabular-nums"
+                          />
+                        </label>
+                        <label className="field">
+                          <span>{t("Akun")}</span>
+                          <select
+                            value={receiptAccountId}
+                            onChange={(e) => setReceiptAccountId(e.target.value)}
+                            className="control"
+                          >
+                            {bookAccounts.map((a) => (
+                              <option key={a.id} value={a.id}>
+                                {a.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="field">
+                          <span>{t("Kategori")}</span>
+                          <select
+                            value={receiptCategoryId}
+                            onChange={(e) => setReceiptCategoryId(e.target.value)}
+                            className="control"
+                          >
+                            <option value="">-- Pilih --</option>
+                            {categories
+                              .filter((c) => c.kind === "expense")
+                              .map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                          </select>
+                        </label>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={confirmReceiptDraft}
+                        className="cta w-full"
+                      >
+                        {submitting
+                          ? "Memposting..."
+                          : "Konfirmasi & Posting Struk"}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           )}
         </div>

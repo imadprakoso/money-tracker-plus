@@ -1,14 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
+import { applyNoStoreHeaders, NO_STORE_HEADERS, noStoreJson } from "@/lib/http";
 import { filterTransactions } from "@/domain/ledger";
 import { serializeCsv } from "@/domain/csv";
 
+const ExportCurrencySchema = z.enum(["IDR", "USD", "SGD", "JPY"]);
+
 export async function GET(req: NextRequest) {
   const auth = await requireSessionUser();
-  if ("response" in auth) return auth.response;
+  if ("response" in auth) return applyNoStoreHeaders(auth.response);
 
   const sp = req.nextUrl.searchParams;
+  let currencyFilter: z.infer<typeof ExportCurrencySchema> | undefined;
+  if (sp.has("currency")) {
+    const parsedCurrency = ExportCurrencySchema.safeParse(sp.get("currency"));
+    if (!parsedCurrency.success) {
+      return noStoreJson(
+        { error: "Mata uang ekspor tidak valid." },
+        { status: 400 }
+      );
+    }
+    currencyFilter = parsedCurrency.data;
+  }
+
   const repo = await getRepository();
   const [accounts, categories, allTxs] = await Promise.all([
     repo.listAccounts(auth.user.id, true),
@@ -29,7 +45,7 @@ export async function GET(req: NextRequest) {
       undefined,
     status: (sp.get("status") as "draft" | "posted") || undefined,
     search: sp.get("search") || undefined,
-  });
+  }).filter((tx) => (!currencyFilter ? true : tx.currency === currencyFilter));
 
   const csv = serializeCsv(
     [
@@ -69,7 +85,7 @@ export async function GET(req: NextRequest) {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
       "Content-Disposition": 'attachment; filename="money-tracker-export.csv"',
-      "Cache-Control": "private, no-store",
+      ...NO_STORE_HEADERS,
     },
   });
 }

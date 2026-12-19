@@ -3,7 +3,10 @@
 import React, { useState } from "react";
 import { AlertCircle, CheckCircle2, Download, Upload } from "lucide-react";
 import type { CsvColumnMapping, ParsedCsvRowPreview } from "@/domain/csv";
-import { formatMoney } from "@/domain/money";
+import { useApp } from "@/components/Providers";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { InlineFeedback } from "@/components/ui/Feedback";
+import { formatCurrencyMinor } from "@/components/ui/formatters";
 
 interface ImportResponse {
   headers: string[];
@@ -19,6 +22,7 @@ interface ImportResponse {
 }
 
 export default function ImportCsvPage() {
+  const { currency, t } = useApp();
   const [filename, setFilename] = useState("notion-export.csv");
   const [csvText, setCsvText] = useState("");
   const [mapping, setMapping] = useState<CsvColumnMapping | null>(null);
@@ -54,7 +58,7 @@ export default function ImportCsvPage() {
           mapping: mapping ?? undefined,
         }),
       });
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(json.error || "Gagal memproses CSV.");
         return;
@@ -74,33 +78,31 @@ export default function ImportCsvPage() {
     a.href = url;
     a.download = "import-errors.csv";
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
-    <div className="space-y-4 max-w-4xl">
-      <div>
-        <h1 className="text-xl font-bold tracking-tight">Import CSV Notion</h1>
-        <p className="text-xs text-mutedForeground">
-          Upload file export CSV dari Notion template tanpa mengubah file asli. Jalankan Dry-Run dulu sebelum konfirmasi.
-        </p>
-      </div>
+    <div className="mx-auto max-w-4xl space-y-5">
+      <PageHeader
+        title="Impor CSV"
+        subtitle="Upload file export CSV tanpa mengubah data lama sebelum Anda konfirmasi. Jalankan Dry-Run terlebih dahulu."
+      />
 
-      {error && (
-        <div className="p-3 rounded-xl border border-red-300 bg-red-50 dark:bg-red-950/30 text-xs text-red-700">
-          {error}
-        </div>
-      )}
+      {error && <InlineFeedback kind="error">{error}</InlineFeedback>}
 
-      <div className="rounded-xl border border-cardBorder bg-card p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <input
-            type="file"
-            accept=".csv,text/csv"
-            aria-label="Upload file CSV"
-            onChange={onFileSelect}
-            className="text-xs file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-muted file:font-semibold"
-          />
+      <section className="panel space-y-4 p-5 sm:p-7">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <label className="quiet cursor-pointer">
+            <Upload size={16} aria-hidden="true" />
+            <span>{filename || "Pilih file CSV"}</span>
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              aria-label="Upload file CSV"
+              onChange={onFileSelect}
+              className="sr-only"
+            />
+          </label>
           <button
             type="button"
             onClick={() => {
@@ -115,22 +117,25 @@ export default function ImportCsvPage() {
               setResult(null);
               setMapping(null);
             }}
-            className="text-xs px-3 py-1.5 rounded-lg border border-cardBorder hover:bg-muted touch-target"
+            className="quiet text-xs"
           >
             Muat Contoh CSV Notion
           </button>
         </div>
 
-        <textarea
-          rows={5}
-          value={csvText}
-          onChange={(e) => setCsvText(e.target.value)}
-          placeholder="Atau tempel isi CSV di sini..."
-          className="w-full p-3 rounded-lg border border-cardBorder bg-background font-mono text-xs"
-        />
+        <label className="field">
+          <span>Isi CSV</span>
+          <textarea
+            rows={6}
+            value={csvText}
+            onChange={(e) => setCsvText(e.target.value)}
+            placeholder="Atau tempel isi CSV di sini..."
+            className="control h-auto py-3 font-mono text-xs"
+          />
+        </label>
 
         {result && mapping && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-cardBorder text-xs">
+          <div className="grid grid-cols-2 gap-3 border-t pt-4 sm:grid-cols-4">
             {(
               [
                 ["title", "Judul / Deskripsi"],
@@ -143,12 +148,14 @@ export default function ImportCsvPage() {
                 ["notes", "Catatan"],
               ] as const
             ).map(([field, label]) => (
-              <div key={field}>
-                <label className="block text-mutedForeground mb-1">{label}</label>
+              <label key={field} className="field text-xs">
+                <span>{label}</span>
                 <select
                   value={(mapping[field] as string) || ""}
-                  onChange={(e) => setMapping({ ...mapping, [field]: e.target.value })}
-                  className="w-full px-2 py-1.5 rounded border border-cardBorder bg-background text-xs"
+                  onChange={(e) =>
+                    setMapping({ ...mapping, [field]: e.target.value })
+                  }
+                  className="control h-10 text-xs"
                 >
                   <option value="">-- Abaikan --</option>
                   {result.headers.map((h) => (
@@ -157,43 +164,51 @@ export default function ImportCsvPage() {
                     </option>
                   ))}
                 </select>
-              </div>
+              </label>
             ))}
           </div>
         )}
 
-        <div className="flex flex-wrap gap-2 pt-1">
+        <div className="flex flex-wrap gap-3 pt-1">
           <button
             type="button"
             disabled={busy || !csvText.trim()}
             onClick={() => runImport(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-cardBorder text-sm font-semibold hover:bg-muted touch-target"
+            className="quiet"
           >
-            <Upload className="w-4 h-4" />
+            <Upload size={16} aria-hidden="true" />
             <span>Preview &amp; Dry-Run</span>
           </button>
           <button
             type="button"
             disabled={busy || !csvText.trim() || !result || result.valid_count === 0}
             onClick={() => runImport(false)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target disabled:opacity-50"
+            className="cta"
           >
-            <CheckCircle2 className="w-4 h-4" />
+            <CheckCircle2 size={16} aria-hidden="true" />
             <span>Konfirmasi Import ({result?.valid_count ?? 0} baris)</span>
           </button>
         </div>
-      </div>
+      </section>
 
       {result && (
-        <div className="rounded-xl border border-cardBorder bg-card p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap gap-3 tabular-nums">
-              <span>Total: <strong>{result.total_rows}</strong></span>
-              <span className="text-emerald-600">Valid: <strong>{result.valid_count}</strong></span>
-              <span className="text-amber-600">Duplikat: <strong>{result.duplicate_count}</strong></span>
-              <span className="text-red-600">Error: <strong>{result.error_count}</strong></span>
+        <section className="panel space-y-4 p-5 sm:p-7">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <div className="flex flex-wrap gap-4 tabular-nums">
+              <span>
+                Total: <strong>{result.total_rows}</strong>
+              </span>
+              <span className="text-income">
+                Valid: <strong>{result.valid_count}</strong>
+              </span>
+              <span className="text-[var(--warning)]">
+                Duplikat: <strong>{result.duplicate_count}</strong>
+              </span>
+              <span className="text-expense">
+                Error: <strong>{result.error_count}</strong>
+              </span>
               {!result.dry_run && (
-                <span className="font-bold text-primary">
+                <span className="font-semibold text-primary">
                   Berhasil diimport: {result.imported_count}
                 </span>
               )}
@@ -202,55 +217,70 @@ export default function ImportCsvPage() {
               <button
                 type="button"
                 onClick={downloadErrorCsv}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-cardBorder hover:bg-muted"
+                className="quiet text-xs"
               >
-                <Download className="w-3.5 h-3.5" />
+                <Download size={14} aria-hidden="true" />
                 <span>Download Baris Error</span>
               </button>
             )}
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left border-collapse">
+            <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-cardBorder text-mutedForeground">
-                  <th className="py-2 pr-2">#</th>
-                  <th className="py-2 pr-2">Status</th>
-                  <th className="py-2 pr-2">Tanggal</th>
-                  <th className="py-2 pr-2">Jenis</th>
-                  <th className="py-2 pr-2">Akun</th>
-                  <th className="py-2 pr-2">Deskripsi</th>
-                  <th className="py-2 text-right">Nominal</th>
+                <tr className="border-b text-secondary">
+                  <th className="py-2 pr-3">#</th>
+                  <th className="py-2 pr-3">{t("Status")}</th>
+                  <th className="py-2 pr-3">{t("Tanggal")}</th>
+                  <th className="py-2 pr-3">{t("Jenis")}</th>
+                  <th className="py-2 pr-3">{t("Akun")}</th>
+                  <th className="py-2 pr-3">{t("Deskripsi")}</th>
+                  <th className="py-2 text-right">{t("Nominal")}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-cardBorder">
+              <tbody className="divide-y">
                 {result.preview.map((row) => (
                   <tr key={row.rowNumber}>
-                    <td className="py-2 pr-2 tabular-nums">{row.rowNumber}</td>
-                    <td className="py-2 pr-2">
+                    <td className="py-2.5 pr-3 tabular-nums">{row.rowNumber}</td>
+                    <td className="py-2.5 pr-3">
                       {!row.valid ? (
-                        <span className="inline-flex items-center gap-1 text-red-600">
-                          <AlertCircle className="w-3 h-3" /> {row.error}
+                        <span className="inline-flex items-center gap-1 text-expense">
+                          <AlertCircle size={12} aria-hidden="true" /> {row.error}
                         </span>
                       ) : row.duplicate ? (
-                        <span className="text-amber-600 font-medium">Duplikat (skip)</span>
+                        <span className="font-medium text-[var(--warning)]">
+                          Duplikat (skip)
+                        </span>
                       ) : (
-                        <span className="text-emerald-600 font-medium">Siap</span>
+                        <span className="font-medium text-income">Siap</span>
                       )}
                     </td>
-                    <td className="py-2 pr-2 tabular-nums">{row.normalized?.local_date || "-"}</td>
-                    <td className="py-2 pr-2 capitalize">{row.normalized?.type || "-"}</td>
-                    <td className="py-2 pr-2">{row.normalized?.account_name || "-"}</td>
-                    <td className="py-2 pr-2">{row.normalized?.description || "-"}</td>
-                    <td className="py-2 text-right tabular-nums font-medium">
-                      {row.normalized ? formatMoney(row.normalized.amount_minor) : "-"}
+                    <td className="py-2.5 pr-3 tabular-nums">
+                      {row.normalized?.local_date || "-"}
+                    </td>
+                    <td className="py-2.5 pr-3 capitalize">
+                      {row.normalized?.type || "-"}
+                    </td>
+                    <td className="py-2.5 pr-3">
+                      {row.normalized?.account_name || "-"}
+                    </td>
+                    <td className="py-2.5 pr-3">
+                      {row.normalized?.description || "-"}
+                    </td>
+                    <td className="py-2.5 text-right font-medium tabular-nums">
+                      {row.normalized
+                        ? formatCurrencyMinor(
+                            row.normalized.amount_minor,
+                            currency
+                          )
+                        : "-"}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        </div>
+        </section>
       )}
     </div>
   );

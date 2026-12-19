@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { assertValidUuid, NotFoundError } from "@/domain/errors";
 import { requireSessionUser } from "@/lib/auth";
+import { CANONICAL_PALETTE_COLORS } from "@/lib/category-palette";
 import { getRepository } from "@/lib/data";
 import { toErrorResponse } from "@/lib/http";
 
@@ -10,7 +11,7 @@ const PatchCategorySchema = z.object({
   kind: z.enum(["income", "expense"]).optional(),
   parent_id: z.string().uuid().nullable().optional(),
   icon: z.string().max(32).optional(),
-  color: z.string().max(24).optional(),
+  color: z.enum(CANONICAL_PALETTE_COLORS).optional(),
   is_archived: z.boolean().optional(),
   reason: z.string().trim().max(240).optional(),
 });

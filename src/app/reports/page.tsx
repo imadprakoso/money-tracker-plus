@@ -1,0 +1,1150 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { ArrowLeftRight, Download, RotateCcw, SlidersHorizontal, X } from "lucide-react";
+import type {
+  Account,
+  Budget,
+  Category,
+  CurrencyCode,
+  SavingsGoal,
+  Transaction,
+} from "@/domain/types";
+import { toLocalDate } from "@/domain/dates";
+import { useApp } from "@/components/Providers";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { Modal } from "@/components/ui/Modal";
+import { StatusChip } from "@/components/ui/StatusChip";
+import { Tile } from "@/components/ui/Tile";
+import { resolveCategoryVisual } from "@/components/categories/category-icons";
+import { PrivateMoney, VisibilityButton } from "@/components/ui/VisibilityButton";
+import { FeedbackPanel } from "@/components/ui/Feedback";
+import { formatDateShort, formatDecimal } from "@/components/ui/formatters";
+import { TransactionDetailModal } from "@/components/transactions/TransactionDetailModal";
+import { ReportKpiCard } from "@/components/reports/ReportKpiCard";
+import {
+  CashFlowTrendChart,
+  CategorySpendingChart,
+  ReportChange,
+  ReportValue,
+} from "@/components/reports/ReportCharts";
+import {
+  buildReportDetailCsv,
+  buildReportSummaryCsv,
+  computeBucketPoints,
+  computeCanonicalReport,
+  getAutoGrain,
+  getPresetRange,
+  getPreviousInterval,
+  shiftIsoDay,
+  shiftMonthStart,
+  touchesAccount,
+  type ReportFilter,
+  type ReportGrain,
+  type ReportRangePreset,
+} from "@/components/reports/report-engine";
+
+const RANGE_OPTIONS: Record<ReportRangePreset, string> = {
+  this: "Bulan ini",
+  last: "Bulan lalu",
+  three: "3 bulan terakhir",
+  six: "6 bulan terakhir",
+  year: "Tahun berjalan",
+  lastYear: "Tahun lalu",
+  custom: "Rentang khusus",
+};
+
+const GROUP_OPTIONS: Record<"auto" | ReportGrain, string> = {
+  auto: "Otomatis",
+  day: "Harian",
+  week: "Mingguan",
+  month: "Bulanan",
+};
+
+const TYPE_OPTIONS: Record<
+  "income" | "expense" | "transfer" | "adjustment",
+  string
+> = {
+  income: "Pemasukan",
+  expense: "Pengeluaran",
+  transfer: "Transfer",
+  adjustment: "Penyesuaian",
+};
+
+const MOVEMENT_ROWS = [
+  ["openingMinor", "Saldo awal"],
+  ["incomeMinor", "Uang masuk"],
+  ["expensesMinor", "Uang keluar"],
+  ["transferInMinor", "Transfer masuk"],
+  ["transferOutMinor", "Transfer keluar"],
+  ["adjustmentMinor", "Koreksi saldo"],
+  ["closingMinor", "Saldo akhir"],
+] as const;
+
+export default function ReportsPage() {
+  const searchParams = useSearchParams();
+  const { currency, hidden, language, t } = useApp();
+
+  const todayLocal = useMemo(() => toLocalDate(new Date()), []);
+  const initialFilter = useMemo<ReportFilter>(
+    () => ({
+      start: shiftMonthStart(todayLocal, -2),
+      end: shiftIsoDay(shiftMonthStart(todayLocal, 1), -1),
+      accountId: "",
+      categoryId: "",
+      type: "",
+    }),
+    [todayLocal]
+  );
+
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [budgets, setBudgets] = useState<Budget[]>([]);
+  const [goals, setGoals] = useState<SavingsGoal[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [filter, setFilter] = useState<ReportFilter>(initialFilter);
+  const [preset, setPreset] = useState<ReportRangePreset>("three");
+  const [groupChoice, setGroupChoice] = useState<"auto" | ReportGrain>("auto");
+  const [compare, setCompare] = useState(
+    () => searchParams.get("compare") === "1"
+  );
+  const [sheet, setSheet] = useState<"" | "filters" | "export">("");
+  const [focusDrill, setFocusDrill] = useState<{
+    label: string;
+    match: (tx: Transaction) => boolean;
+  } | null>(null);
+  const [inspectId, setInspectId] = useState<string | null>(null);
+  const [rateInfoOpen, setRateInfoOpen] = useState(false);
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const [accRes, catRes, txRes, budRes, goalRes] = await Promise.all([
+        fetch("/api/accounts?includeArchived=true", { cache: "no-store" }),
+        fetch("/api/categories?includeArchived=true", { cache: "no-store" }),
+        fetch("/api/transactions", { cache: "no-store" }),
+        fetch("/api/budgets", { cache: "no-store" }),
+        fetch("/api/savings-goals?includeArchived=true", { cache: "no-store" }),
+      ]);
+      if (!accRes.ok || !catRes.ok || !txRes.ok) {
+        setErrorMsg("Laporan gagal dimuat");
+        return;
+      }
+      const [accJson, catJson, txJson, budJson, goalJson] = await Promise.all([
+        accRes.json(),
+        catRes.json(),
+        txRes.json(),
+        budRes.ok ? budRes.json() : Promise.resolve({ budgets: [] }),
+        goalRes.ok ? goalRes.json() : Promise.resolve({ goals: [] }),
+      ]);
+      setAccounts(accJson.accounts ?? []);
+      setCategories(catJson.categories ?? []);
+      setTransactions(txJson.transactions ?? []);
+      setBudgets(budJson.budgets ?? []);
+      setGoals(goalJson.goals ?? []);
+    } catch {
+      setErrorMsg("Laporan gagal dimuat");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const updateFilter = (next: Partial<ReportFilter>) => {
+    setFilter((prev) => ({ ...prev, ...next }));
+    setFocusDrill(null);
+  };
+
+  const resetAll = () => {
+    setFilter(initialFilter);
+    setPreset("three");
+    setGroupChoice("auto");
+    setCompare(false);
+    setFocusDrill(null);
+  };
+
+  const invalidRange =
+    !filter.start ||
+    !filter.end ||
+    filter.start > filter.end ||
+    filter.start < "1900-01-01" ||
+    filter.end > "9998-12-31";
+  const safeFilter = invalidRange ? initialFilter : filter;
+
+  const bookAccounts = useMemo(
+    () => accounts.filter((a) => a.currency === currency),
+    [accounts, currency]
+  );
+
+  const report = useMemo(
+    () =>
+      computeCanonicalReport({
+        accounts,
+        categories,
+        transactions,
+        budgets,
+        savingsGoals: goals,
+        filter: safeFilter,
+        currency,
+      }),
+    [accounts, categories, transactions, budgets, goals, safeFilter, currency]
+  );
+
+  const prevInterval = useMemo(
+    () => getPreviousInterval(safeFilter),
+    [safeFilter]
+  );
+
+  const previousReport = useMemo(
+    () =>
+      computeCanonicalReport({
+        accounts,
+        categories,
+        transactions,
+        budgets,
+        savingsGoals: goals,
+        filter: { ...safeFilter, ...prevInterval },
+        currency,
+      }),
+    [accounts, categories, transactions, budgets, goals, safeFilter, prevInterval, currency]
+  );
+
+  const hasPreviousData = previousReport.postedCount > 0;
+  const effectiveGrain: ReportGrain =
+    groupChoice === "auto" ? getAutoGrain(safeFilter) : groupChoice;
+
+  const bucketPoints = useMemo(
+    () =>
+      computeBucketPoints(
+        report.rows,
+        safeFilter,
+        effectiveGrain,
+        safeFilter.categoryId
+      ),
+    [report.rows, safeFilter, effectiveGrain]
+  );
+  const previousBucketPoints = useMemo(
+    () =>
+      hasPreviousData
+        ? computeBucketPoints(
+            previousReport.rows,
+            prevInterval,
+            effectiveGrain,
+            safeFilter.categoryId
+          )
+        : [],
+    [hasPreviousData, previousReport.rows, prevInterval, effectiveGrain, safeFilter.categoryId]
+  );
+
+  const sourceList = useMemo(
+    () => (focusDrill ? report.rows.filter(focusDrill.match) : report.rows),
+    [focusDrill, report.rows]
+  );
+
+  const accMap = useMemo(
+    () => new Map(accounts.map((a) => [a.id, a.name])),
+    [accounts]
+  );
+  const catMap = useMemo(
+    () => new Map(categories.map((c) => [c.id, c.name])),
+    [categories]
+  );
+  const catObjMap = useMemo(
+    () => new Map(categories.map((c) => [c.id, c])),
+    [categories]
+  );
+
+  const drillByCategories = (ids: string[], label: string) => {
+    setFocusDrill({
+      label,
+      match: (tx) =>
+        tx.status === "posted" &&
+        tx.type === "expense" &&
+        !tx.is_refund &&
+        (ids.includes(tx.category_id ?? "Lainnya") ||
+          tx.splits.some((s) => ids.includes(s.category_id ?? "Lainnya"))),
+    });
+  };
+
+  const downloadCsv = (summary: boolean) => {
+    if (hidden || invalidRange) return;
+    const content = summary
+      ? buildReportSummaryCsv({
+          filter: safeFilter,
+          report,
+          previousReport: compare && hasPreviousData ? previousReport : undefined,
+          t,
+        })
+      : buildReportDetailCsv({
+          rows: sourceList,
+          accounts,
+          categories,
+          language,
+          t,
+        });
+    const url = URL.createObjectURL(
+      new Blob([content], { type: "text/csv;charset=utf-8" })
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${summary ? "summary" : "transactions"}-${safeFilter.start}-${currency}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setSheet("");
+  };
+
+  const secondaryFilterControls = (
+    <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+      <div className="field">
+        <label htmlFor="report-filter-account">{t("Akun")}</label>
+        <select
+          id="report-filter-account"
+          className="control"
+          value={filter.accountId}
+          onChange={(e) => updateFilter({ accountId: e.target.value })}
+        >
+          <option value="">{t("Semua akun")}</option>
+          {bookAccounts.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="field">
+        <label htmlFor="report-filter-category">{t("Kategori")}</label>
+        <select
+          id="report-filter-category"
+          className="control"
+          value={filter.categoryId}
+          onChange={(e) => updateFilter({ categoryId: e.target.value })}
+        >
+          <option value="">{t("Semua kategori")}</option>
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {t(c.name)}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="field">
+        <label htmlFor="report-filter-type">{t("Jenis")}</label>
+        <select
+          id="report-filter-type"
+          className="control"
+          value={filter.type}
+          onChange={(e) =>
+            updateFilter({
+              type: e.target.value as ReportFilter["type"],
+            })
+          }
+        >
+          <option value="">{t("Semua jenis")}</option>
+          {Object.entries(TYPE_OPTIONS).map(([k, label]) => (
+            <option key={k} value={k}>
+              {t(label)}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="field">
+        <label htmlFor="report-filter-group">{t("Kelompokkan")}</label>
+        <select
+          id="report-filter-group"
+          className="control"
+          value={groupChoice}
+          onChange={(e) => {
+            setGroupChoice(e.target.value as "auto" | ReportGrain);
+            setFocusDrill(null);
+          }}
+        >
+          {Object.entries(GROUP_OPTIONS).map(([k, label]) => (
+            <option key={k} value={k}>
+              {t(label)}
+              {k === "auto"
+                ? ` · ${t(GROUP_OPTIONS[getAutoGrain(safeFilter)])}`
+                : ""}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+
+  const comparisonCheckbox = (
+    <label className="flex min-h-11 items-center gap-2 text-sm">
+      <input
+        type="checkbox"
+        className="size-5 accent-[var(--primary)]"
+        checked={compare}
+        onChange={() => setCompare((v) => !v)}
+      />
+      <span>{t("Bandingkan dengan periode sebelumnya")}</span>
+    </label>
+  );
+
+  const inspectedTx = inspectId
+    ? transactions.find((tx) => tx.id === inspectId) ?? null
+    : null;
+
+  const kpiCards = [
+    {
+      key: "income" as const,
+      label: t("Pemasukan"),
+      tone: "text-income",
+      value: (
+        <ReportValue
+          minor={report.incomeMinor}
+          currency={currency as CurrencyCode}
+          signed
+        />
+      ),
+      delta: hasPreviousData
+        ? report.incomeMinor - previousReport.incomeMinor
+        : null,
+      expense: false,
+      rate: false,
+    },
+    {
+      key: "expenses" as const,
+      label: t("Pengeluaran"),
+      tone: "text-expense",
+      value: (
+        <ReportValue
+          minor={-report.expensesMinor}
+          currency={currency as CurrencyCode}
+        />
+      ),
+      delta: hasPreviousData
+        ? report.expensesMinor - previousReport.expensesMinor
+        : null,
+      expense: true,
+      rate: false,
+    },
+    {
+      key: "net" as const,
+      label: t("Arus Kas Bersih"),
+      tone: "",
+      value: (
+        <ReportValue
+          minor={report.netMinor}
+          currency={currency as CurrencyCode}
+          signed
+        />
+      ),
+      delta: hasPreviousData ? report.netMinor - previousReport.netMinor : null,
+      expense: false,
+      rate: false,
+    },
+    {
+      key: "ending" as const,
+      label: t("Saldo akhir"),
+      tone: "",
+      value: (
+        <ReportValue
+          minor={report.endingMinor}
+          currency={currency as CurrencyCode}
+        />
+      ),
+      delta: hasPreviousData
+        ? report.endingMinor - previousReport.endingMinor
+        : null,
+      expense: false,
+      rate: false,
+    },
+    {
+      key: "rate" as const,
+      label: t("Rasio tabungan"),
+      tone: "",
+      value: hidden
+        ? "••••"
+        : report.rate === null
+          ? "—"
+          : `${formatDecimal(report.rate, language)}%`,
+      delta:
+        hasPreviousData &&
+        report.rate !== null &&
+        previousReport.rate !== null
+          ? report.rate - previousReport.rate
+          : null,
+      expense: false,
+      rate: true,
+    },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="Laporan"
+        actions={
+          <>
+            <VisibilityButton />
+            <button
+              type="button"
+              className="quiet"
+              disabled={hidden || invalidRange || loading}
+              onClick={() => setSheet("export")}
+            >
+              <Download size={16} aria-hidden="true" />
+              <span>{t("Ekspor")}</span>
+            </button>
+          </>
+        }
+      />
+
+      {hidden && (
+        <p className="text-sm text-secondary">
+          {t("Tampilkan nominal untuk mengekspor CSV.")}
+        </p>
+      )}
+
+      <section className="panel report-block">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="field w-full sm:w-auto sm:flex-1">
+            <span>{t("Periode")}</span>
+            <select
+              className="control"
+              value={preset}
+              onChange={(e) => {
+                const next = e.target.value as ReportRangePreset;
+                setPreset(next);
+                if (next !== "custom") {
+                  updateFilter(getPresetRange(next, todayLocal));
+                }
+              }}
+            >
+              {Object.entries(RANGE_OPTIONS).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {t(label)}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <button
+            type="button"
+            className="quiet md:hidden"
+            onClick={() => setSheet("filters")}
+          >
+            <SlidersHorizontal size={16} aria-hidden="true" />
+            <span>Filter</span>
+          </button>
+
+          {preset === "custom" && (
+            <div className="filter-grid grid w-full grid-cols-2 gap-2 md:w-auto md:flex-1">
+              <label className="field">
+                <span>{t("Dari tanggal")}</span>
+                <input
+                  type="date"
+                  className="control"
+                  value={filter.start}
+                  min="1900-01-01"
+                  max="9998-12-31"
+                  onChange={(e) => updateFilter({ start: e.target.value })}
+                />
+              </label>
+              <label className="field">
+                <span>{t("Sampai tanggal")}</span>
+                <input
+                  type="date"
+                  className="control"
+                  value={filter.end}
+                  min="1900-01-01"
+                  max="9998-12-31"
+                  onChange={(e) => updateFilter({ end: e.target.value })}
+                />
+              </label>
+            </div>
+          )}
+
+          <button type="button" className="quiet" onClick={resetAll}>
+            <RotateCcw size={15} aria-hidden="true" />
+            <span>{t("Reset filter")}</span>
+          </button>
+        </div>
+
+        <div className="hidden space-y-3 md:block">
+          {secondaryFilterControls}
+          {comparisonCheckbox}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs text-secondary">
+          {!invalidRange && (
+            <span>
+              {formatDateShort(filter.start, language)} –{" "}
+              {formatDateShort(filter.end, language)} · WIB · {currency} ·{" "}
+              {t(GROUP_OPTIONS[effectiveGrain])}
+            </span>
+          )}
+          {filter.accountId && (
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => updateFilter({ accountId: "" })}
+            >
+              <span>{accMap.get(filter.accountId) ?? "Akun"}</span>
+              <X size={14} aria-hidden="true" />
+            </button>
+          )}
+          {filter.categoryId && (
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => updateFilter({ categoryId: "" })}
+            >
+              <span>{t(catMap.get(filter.categoryId) ?? "Kategori")}</span>
+              <X size={14} aria-hidden="true" />
+            </button>
+          )}
+          {filter.type && (
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => updateFilter({ type: "" })}
+            >
+              <span>{t(TYPE_OPTIONS[filter.type])}</span>
+              <X size={14} aria-hidden="true" />
+            </button>
+          )}
+          {compare && (
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => setCompare(false)}
+            >
+              <span>
+                {formatDateShort(prevInterval.start, language)} –{" "}
+                {formatDateShort(prevInterval.end, language)}
+              </span>
+              <X size={14} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+
+        {compare && !hasPreviousData && (
+          <p className="text-sm text-secondary">
+            {t("Data pembanding tidak tersedia. Selisih ditandai —.")}
+          </p>
+        )}
+      </section>
+
+      {sheet === "filters" && (
+        <Modal
+          drawer
+          title="Filter laporan"
+          close={() => setSheet("")}
+        >
+          <div className="space-y-4">
+            {secondaryFilterControls}
+            {comparisonCheckbox}
+            <button
+              type="button"
+              className="cta w-full"
+              onClick={() => setSheet("")}
+            >
+              {t("Lihat hasil")}
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {sheet === "export" && (
+        <Modal title="Ekspor CSV" close={() => setSheet("")}>
+          <div className="space-y-3">
+            <button
+              type="button"
+              className="quiet w-full"
+              onClick={() => downloadCsv(true)}
+            >
+              {t("Ringkasan laporan")}
+            </button>
+            {focusDrill && (
+              <p className="break-words text-sm text-secondary">
+                {t(
+                  "Ringkasan mengikuti filter halaman. Rincian hanya mencakup pilihan berikut."
+                )}{" "}
+                {focusDrill.label}
+              </p>
+            )}
+            <button
+              type="button"
+              className="quiet w-full"
+              disabled={sourceList.length === 0}
+              onClick={() => downloadCsv(false)}
+            >
+              {t("Rincian transaksi")} ({sourceList.length})
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {loading ? (
+        <FeedbackPanel kind="loading" title="Memuat laporan" />
+      ) : errorMsg ? (
+        <FeedbackPanel
+          kind="error"
+          title={errorMsg}
+          action={
+            <button type="button" className="quiet" onClick={loadAll}>
+              {t("Coba lagi")}
+            </button>
+          }
+        />
+      ) : invalidRange ? (
+        <FeedbackPanel kind="error" title="Periksa rentang tanggal" />
+      ) : (
+        <>
+          {report.rows.length === 0 && (
+            <FeedbackPanel
+              kind="empty"
+              title={
+                filter.accountId || filter.type || filter.categoryId
+                  ? "Tidak ada transaksi yang sesuai."
+                  : "Belum ada transaksi pada periode ini."
+              }
+              action={
+                <button type="button" className="quiet" onClick={resetAll}>
+                  {t("Reset filter")}
+                </button>
+              }
+            />
+          )}
+
+          <div
+            data-testid="reports-kpi-grid"
+            className="kpis grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5"
+          >
+            {kpiCards.map((item) => (
+              <ReportKpiCard
+                key={item.key}
+                label={item.label}
+                tone={item.tone}
+                value={item.value}
+                comparison={
+                  compare ? (
+                    <ReportChange
+                      delta={item.delta}
+                      currency={currency as CurrencyCode}
+                      expense={item.expense}
+                      rate={item.rate}
+                    />
+                  ) : undefined
+                }
+                info={
+                  item.key === "rate"
+                    ? {
+                        id: "rate-info",
+                        ariaLabel: t("Rumus rasio tabungan"),
+                        text: t(
+                          "Arus kas bersih ÷ pemasukan × 100%. Tanpa pemasukan, rasio tidak tersedia."
+                        ),
+                        expanded: rateInfoOpen,
+                        onToggle: () => setRateInfoOpen((v) => !v),
+                        onClose: () => setRateInfoOpen(false),
+                      }
+                    : undefined
+                }
+              />
+            ))}
+          </div>
+
+          {(filter.categoryId || filter.type) && (
+            <p className="text-sm text-secondary">
+              {t("Saldo mencakup saldo awal dan arus yang sesuai filter saja.")}
+            </p>
+          )}
+
+          <div className="grid items-start gap-5 xl:grid-cols-[1.25fr_1fr]">
+            <CashFlowTrendChart
+              key={JSON.stringify([safeFilter, groupChoice, currency])}
+              points={bucketPoints}
+              period={safeFilter}
+              grain={effectiveGrain}
+              compare={compare}
+              previousPeriod={prevInterval}
+              priorPoints={previousBucketPoints}
+              currency={currency as CurrencyCode}
+              onSelectBucket={(p) =>
+                setFocusDrill({
+                  label: `${formatDateShort(p.start, language)} – ${formatDateShort(
+                    p.end,
+                    language
+                  )}`,
+                  match: (tx) =>
+                    tx.status === "posted" &&
+                    !tx.is_expected &&
+                    !tx.is_refund &&
+                    tx.type !== "transfer" &&
+                    tx.type !== "adjustment" &&
+                    tx.local_date >= p.start &&
+                    tx.local_date <= p.end,
+                })
+              }
+            />
+
+            <CategorySpendingChart
+              categories={categories}
+              items={report.categories}
+              priorItems={
+                compare
+                  ? hasPreviousData
+                    ? previousReport.categories
+                    : null
+                  : undefined
+              }
+              totalExpensesMinor={report.expensesMinor}
+              currency={currency as CurrencyCode}
+              onSelectCategories={drillByCategories}
+            />
+          </div>
+
+          <section className="panel report-block">
+            <h2>{t("Mutasi akun")}</h2>
+            {report.accounts.length === 0 ? (
+              <p className="text-sm text-secondary">
+                {t("Belum ada akun")} ({currency}).
+              </p>
+            ) : (
+              <div className="grid gap-4 md:grid-cols-2">
+                {report.accounts.map((acc) => (
+                  <article
+                    key={acc.id}
+                    className="min-w-0 rounded-badge border p-4"
+                  >
+                    <button
+                      type="button"
+                      className="flex min-h-11 w-full items-center justify-between gap-2 text-left font-medium"
+                      onClick={() =>
+                        setFocusDrill({
+                          label: acc.name,
+                          match: (tx) => touchesAccount(tx, acc.id),
+                        })
+                      }
+                    >
+                      <span className="break-words">{acc.name}</span>
+                      <span aria-hidden="true">→</span>
+                    </button>
+                    <dl>
+                      {MOVEMENT_ROWS.map(([field, label]) => (
+                        <div
+                          key={field}
+                          className="flex flex-wrap justify-between gap-1 py-1.5 text-sm"
+                        >
+                          <dt className="text-secondary">{t(label)}</dt>
+                          <dd>
+                            <ReportValue
+                              minor={acc[field]}
+                              currency={currency as CurrencyCode}
+                            />
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <div className="grid items-start gap-5 lg:grid-cols-2">
+            <section className="panel report-block">
+              <h2>{t("Anggaran dan realisasi")}</h2>
+              <p className="text-xs text-secondary">
+                {t("Batas bulanan penuh untuk setiap bulan dalam rentang.")}
+              </p>
+              {report.budgets.length === 0 ? (
+                <p className="text-sm text-secondary">{t("Belum ada anggaran.")}</p>
+              ) : (
+                <div className="space-y-4">
+                  {report.budgets.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      className="w-full space-y-2 text-left text-sm"
+                      onClick={() =>
+                        drillByCategories([b.categoryId], t(b.categoryName))
+                      }
+                    >
+                      <div className="flex flex-wrap justify-between gap-1">
+                        <span className="font-medium">{t(b.categoryName)}</span>
+                        <span className="tabular-nums">
+                          {t(
+                            b.percent > 100
+                              ? "Melebihi anggaran"
+                              : b.percent >= 80
+                                ? "Mendekati batas"
+                                : "Aman"
+                          )}{" "}
+                          · {hidden ? "—" : `${Math.round(b.percent)}%`}
+                        </span>
+                      </div>
+                      <div
+                        className="h-2 overflow-hidden rounded-full bg-muted"
+                        aria-hidden="true"
+                      >
+                        <div
+                          className={`h-full rounded-full ${
+                            b.percent > 100 ? "bg-expense" : "bg-primary"
+                          }`}
+                          style={{
+                            width: `${hidden ? 0 : Math.min(100, b.percent)}%`,
+                          }}
+                        />
+                      </div>
+                      <div className="flex flex-wrap justify-between gap-1 text-xs text-secondary">
+                        <span>
+                          <ReportValue
+                            minor={b.spentMinor}
+                            currency={currency as CurrencyCode}
+                          />{" "}
+                          /{" "}
+                          <ReportValue
+                            minor={b.limitMinor}
+                            currency={currency as CurrencyCode}
+                          />
+                        </span>
+                        <span>
+                          {t(b.spentMinor > b.limitMinor ? "Lebih" : "Sisa")}{" "}
+                          <ReportValue
+                            minor={Math.abs(b.limitMinor - b.spentMinor)}
+                            currency={currency as CurrencyCode}
+                          />
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className="panel report-block">
+              <h2>{t("Target Tabungan")}</h2>
+              <p className="text-xs text-secondary">
+                {t(
+                  "Progres manual terkini, di luar filter transaksi. Tidak memindahkan saldo."
+                )}
+              </p>
+              {report.goals.length === 0 ? (
+                <p className="text-sm text-secondary">
+                  {t("Belum ada target tabungan.")}
+                </p>
+              ) : (
+                <div className="space-y-4">
+                  {report.goals.map((g) => {
+                    const pct = Math.min(
+                      100,
+                      Math.round((g.current_saved_minor / g.target_amount_minor) * 100)
+                    );
+                    return (
+                      <div key={g.id} className="space-y-2 text-sm">
+                        <div className="flex flex-wrap justify-between gap-1">
+                          <span className="break-words font-medium">{g.name}</span>
+                          <span className="tabular-nums">
+                            {hidden ? "—" : `${pct}%`}
+                          </span>
+                        </div>
+                        <div
+                          className="h-2 overflow-hidden rounded-full bg-muted"
+                          aria-hidden="true"
+                        >
+                          <div
+                            className="h-full rounded-full bg-primary"
+                            style={{ width: `${hidden ? 0 : pct}%` }}
+                          />
+                        </div>
+                        <div className="flex flex-wrap justify-between gap-1 text-xs text-secondary">
+                          <span>
+                            <ReportValue
+                              minor={g.current_saved_minor}
+                              currency={g.currency}
+                            />{" "}
+                            /{" "}
+                            <ReportValue
+                              minor={g.target_amount_minor}
+                              currency={g.currency}
+                            />
+                          </span>
+                          <span>
+                            {t("Sisa")}{" "}
+                            <ReportValue
+                              minor={Math.max(
+                                0,
+                                g.target_amount_minor - g.current_saved_minor
+                              )}
+                              currency={g.currency}
+                            />
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+
+          {focusDrill && (
+            <div className="pointer-events-none sticky bottom-24 z-10 flex justify-center lg:bottom-5">
+              <button
+                type="button"
+                className="cta pointer-events-auto max-w-full"
+                onClick={() => {
+                  const el = document.getElementById("sources");
+                  el?.focus();
+                  el?.scrollIntoView({ block: "start" });
+                }}
+              >
+                {t("Lihat rincian")} ({sourceList.length})
+              </button>
+            </div>
+          )}
+
+          <section
+            id="sources"
+            tabIndex={-1}
+            className="panel report-block scroll-mt-20"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2>
+                {t("Rincian transaksi")} ({sourceList.length})
+              </h2>
+              {focusDrill && (
+                <button
+                  type="button"
+                  onClick={() => setFocusDrill(null)}
+                  className="quiet"
+                >
+                  <span>{focusDrill.label}</span>
+                  <X size={16} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            {sourceList.length === 0 ? (
+              <p className="text-sm text-secondary">
+                {t("Tidak ada transaksi yang sesuai.")}
+              </p>
+            ) : (
+              <ul className="divide-y">
+                {sourceList.map((tx) => {
+                  const isVoided = Boolean(tx.voided_at);
+                  const isReversal = Boolean(tx.reverses_transaction_id);
+                  const isTransfer = tx.type === "transfer";
+                  const fromName = accMap.get(tx.account_id) ?? "—";
+                  const toName = tx.destination_account_id
+                    ? accMap.get(tx.destination_account_id) ?? "—"
+                    : null;
+                  const catObj = tx.category_id ? catObjMap.get(tx.category_id) : undefined;
+                  const catName =
+                    catObj?.name ||
+                    tx.category_name_snapshot ||
+                    "Lainnya";
+                  const visual = resolveCategoryVisual(
+                    catObj?.icon,
+                    catObj?.color,
+                    catName
+                  );
+                  const baseSigned =
+                    tx.type === "income"
+                      ? tx.amount_minor
+                      : tx.type === "expense"
+                        ? -tx.amount_minor
+                        : tx.amount_minor;
+                  const signedMinor = isReversal ? -baseSigned : baseSigned;
+
+                  return (
+                    <li key={tx.id}>
+                      <button
+                        type="button"
+                        className="flex w-full items-center gap-3 py-4 text-left"
+                        onClick={() => setInspectId(tx.id)}
+                      >
+                        <Tile
+                          circle
+                          icon={
+                            isTransfer
+                              ? ArrowLeftRight
+                              : isReversal
+                                ? RotateCcw
+                                : visual.icon
+                          }
+                          color={
+                            isTransfer || isReversal
+                              ? "muted-foreground"
+                              : visual.color
+                          }
+                        />
+                        <span className="min-w-0 flex-1 basis-32">
+                          <span
+                            className={`block break-words font-medium ${
+                              isVoided ? "line-through text-secondary" : ""
+                            }`}
+                          >
+                            {tx.description || tx.merchant || t(catName) || tx.type}
+                          </span>
+                          <span className="block break-words text-xs leading-5 text-secondary">
+                            {formatDateShort(tx.local_date, language)} ·{" "}
+                            {t(TYPE_OPTIONS[tx.type])} ·{" "}
+                            {isTransfer && toName
+                              ? `${fromName} → ${toName}`
+                              : `${t(catName)} · ${fromName}`}
+                          </span>
+                        </span>
+                        <span className="flex items-center gap-2">
+                          {isVoided && <StatusChip status="voided" />}
+                          {isReversal && <StatusChip status="reversal" />}
+                          {isTransfer && !isVoided && !isReversal && (
+                            <StatusChip status="transfer" />
+                          )}
+                          <PrivateMoney
+                            minor={isTransfer ? tx.amount_minor : signedMinor}
+                            currency={tx.currency}
+                            signed={!isTransfer && !isVoided}
+                            className={
+                              isVoided || isReversal || isTransfer
+                                ? "text-secondary"
+                                : tx.type === "income"
+                                  ? "text-income"
+                                  : ""
+                            }
+                          />
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          {inspectedTx && (
+            <TransactionDetailModal
+              key={inspectedTx.id}
+              tx={inspectedTx}
+              allTransactions={transactions}
+              accounts={accounts}
+              categories={categories}
+              readOnly
+              onSelectTransaction={(id) => setInspectId(id)}
+              onMutated={async () => {
+                await loadAll();
+              }}
+              onClose={() => setInspectId(null)}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}

@@ -17,21 +17,26 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
     await page.getByRole("button", { name: /Isi Akun Demo Lokal/i }).click();
     await page.getByRole("button", { name: "Masuk ke Ledger" }).click();
     await page.waitForURL("**/");
+    await page.request.delete("/api/ai/config");
     await expect(page.getByTestId("kpi-total-balance")).toBeVisible();
 
     // Verify seeded starting total balance = 10,000,000 (BCA opening) + 8,000,000 (salary) + 500,000 (GoPay) - 32,000 (kopi) + 350,000 (Cash) = 18,818,000
     await expect(page.getByTestId("kpi-total-balance")).toContainText("18.818.000");
 
-    // 2. Create a new Account (Seabank 1,000,000) & Category (Investasi)
+    // 2. Create a new Account (Seabank 1,000,000) & Category (Gadget E2E) via modals
     await page.goto("/accounts");
-    await page.getByPlaceholder(/Nama akun/i).fill("Seabank E2E");
-    await page.getByPlaceholder(/Saldo awal/i).fill("1000000");
-    await page.getByRole("button", { name: "Simpan Akun" }).click();
+    await page.getByRole("button", { name: /Tambah Akun/i }).click();
+    const accModal = page.locator("dialog[open]");
+    await accModal.getByPlaceholder(/Nama akun/i).fill("Seabank E2E");
+    await accModal.getByPlaceholder(/Saldo awal/i).fill("1000000");
+    await accModal.getByRole("button", { name: "Simpan Akun" }).click();
     await expect(page.getByText("Seabank E2E")).toBeVisible();
 
     await page.getByRole("button", { name: "Kategori" }).click();
-    await page.getByPlaceholder(/Nama kategori/i).fill("Gadget E2E");
-    await page.getByRole("button", { name: "Simpan Kategori" }).click();
+    await page.getByRole("button", { name: /Tambah Kategori/i }).click();
+    const catModal = page.locator("dialog[open]");
+    await catModal.getByPlaceholder(/Nama kategori/i).fill("Gadget E2E");
+    await catModal.getByRole("button", { name: "Simpan Kategori" }).click();
     await expect(page.getByText("Gadget E2E")).toBeVisible();
 
     // 3. Create Manual Expense as DRAFT -> verify excluded from balance
@@ -56,19 +61,18 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
     await page.getByRole("button", { name: "Transfer" }).click();
     await page.locator("#manual-amount").fill("200000");
     await page.locator("#manual-desc").fill("Transfer Uji E2E");
-    await page.getByRole("button", { name: "Catat & Posting" }).click();
+    await page.getByRole("button", { name: "Simpan Transaksi" }).click();
     await expect(page.getByText(/Transaksi Rp 200\.000 berhasil diposting/i)).toBeVisible();
     await page.goto("/");
     await expect(page.getByTestId("kpi-total-balance")).toContainText("19.568.000");
     await expect(page.getByTestId("kpi-expense")).toContainText("282.000");
 
-    // 5. Natural Language input -> preview -> confirm & post (50 ribu from BCA)
+    // 5. Verify /add has ONLY 2 tabs (Catat Manual & Upload Struk) and zero standalone Teks AI
     await page.goto("/add?tab=nlp");
-    await page.locator("#nlp-input").fill("Makan siang 50 ribu pakai BCA hari ini");
-    await page.getByRole("button", { name: /Buat Preview Draft/i }).click();
-    await expect(page.getByText("Review Draft AI")).toBeVisible();
-    await page.getByRole("button", { name: /Konfirmasi & Posting/i }).click();
-    await expect(page.getByText(/Draft NLP dikonfirmasi/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Catat Manual" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Upload Struk" })).toBeVisible();
+    await expect(page.getByText("Teks AI")).toHaveCount(0);
+    await expect(page.locator("#nlp-input")).toHaveCount(0);
 
     // 6. Receipt Upload -> extract into draft -> confirm & post
     await page.goto("/add?tab=receipt");

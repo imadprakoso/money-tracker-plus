@@ -1,8 +1,21 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Archive, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import {
+  AlertCircle,
+  Archive,
+  CalendarDays,
+  CheckCircle2,
+  ChevronDown,
+  Pencil,
+  PiggyBank,
+  Plus,
+  RefreshCw,
+  Settings2,
+  Trash2,
+  WalletCards,
+} from "lucide-react";
 import type {
   Account,
   AccountType,
@@ -11,103 +24,244 @@ import type {
   CategoryKind,
   SavingsGoal,
   SavingsGoalStatus,
+  Transaction,
 } from "@/domain/types";
-import type { AccountWithBalance } from "@/domain/ledger";
-import { formatMoney, parseIdrAmount } from "@/domain/money";
+import type { AccountWithBalance, MonthlyReportSummary } from "@/domain/ledger";
 import { getCurrentJakartaMonthKey } from "@/domain/dates";
+import { useApp } from "@/components/Providers";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { FeedbackPanel, InlineFeedback } from "@/components/ui/Feedback";
+import { Modal } from "@/components/ui/Modal";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Tile } from "@/components/ui/Tile";
+import { PrivateMoney, VisibilityButton } from "@/components/ui/VisibilityButton";
+import {
+  formatMonthHeading,
+  minorToInputString,
+  parseAmountInputToMinor,
+} from "@/components/ui/formatters";
+import { WalletCard } from "@/components/dashboard/BalanceCards";
+import { CategoryPicker } from "@/components/categories/CategoryPicker";
+import {
+  resolveCategoryVisual,
+  type PaletteColor,
+} from "@/components/categories/category-icons";
+
+type TabId = "accounts" | "categories" | "budgets" | "goals";
 
 export default function AccountsPage() {
   const sp = useSearchParams();
-  const [tab, setTab] = useState<"accounts" | "categories" | "budgets">(
-    sp.get("tab") === "budgets"
-      ? "budgets"
-      : sp.get("tab") === "categories"
-        ? "categories"
-        : "accounts"
-  );
+  const { currency, hidden, language, t } = useApp();
 
+  const initialTab = (): TabId => {
+    const q = sp.get("tab");
+    if (q === "categories" || q === "budgets" || q === "goals") return q;
+    return "accounts";
+  };
+
+  const [tab, setTab] = useState<TabId>(initialTab);
   const [accounts, setAccounts] = useState<AccountWithBalance[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [goals, setGoals] = useState<SavingsGoal[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [dashSummary, setDashSummary] = useState<MonthlyReportSummary | null>(null);
+  const [loading, setLoading] = useState(true);
 
-  // New Account form
+  const [showArchivedAccounts, setShowArchivedAccounts] = useState(false);
+  const [showArchivedCategories, setShowArchivedCategories] = useState(false);
+  const [budgetMonth, setBudgetMonth] = useState(() =>
+    getCurrentJakartaMonthKey()
+  );
+
+  // Account modals
+  const [accountMenuAcc, setAccountMenuAcc] =
+    useState<AccountWithBalance | null>(null);
+  const [createAccountOpen, setCreateAccountOpen] = useState(false);
   const [accName, setAccName] = useState("");
   const [accType, setAccType] = useState<AccountType>("bank");
   const [accOpening, setAccOpening] = useState("0");
 
-  // New Category form
-  const [catName, setCatName] = useState("");
-  const [catKind, setCatKind] = useState<CategoryKind>("expense");
-
-  // Budget form
-  const [budgetCatId, setBudgetCatId] = useState("");
-  const [budgetMonth, setBudgetMonth] = useState(() => getCurrentJakartaMonthKey());
-  const [budgetAmt, setBudgetAmt] = useState("");
-
-  // Goal form
-  const [goalName, setGoalName] = useState("");
-  const [goalTarget, setGoalTarget] = useState("");
-  const [goalLinkedAcc, setGoalLinkedAcc] = useState("");
-
-  // Edit / confirmation states (Batch 1 Accounts & Categories)
-  const [editingAccount, setEditingAccount] = useState<AccountWithBalance | null>(null);
+  const [editingAccount, setEditingAccount] =
+    useState<AccountWithBalance | null>(null);
   const [editAccName, setEditAccName] = useState("");
   const [editAccType, setEditAccType] = useState<AccountType>("bank");
-  const [editAccOpening, setEditAccOpening] = useState("");
-  const [editAccOpeningReason, setEditAccOpeningReason] = useState("");
-  const [confirmAccAction, setConfirmAccAction] = useState<{ id: string; kind: "archive" | "delete" } | null>(null);
+
+  const [adjustingAccount, setAdjustingAccount] =
+    useState<AccountWithBalance | null>(null);
+  const [adjOpening, setAdjOpening] = useState("");
+  const [adjReason, setAdjReason] = useState("");
+
+  const [confirmAccAction, setConfirmAccAction] = useState<{
+    acc: AccountWithBalance;
+    kind: "archive" | "delete";
+  } | null>(null);
+
+  // Category modals
+  const [createCategoryOpen, setCreateCategoryOpen] = useState(false);
+  const [catName, setCatName] = useState("");
+  const [catKind, setCatKind] = useState<CategoryKind>("expense");
+  const [catIcon, setCatIcon] = useState("Lainnya");
+  const [catColor, setCatColor] = useState<PaletteColor>("primary");
 
   const [editingCategory, setEditingCategory] = useState<Category | null>(null);
   const [editCatName, setEditCatName] = useState("");
   const [editCatKind, setEditCatKind] = useState<CategoryKind>("expense");
-  const [confirmCatAction, setConfirmCatAction] = useState<{ id: string; kind: "archive" | "delete" } | null>(null);
+  const [editCatIcon, setEditCatIcon] = useState("Lainnya");
+  const [editCatColor, setEditCatColor] = useState<PaletteColor>("primary");
+  const [confirmCatAction, setConfirmCatAction] = useState<{
+    cat: Category;
+    kind: "archive" | "delete";
+  } | null>(null);
 
-  // Batch 2 Budget & Goal edit/delete states
+  // Budget modals
+  const [createBudgetOpen, setCreateBudgetOpen] = useState(false);
+  const [budgetCatId, setBudgetCatId] = useState("");
+  const [budgetAmt, setBudgetAmt] = useState("");
   const [editingBudget, setEditingBudget] = useState<Budget | null>(null);
   const [editBudgetAmt, setEditBudgetAmt] = useState("");
-  const [confirmBudgetDeleteId, setConfirmBudgetDeleteId] = useState<string | null>(null);
+  const [confirmBudgetDeleteId, setConfirmBudgetDeleteId] = useState<
+    string | null
+  >(null);
 
+  // Goal modals
+  const [createGoalOpen, setCreateGoalOpen] = useState(false);
+  const [goalName, setGoalName] = useState("");
+  const [goalTarget, setGoalTarget] = useState("");
+  const [goalLinkedAcc, setGoalLinkedAcc] = useState("");
   const [editingGoal, setEditingGoal] = useState<SavingsGoal | null>(null);
   const [editGoalName, setEditGoalName] = useState("");
   const [editGoalTarget, setEditGoalTarget] = useState("");
+  const [editGoalSaved, setEditGoalSaved] = useState("");
   const [editGoalLinkedAcc, setEditGoalLinkedAcc] = useState("");
-  const [editGoalStatus, setEditGoalStatus] = useState<SavingsGoalStatus>("active");
-  const [confirmGoalAction, setConfirmGoalAction] = useState<{ id: string; kind: "archive" | "delete" } | null>(null);
+  const [editGoalStatus, setEditGoalStatus] =
+    useState<SavingsGoalStatus>("active");
+  const [confirmGoalAction, setConfirmGoalAction] = useState<{
+    goal: SavingsGoal;
+    kind: "archive" | "delete";
+  } | null>(null);
 
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
+  useEffect(() => {
+    const q = sp.get("tab");
+    if (q === "categories" || q === "budgets" || q === "goals" || q === "accounts") {
+      setTab(q);
+    }
+  }, [sp]);
+
   const loadAll = useCallback(async () => {
-    const [accRes, catRes, budRes, goalRes] = await Promise.all([
-      fetch("/api/accounts?includeArchived=true").then((r) => r.json()),
-      fetch("/api/categories?includeArchived=true").then((r) => r.json()),
-      fetch(`/api/budgets?month=${encodeURIComponent(budgetMonth)}`).then((r) => r.json()),
-      fetch("/api/savings-goals?includeArchived=true").then((r) => r.json()),
-    ]);
-    const accs: AccountWithBalance[] = accRes.accounts ?? [];
-    const cats: Category[] = catRes.categories ?? [];
-    setAccounts(accs);
-    setCategories(cats);
-    setBudgets(budRes.budgets ?? []);
-    setGoals(goalRes.goals ?? []);
-    if (!budgetCatId) {
-      setBudgetCatId(cats.find((c) => c.kind === "expense" && !c.is_archived)?.id ?? "");
+    try {
+      const [accRes, catRes, budRes, goalRes, txRes, dashRes] = await Promise.all([
+        fetch("/api/accounts?includeArchived=true", { cache: "no-store" }).then(
+          (r) => r.json()
+        ),
+        fetch("/api/categories?includeArchived=true", { cache: "no-store" }).then(
+          (r) => r.json()
+        ),
+        fetch(`/api/budgets?month=${encodeURIComponent(budgetMonth)}`, {
+          cache: "no-store",
+        }).then((r) => r.json()),
+        fetch("/api/savings-goals?includeArchived=true", {
+          cache: "no-store",
+        }).then((r) => r.json()),
+        fetch("/api/transactions", { cache: "no-store" }).then((r) => r.json()),
+        fetch(`/api/dashboard?month=${encodeURIComponent(budgetMonth)}`, {
+          cache: "no-store",
+        }).then((r) => (r.ok ? r.json() : null)),
+      ]);
+      const accs: AccountWithBalance[] = accRes.accounts ?? [];
+      const cats: Category[] = catRes.categories ?? [];
+      setAccounts(accs);
+      setCategories(cats);
+      setBudgets(budRes.budgets ?? []);
+      setGoals(goalRes.goals ?? []);
+      setTransactions(txRes.transactions ?? []);
+      setDashSummary(dashRes?.summary ?? null);
+
+      const defaultExpCat =
+        cats.find((c) => c.kind === "expense" && !c.is_archived)?.id ?? "";
+      const defaultBookAcc =
+        accs.find((a) => a.currency === currency && !a.is_archived)?.id ?? "";
+      setBudgetCatId((prev) => prev || defaultExpCat);
+      setGoalLinkedAcc((prev) => prev || defaultBookAcc);
+    } finally {
+      setLoading(false);
     }
-    if (!goalLinkedAcc && accs[0]) {
-      setGoalLinkedAcc(accs[0].id);
-    }
-  }, [budgetMonth, budgetCatId, goalLinkedAcc]);
+  }, [budgetMonth, currency]);
 
   useEffect(() => {
-    loadAll();
+    void loadAll();
   }, [loadAll]);
+
+  const monthOptions = useMemo(() => {
+    const keys = new Set<string>([budgetMonth, getCurrentJakartaMonthKey()]);
+    for (const tx of transactions) {
+      if (!tx.deleted_at && tx.local_date.length >= 7) {
+        keys.add(tx.local_date.slice(0, 7));
+      }
+    }
+    return Array.from(keys).sort().reverse();
+  }, [budgetMonth, transactions]);
+
+  const categoryUsageCount = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const tx of transactions) {
+      if (tx.deleted_at || tx.type === "transfer") continue;
+      if (tx.splits.length > 0) {
+        for (const s of tx.splits) {
+          if (s.category_id) {
+            counts.set(s.category_id, (counts.get(s.category_id) ?? 0) + 1);
+          }
+        }
+      } else if (tx.category_id) {
+        counts.set(tx.category_id, (counts.get(tx.category_id) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [transactions]);
+
+  const budgetSpentByCat = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of dashSummary?.budget_usage ?? []) {
+      map.set(item.category_id, item.spent_minor);
+    }
+    return map;
+  }, [dashSummary]);
+
+  const bookAccounts = useMemo(
+    () => accounts.filter((a) => a.currency === currency),
+    [accounts, currency]
+  );
+  const visibleAccounts = useMemo(
+    () =>
+      bookAccounts.filter((a) => Boolean(a.is_archived) === showArchivedAccounts),
+    [bookAccounts, showArchivedAccounts]
+  );
+  const visibleCategories = useMemo(
+    () =>
+      categories.filter((c) => Boolean(c.is_archived) === showArchivedCategories),
+    [categories, showArchivedCategories]
+  );
+  const otherBookAccountCount = accounts.length - bookAccounts.length;
+  const bookBudgets = useMemo(
+    () => budgets.filter((b) => b.currency === currency),
+    [budgets, currency]
+  );
+  const bookGoals = useMemo(
+    () => goals.filter((g) => g.currency === currency),
+    [goals, currency]
+  );
 
   const createAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr(null);
     setMsg(null);
-    const openingMinor = accOpening.trim() === "0" || !accOpening.trim() ? 0 : parseIdrAmount(accOpening);
+    const openingMinor = parseAmountInputToMinor(accOpening || "0", currency, {
+      allowZero: true,
+      allowNegative: accType === "credit_card",
+    });
     if (openingMinor === null) {
       setErr("Saldo awal tidak valid.");
       return;
@@ -116,8 +270,9 @@ export default function AccountsPage() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        name: accName,
+        name: accName.trim(),
         type: accType,
+        currency,
         opening_balance_minor: openingMinor,
       }),
     });
@@ -127,7 +282,85 @@ export default function AccountsPage() {
     }
     setAccName("");
     setAccOpening("0");
+    setCreateAccountOpen(false);
     setMsg("Akun baru ditambahkan.");
+    await loadAll();
+  };
+
+  const openEditAccount = (acc: AccountWithBalance) => {
+    setErr(null);
+    setMsg(null);
+    setAccountMenuAcc(null);
+    setEditingAccount(acc);
+    setEditAccName(acc.name);
+    setEditAccType(acc.type);
+  };
+
+  const saveEditAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingAccount) return;
+    setErr(null);
+    setMsg(null);
+    const res = await fetch(`/api/accounts/${editingAccount.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: editAccName.trim(),
+        type: editAccType,
+      }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setErr(typeof json.error === "string" ? json.error : "Gagal memperbarui akun.");
+      return;
+    }
+    setEditingAccount(null);
+    setMsg("Akun diperbarui.");
+    await loadAll();
+  };
+
+  const openOpeningAdjust = (acc: AccountWithBalance) => {
+    setErr(null);
+    setMsg(null);
+    setAccountMenuAcc(null);
+    setAdjustingAccount(acc);
+    setAdjOpening(minorToInputString(acc.opening_balance_minor, acc.currency));
+    setAdjReason("");
+  };
+
+  const saveOpeningAdjustment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adjustingAccount) return;
+    setErr(null);
+    setMsg(null);
+    const parsedOpening = parseAmountInputToMinor(
+      adjOpening || "0",
+      adjustingAccount.currency,
+      { allowZero: true, allowNegative: adjustingAccount.type === "credit_card" }
+    );
+    if (parsedOpening === null) {
+      setErr("Saldo awal tidak valid.");
+      return;
+    }
+    if (!adjReason.trim()) {
+      setErr("Alasan koreksi saldo awal wajib diisi.");
+      return;
+    }
+    const res = await fetch(`/api/accounts/${adjustingAccount.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        opening_balance_minor: parsedOpening,
+        opening_balance_reason: adjReason.trim(),
+      }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setErr(typeof json.error === "string" ? json.error : "Gagal mengoreksi saldo awal.");
+      return;
+    }
+    setAdjustingAccount(null);
+    setMsg("Saldo awal dikoreksi.");
     await loadAll();
   };
 
@@ -142,56 +375,14 @@ export default function AccountsPage() {
     const json = await res.json().catch(() => ({}));
     setConfirmAccAction(null);
     if (!res.ok) {
-      setErr(typeof json.error === "string" ? json.error : "Gagal mengubah status arsip akun.");
+      setErr(
+        typeof json.error === "string"
+          ? json.error
+          : "Gagal mengubah status arsip akun."
+      );
       return;
     }
     setMsg(acc.is_archived ? "Akun diaktifkan kembali." : "Akun diarsipkan.");
-    await loadAll();
-  };
-
-  const openEditAccount = (acc: AccountWithBalance) => {
-    setErr(null);
-    setMsg(null);
-    setEditingAccount(acc);
-    setEditAccName(acc.name);
-    setEditAccType(acc.type);
-    setEditAccOpening(String(acc.opening_balance_minor));
-    setEditAccOpeningReason("");
-  };
-
-  const saveEditAccount = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingAccount) return;
-    setErr(null);
-    setMsg(null);
-    const parsedOpening =
-      editAccOpening.trim() === "0" || !editAccOpening.trim() ? 0 : parseIdrAmount(editAccOpening);
-    if (parsedOpening === null) {
-      setErr("Saldo awal tidak valid.");
-      return;
-    }
-    const openingChanged = parsedOpening !== editingAccount.opening_balance_minor;
-    const res = await fetch(`/api/accounts/${editingAccount.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: editAccName.trim(),
-        type: editAccType,
-        ...(openingChanged
-          ? {
-              opening_balance_minor: parsedOpening,
-              opening_balance_reason: editAccOpeningReason.trim(),
-            }
-          : {}),
-      }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErr(typeof json.error === "string" ? json.error : "Gagal memperbarui akun.");
-      return;
-    }
-    setEditingAccount(null);
-    setMsg("Akun diperbarui.");
     await loadAll();
   };
 
@@ -202,7 +393,9 @@ export default function AccountsPage() {
     const json = await res.json().catch(() => ({}));
     setConfirmAccAction(null);
     if (!res.ok) {
-      setErr(typeof json.error === "string" ? json.error : "Akun tidak dapat dihapus.");
+      setErr(
+        typeof json.error === "string" ? json.error : "Akun tidak dapat dihapus."
+      );
       return;
     }
     setMsg("Akun dihapus.");
@@ -216,14 +409,69 @@ export default function AccountsPage() {
     const res = await fetch("/api/categories", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: catName, kind: catKind }),
+      body: JSON.stringify({
+        name: catName.trim(),
+        kind: catKind,
+        icon: catIcon,
+        color: catColor,
+      }),
     });
     if (!res.ok) {
       setErr("Gagal membuat kategori.");
       return;
     }
     setCatName("");
+    setCatIcon("Lainnya");
+    setCatColor("primary");
+    setCreateCategoryOpen(false);
     setMsg("Kategori baru ditambahkan.");
+    await loadAll();
+  };
+
+  const openEditCategory = (cat: Category) => {
+    setErr(null);
+    setMsg(null);
+    const visual = resolveCategoryVisual(cat.icon, cat.color, cat.name);
+    setEditingCategory(cat);
+    setEditCatName(cat.name);
+    setEditCatKind(cat.kind);
+    setEditCatIcon(visual.iconKey);
+    setEditCatColor(visual.color);
+  };
+
+  const saveEditCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCategory) return;
+    setErr(null);
+    setMsg(null);
+    const payload: Record<string, unknown> = {
+      name: editCatName.trim(),
+      icon: editCatIcon,
+      color: editCatColor,
+    };
+    if (editCatKind !== editingCategory.kind) {
+      payload.kind = editCatKind;
+    }
+    const res = await fetch(`/api/categories/${editingCategory.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setErr(
+        typeof json.error === "string" ? json.error : "Gagal memperbarui kategori."
+      );
+      return;
+    }
+    if (json.category) {
+      const savedCat = json.category as Category;
+      setCategories((prev) =>
+        prev.map((c) => (c.id === savedCat.id ? savedCat : c))
+      );
+    }
+    setEditingCategory(null);
+    setMsg("Kategori diperbarui.");
     await loadAll();
   };
 
@@ -238,38 +486,14 @@ export default function AccountsPage() {
     const json = await res.json().catch(() => ({}));
     setConfirmCatAction(null);
     if (!res.ok) {
-      setErr(typeof json.error === "string" ? json.error : "Gagal mengubah arsip kategori.");
+      setErr(
+        typeof json.error === "string"
+          ? json.error
+          : "Gagal mengubah arsip kategori."
+      );
       return;
     }
     setMsg(cat.is_archived ? "Kategori diaktifkan kembali." : "Kategori diarsipkan.");
-    await loadAll();
-  };
-
-  const openEditCategory = (cat: Category) => {
-    setErr(null);
-    setMsg(null);
-    setEditingCategory(cat);
-    setEditCatName(cat.name);
-    setEditCatKind(cat.kind);
-  };
-
-  const saveEditCategory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingCategory) return;
-    setErr(null);
-    setMsg(null);
-    const res = await fetch(`/api/categories/${editingCategory.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: editCatName.trim(), kind: editCatKind }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setErr(typeof json.error === "string" ? json.error : "Gagal memperbarui kategori.");
-      return;
-    }
-    setEditingCategory(null);
-    setMsg("Kategori diperbarui.");
     await loadAll();
   };
 
@@ -280,18 +504,43 @@ export default function AccountsPage() {
     const json = await res.json().catch(() => ({}));
     setConfirmCatAction(null);
     if (!res.ok) {
-      setErr(typeof json.error === "string" ? json.error : "Kategori tidak dapat dihapus.");
+      setErr(
+        typeof json.error === "string"
+          ? json.error
+          : "Kategori tidak dapat dihapus."
+      );
       return;
     }
     setMsg("Kategori dihapus.");
     await loadAll();
   };
 
-  const openEditBudget = (b: Budget) => {
+  const saveBudget = async (e: React.FormEvent) => {
+    e.preventDefault();
     setErr(null);
     setMsg(null);
-    setEditingBudget(b);
-    setEditBudgetAmt(String(b.amount_minor));
+    const amt = parseAmountInputToMinor(budgetAmt, "IDR");
+    if (!amt || !budgetCatId) {
+      setErr("Pilih kategori dan nominal anggaran yang valid.");
+      return;
+    }
+    const res = await fetch("/api/budgets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        category_id: budgetCatId,
+        month_key: budgetMonth,
+        amount_minor: amt,
+      }),
+    });
+    if (res.ok) {
+      setBudgetAmt("");
+      setCreateBudgetOpen(false);
+      setMsg("Anggaran disimpan.");
+      await loadAll();
+    } else {
+      setErr("Gagal menyimpan anggaran.");
+    }
   };
 
   const saveEditBudget = async (e: React.FormEvent) => {
@@ -299,9 +548,9 @@ export default function AccountsPage() {
     if (!editingBudget) return;
     setErr(null);
     setMsg(null);
-    const amt = parseIdrAmount(editBudgetAmt);
+    const amt = parseAmountInputToMinor(editBudgetAmt, editingBudget.currency);
     if (!amt) {
-      setErr("Nominal budget harus valid (> 0).");
+      setErr("Nominal anggaran harus lebih dari nol.");
       return;
     }
     const res = await fetch(`/api/budgets/${editingBudget.id}`, {
@@ -309,13 +558,12 @@ export default function AccountsPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ amount_minor: amt }),
     });
-    const json = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setErr(typeof json.error === "string" ? json.error : "Gagal memperbarui budget.");
+      setErr("Gagal memperbarui anggaran.");
       return;
     }
     setEditingBudget(null);
-    setMsg("Budget diperbarui.");
+    setMsg("Anggaran diperbarui.");
     await loadAll();
   };
 
@@ -323,14 +571,42 @@ export default function AccountsPage() {
     setErr(null);
     setMsg(null);
     const res = await fetch(`/api/budgets/${budgetId}`, { method: "DELETE" });
-    const json = await res.json().catch(() => ({}));
     setConfirmBudgetDeleteId(null);
     if (!res.ok) {
-      setErr(typeof json.error === "string" ? json.error : "Gagal menghapus budget.");
+      setErr("Gagal menghapus anggaran.");
       return;
     }
-    setMsg("Budget dihapus (transaksi tetap utuh).");
+    setMsg("Anggaran dihapus. Transaksi tetap utuh.");
     await loadAll();
+  };
+
+  const saveGoal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErr(null);
+    setMsg(null);
+    const target = parseAmountInputToMinor(goalTarget, "IDR");
+    if (!target || !goalName.trim()) {
+      setErr("Nama target dan nominal wajib valid.");
+      return;
+    }
+    const res = await fetch("/api/savings-goals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: goalName.trim(),
+        target_amount_minor: target,
+        linked_account_id: goalLinkedAcc || null,
+      }),
+    });
+    if (res.ok) {
+      setGoalName("");
+      setGoalTarget("");
+      setCreateGoalOpen(false);
+      setMsg("Target tabungan dibuat.");
+      await loadAll();
+    } else {
+      setErr("Gagal membuat target tabungan.");
+    }
   };
 
   const openEditGoal = (g: SavingsGoal) => {
@@ -338,7 +614,8 @@ export default function AccountsPage() {
     setMsg(null);
     setEditingGoal(g);
     setEditGoalName(g.name);
-    setEditGoalTarget(String(g.target_amount_minor));
+    setEditGoalTarget(minorToInputString(g.target_amount_minor, g.currency));
+    setEditGoalSaved(minorToInputString(g.current_saved_minor, g.currency));
     setEditGoalLinkedAcc(g.linked_account_id ?? "");
     setEditGoalStatus(g.status ?? (g.is_archived ? "archived" : "active"));
   };
@@ -348,9 +625,12 @@ export default function AccountsPage() {
     if (!editingGoal) return;
     setErr(null);
     setMsg(null);
-    const target = parseIdrAmount(editGoalTarget);
-    if (!target || !editGoalName.trim()) {
-      setErr("Nama dan nominal target wajib valid.");
+    const target = parseAmountInputToMinor(editGoalTarget, editingGoal.currency);
+    const saved = parseAmountInputToMinor(editGoalSaved || "0", editingGoal.currency, {
+      allowZero: true,
+    });
+    if (!target || saved === null || !editGoalName.trim()) {
+      setErr("Nama, target, dan progres wajib valid.");
       return;
     }
     const res = await fetch(`/api/savings-goals/${editingGoal.id}`, {
@@ -359,13 +639,18 @@ export default function AccountsPage() {
       body: JSON.stringify({
         name: editGoalName.trim(),
         target_amount_minor: target,
+        current_saved_minor: saved,
         linked_account_id: editGoalLinkedAcc || null,
         status: editGoalStatus,
       }),
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setErr(typeof json.error === "string" ? json.error : "Gagal memperbarui target tabungan.");
+      setErr(
+        typeof json.error === "string"
+          ? json.error
+          : "Gagal memperbarui target tabungan."
+      );
       return;
     }
     setEditingGoal(null);
@@ -398,118 +683,700 @@ export default function AccountsPage() {
     const json = await res.json().catch(() => ({}));
     setConfirmGoalAction(null);
     if (!res.ok) {
-      setErr(typeof json.error === "string" ? json.error : "Target tidak dapat dihapus.");
+      setErr(
+        typeof json.error === "string" ? json.error : "Target tidak dapat dihapus."
+      );
       return;
     }
     setMsg("Target tabungan dihapus.");
     await loadAll();
   };
 
-  const saveBudget = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErr(null);
-    setMsg(null);
-    const amt = parseIdrAmount(budgetAmt);
-    if (!amt || !budgetCatId) {
-      setErr("Pilih kategori dan nominal budget valid.");
-      return;
-    }
-    const res = await fetch("/api/budgets", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        category_id: budgetCatId,
-        month_key: budgetMonth,
-        amount_minor: amt,
-      }),
-    });
-    if (res.ok) {
-      setBudgetAmt("");
-      setMsg("Budget disimpan.");
-      await loadAll();
-    }
-  };
+  const catMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
 
-  const saveGoal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErr(null);
-    setMsg(null);
-    const target = parseIdrAmount(goalTarget);
-    if (!target || !goalName.trim()) {
-      setErr("Nama target dan nominal wajib valid.");
-      return;
-    }
-    const res = await fetch("/api/savings-goals", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: goalName.trim(),
-        target_amount_minor: target,
-        linked_account_id: goalLinkedAcc || null,
-      }),
-    });
-    if (res.ok) {
-      setGoalName("");
-      setGoalTarget("");
-      setMsg("Target tabungan dibuat.");
-      await loadAll();
-    }
+  const progressBar = (used: number, target: number, label: string, over = false) => {
+    const pct = target > 0 ? Math.round((used / target) * 100) : 0;
+    return (
+      <div
+        className="h-2 overflow-hidden rounded-full bg-muted"
+        role="progressbar"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.min(100, Math.max(0, pct))}
+      >
+        <div
+          className={`h-full rounded-full ${over ? "bg-expense" : "bg-primary"}`}
+          style={{ width: `${hidden ? 0 : Math.min(100, Math.max(0, pct))}%` }}
+        />
+      </div>
+    );
   };
-
-  const catNameMap = new Map(categories.map((c) => [c.id, c.name]));
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-bold tracking-tight">Akun, Kategori &amp; Budget</h1>
-        <p className="text-xs text-mutedForeground">
-          Saldo akun diturunkan otomatis dari saldo awal + transaksi posted.
-        </p>
-      </div>
+    <div className="mx-auto max-w-3xl space-y-6">
+      <PageHeader
+        title="Akun Saya"
+        actions={<VisibilityButton />}
+      />
 
-      <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-muted border border-cardBorder max-w-md">
+      <div className="segment" role="group" aria-label={t("Manajemen keuangan")}>
         {(
           [
             { id: "accounts", label: "Akun" },
             { id: "categories", label: "Kategori" },
-            { id: "budgets", label: "Budget & Target" },
+            { id: "budgets", label: "Anggaran" },
+            { id: "goals", label: "Target" },
           ] as const
-        ).map((t) => (
+        ).map((item) => (
           <button
-            key={t.id}
+            key={item.id}
             type="button"
-            onClick={() => setTab(t.id)}
-            className={`py-2 rounded-lg text-xs font-semibold touch-target ${
-              tab === t.id ? "bg-card text-foreground shadow-sm" : "text-mutedForeground"
-            }`}
+            aria-pressed={tab === item.id}
+            onClick={() => {
+              setTab(item.id);
+              setErr(null);
+              setMsg(null);
+            }}
+            className="option"
           >
-            {t.label}
+            {t(item.label)}
           </button>
         ))}
       </div>
 
-      {err && <div className="p-3 rounded-xl border border-red-300 bg-red-50 text-xs text-red-700">{err}</div>}
-      {msg && <div className="p-3 rounded-xl border border-emerald-300 bg-emerald-50 text-xs text-emerald-700">{msg}</div>}
+      {err && <InlineFeedback kind="error">{err}</InlineFeedback>}
+      {msg && <InlineFeedback kind="success">{msg}</InlineFeedback>}
 
-      {/* ACCOUNTS TAB */}
-      {tab === "accounts" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <form onSubmit={createAccount} className="rounded-xl border border-cardBorder bg-card p-4 space-y-3 h-fit">
-            <h2 className="text-sm font-semibold">Tambah Akun Baru</h2>
-            <input
-              type="text"
-              required
-              value={accName}
-              onChange={(e) => setAccName(e.target.value)}
-              placeholder="Nama akun (mis. Seabank / Jago)"
-              className="w-full px-3 py-2.5 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-            />
-            <div className="grid grid-cols-2 gap-2">
+      {loading ? (
+        <div className="skeleton h-44 rounded-card" />
+      ) : (
+        <>
+          {tab === "accounts" && (
+            <section className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-secondary">
+                <span>
+                  {t(showArchivedAccounts ? "Diarsipkan" : "Aktif")} · {visibleAccounts.length}
+                </span>
+                <button
+                  type="button"
+                  className="quiet"
+                  onClick={() => setShowArchivedAccounts((prev) => !prev)}
+                >
+                  {showArchivedAccounts ? (
+                    <RefreshCw size={16} aria-hidden="true" />
+                  ) : (
+                    <Archive size={16} aria-hidden="true" />
+                  )}
+                  <span>{t(showArchivedAccounts ? "Lihat aktif" : "Lihat arsip")}</span>
+                </button>
+              </div>
+
+              {visibleAccounts.length === 0 ? (
+                <FeedbackPanel
+                  kind="empty"
+                  title={
+                    showArchivedAccounts
+                      ? "Belum ada akun diarsipkan"
+                      : "Belum ada akun aktif"
+                  }
+                  description={
+                    showArchivedAccounts
+                      ? "Item yang diarsipkan dapat dipulihkan."
+                      : "Tambahkan untuk mulai mengelola keuangan."
+                  }
+                  action={
+                    !showArchivedAccounts ? (
+                      <button
+                        type="button"
+                        className="cta"
+                        onClick={() => setCreateAccountOpen(true)}
+                      >
+                        <Plus size={18} aria-hidden="true" />
+                        <span>{t("Tambah Akun")}</span>
+                      </button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <div className="space-y-5">
+                  {visibleAccounts.map((acc) => (
+                    <WalletCard
+                      key={acc.id}
+                      account={acc}
+                      value={acc.current_balance_minor}
+                      large
+                      action={
+                        <button
+                          type="button"
+                          className="quiet min-h-11 text-sm"
+                          aria-label={t(`Kelola ${acc.name}`)}
+                          onClick={() => setAccountMenuAcc(acc)}
+                        >
+                          <Settings2 size={16} aria-hidden="true" />
+                          <span>{t("Kelola")}</span>
+                        </button>
+                      }
+                    />
+                  ))}
+                  {!showArchivedAccounts && (
+                    <button
+                      type="button"
+                      className="cta w-full"
+                      onClick={() => setCreateAccountOpen(true)}
+                    >
+                      <Plus size={18} aria-hidden="true" />
+                      <span>{t("Tambah Akun")}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {otherBookAccountCount > 0 && (
+                <p className="text-xs text-secondary">
+                  {otherBookAccountCount} akun berada di buku mata uang lain (tidak dikonversi).
+                </p>
+              )}
+            </section>
+          )}
+
+          {tab === "categories" && (
+            <section className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-secondary">
+                <span>
+                  {t(showArchivedCategories ? "Diarsipkan" : "Aktif")} · {visibleCategories.length}
+                </span>
+                <button
+                  type="button"
+                  className="quiet"
+                  onClick={() => setShowArchivedCategories((prev) => !prev)}
+                >
+                  {showArchivedCategories ? (
+                    <RefreshCw size={16} aria-hidden="true" />
+                  ) : (
+                    <Archive size={16} aria-hidden="true" />
+                  )}
+                  <span>{t(showArchivedCategories ? "Lihat aktif" : "Lihat arsip")}</span>
+                </button>
+              </div>
+
+              {visibleCategories.length === 0 ? (
+                <FeedbackPanel
+                  kind="empty"
+                  title={
+                    showArchivedCategories
+                      ? "Belum ada kategori diarsipkan"
+                      : "Belum ada kategori"
+                  }
+                  description={
+                    showArchivedCategories
+                      ? "Item yang diarsipkan dapat dipulihkan."
+                      : "Tambahkan untuk mulai mengelola keuangan."
+                  }
+                  action={
+                    !showArchivedCategories ? (
+                      <button
+                        type="button"
+                        className="cta"
+                        onClick={() => setCreateCategoryOpen(true)}
+                      >
+                        <Plus size={18} aria-hidden="true" />
+                        <span>{t("Tambah Kategori")}</span>
+                      </button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <div className="space-y-5">
+                  <div className="panel divide-y px-4 sm:px-7">
+                    {visibleCategories.map((cat) => {
+                      const visual = resolveCategoryVisual(
+                        cat.icon,
+                        cat.color,
+                        cat.name
+                      );
+                      const usageCount = categoryUsageCount.get(cat.id) ?? 0;
+                      return (
+                        <div
+                          key={cat.id}
+                          data-category-id={cat.id}
+                          className="flex min-w-0 items-center gap-3 py-4"
+                        >
+                          <Tile
+                            circle
+                            icon={visual.icon}
+                            color={visual.color}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="break-words font-medium">
+                              {t(cat.name)}
+                            </p>
+                            <p className="text-xs text-secondary">
+                              {usageCount} {t("transaksi")}
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 flex-wrap justify-end gap-1">
+                            {cat.is_archived ? (
+                              <button
+                                type="button"
+                                className="round"
+                                aria-label={`Pulihkan kategori ${cat.name}`}
+                                onClick={() =>
+                                  setConfirmCatAction({ cat, kind: "archive" })
+                                }
+                              >
+                                <RefreshCw size={17} aria-hidden="true" />
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  className="round"
+                                  aria-label={`Edit kategori ${cat.name}`}
+                                  onClick={() => openEditCategory(cat)}
+                                >
+                                  <Pencil size={17} aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="round"
+                                  aria-label={`Arsipkan kategori ${cat.name}`}
+                                  onClick={() =>
+                                    setConfirmCatAction({ cat, kind: "archive" })
+                                  }
+                                >
+                                  <Archive size={17} aria-hidden="true" />
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              className="round text-secondary"
+                              aria-label={`Hapus kategori ${cat.name}`}
+                              onClick={() =>
+                                setConfirmCatAction({ cat, kind: "delete" })
+                              }
+                            >
+                              <Trash2 size={17} aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {!showArchivedCategories && (
+                    <button
+                      type="button"
+                      className="cta w-full"
+                      onClick={() => setCreateCategoryOpen(true)}
+                    >
+                      <Plus size={18} aria-hidden="true" />
+                      <span>{t("Tambah Kategori")}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {tab === "budgets" && (
+            <section className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-secondary">
+                <span>{t("Penggunaan")}</span>
+                <label className="quiet relative cursor-pointer gap-2 text-foreground has-[:focus-visible]:outline has-[:focus-visible]:outline-primary">
+                  <CalendarDays
+                    size={16}
+                    className="hidden text-secondary sm:block"
+                    aria-hidden="true"
+                  />
+                  <span>{formatMonthHeading(budgetMonth, language)}</span>
+                  <ChevronDown size={16} aria-hidden="true" />
+                  <select
+                    aria-label={t("Bulan transaksi")}
+                    value={budgetMonth}
+                    onChange={(e) => setBudgetMonth(e.target.value)}
+                    className="absolute inset-0 w-full cursor-pointer rounded-full opacity-0"
+                  >
+                    {monthOptions.map((m) => (
+                      <option key={m} value={m}>
+                        {formatMonthHeading(m, language)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {currency !== "IDR" && (
+                <p className="panel p-4 text-sm text-secondary">
+                  Anggaran bulanan saat ini tersimpan pada buku IDR untuk menjaga kompatibilitas skema server.
+                </p>
+              )}
+
+              {bookBudgets.length === 0 ? (
+                <FeedbackPanel
+                  kind="empty"
+                  title="Belum ada anggaran"
+                  description="Tambahkan untuk mulai mengelola keuangan."
+                  action={
+                    currency === "IDR" ? (
+                      <button
+                        type="button"
+                        className="cta"
+                        onClick={() => setCreateBudgetOpen(true)}
+                      >
+                        <Plus size={18} aria-hidden="true" />
+                        <span>{t("Tambah Anggaran")}</span>
+                      </button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <div className="space-y-5">
+                  {bookBudgets.map((b) => {
+                    const cat = catMap.get(b.category_id);
+                    const visual = resolveCategoryVisual(
+                      cat?.icon,
+                      cat?.color,
+                      cat?.name
+                    );
+                    const spent = budgetSpentByCat.get(b.category_id) ?? 0;
+                    const over = spent > b.amount_minor;
+                    const pct =
+                      b.amount_minor > 0
+                        ? Math.round((spent / b.amount_minor) * 100)
+                        : 0;
+
+                    return (
+                      <article
+                        key={b.id}
+                        data-budget-category-id={b.category_id}
+                        className="panel space-y-3 p-5 sm:p-7"
+                      >
+                        <div className="flex items-center gap-3">
+                          <Tile
+                            circle
+                            icon={visual.icon}
+                            color={visual.color}
+                          />
+                          <h2 className="min-w-0 flex-1 break-words font-medium">
+                            {t(cat?.name ?? b.category_id)}
+                          </h2>
+                          <button
+                            type="button"
+                            className="round"
+                            aria-label={`Edit anggaran ${cat?.name ?? b.id}`}
+                            onClick={() => {
+                              setEditingBudget(b);
+                              setEditBudgetAmt(
+                                minorToInputString(b.amount_minor, b.currency)
+                              );
+                            }}
+                          >
+                            <Pencil size={17} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            className="round text-secondary"
+                            aria-label={`Hapus anggaran ${cat?.name ?? b.id}`}
+                            onClick={() => setConfirmBudgetDeleteId(b.id)}
+                          >
+                            <Trash2 size={17} aria-hidden="true" />
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap justify-between gap-1 text-sm">
+                          <PrivateMoney
+                            minor={spent}
+                            currency={b.currency}
+                            className={over ? "text-expense" : ""}
+                          />
+                          <span className="text-secondary">
+                            {t("dari")}{" "}
+                            <PrivateMoney
+                              minor={b.amount_minor}
+                              currency={b.currency}
+                            />
+                          </span>
+                        </div>
+
+                        {progressBar(
+                          spent,
+                          b.amount_minor,
+                          `${t("Anggaran")} ${t(cat?.name ?? "")}`,
+                          over
+                        )}
+
+                        <div
+                          className={`flex flex-wrap items-center justify-between gap-2 text-xs ${
+                            over ? "text-expense" : "text-secondary"
+                          }`}
+                        >
+                          <span className="flex items-center gap-1">
+                            {over && <AlertCircle size={15} aria-hidden="true" />}
+                            {t(over ? "Melebihi anggaran" : "Sisa")}{" "}
+                            <PrivateMoney
+                              minor={Math.abs(b.amount_minor - spent)}
+                              currency={b.currency}
+                            />
+                          </span>
+                          <span className="tabular-nums">
+                            {hidden ? "—" : `${pct}%`}
+                          </span>
+                        </div>
+                      </article>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    disabled={currency !== "IDR"}
+                    className="cta w-full"
+                    onClick={() => setCreateBudgetOpen(true)}
+                  >
+                    <Plus size={18} aria-hidden="true" />
+                    <span>{t("Tambah Anggaran")}</span>
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+
+          {tab === "goals" && (
+            <section className="space-y-5">
+              <p className="text-sm text-secondary">
+                {t("Progres tabungan dicatat manual.")}
+              </p>
+
+              {currency !== "IDR" && (
+                <p className="panel p-4 text-sm text-secondary">
+                  Target tabungan saat ini tersimpan pada buku IDR untuk menjaga kompatibilitas skema server.
+                </p>
+              )}
+
+              {bookGoals.length === 0 ? (
+                <FeedbackPanel
+                  kind="empty"
+                  title="Belum ada target tabungan"
+                  description="Tambahkan untuk mulai mengelola keuangan."
+                  action={
+                    currency === "IDR" ? (
+                      <button
+                        type="button"
+                        className="cta"
+                        onClick={() => setCreateGoalOpen(true)}
+                      >
+                        <Plus size={18} aria-hidden="true" />
+                        <span>{t("Tambah Target")}</span>
+                      </button>
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <div className="space-y-5">
+                  {bookGoals.map((g) => {
+                    const reached =
+                      g.current_saved_minor >= g.target_amount_minor;
+                    const pct =
+                      g.target_amount_minor > 0
+                        ? Math.round(
+                            (g.current_saved_minor / g.target_amount_minor) * 100
+                          )
+                        : 0;
+                    return (
+                      <article
+                        key={g.id}
+                        className="panel space-y-3 p-5 sm:p-7"
+                      >
+                        <div className="flex items-center gap-2">
+                          <Tile icon={PiggyBank} color="ochre" plain />
+                          <h2 className="min-w-0 flex-1 break-words font-medium">
+                            {g.name}
+                          </h2>
+                          <button
+                            type="button"
+                            className="round"
+                            aria-label={`Edit target ${g.name}`}
+                            onClick={() => openEditGoal(g)}
+                          >
+                            <Pencil size={17} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            className="round"
+                            aria-label={
+                              g.is_archived
+                                ? `Pulihkan target ${g.name}`
+                                : `Arsipkan target ${g.name}`
+                            }
+                            onClick={() =>
+                              setConfirmGoalAction({ goal: g, kind: "archive" })
+                            }
+                          >
+                            {g.is_archived ? (
+                              <RefreshCw size={17} aria-hidden="true" />
+                            ) : (
+                              <Archive size={17} aria-hidden="true" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            className="round text-secondary"
+                            aria-label={`Hapus target ${g.name}`}
+                            onClick={() =>
+                              setConfirmGoalAction({ goal: g, kind: "delete" })
+                            }
+                          >
+                            <Trash2 size={17} aria-hidden="true" />
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap justify-between gap-1 text-sm">
+                          <PrivateMoney
+                            minor={g.current_saved_minor}
+                            currency={g.currency}
+                          />
+                          <span className="text-secondary">
+                            {t("dari")}{" "}
+                            <PrivateMoney
+                              minor={g.target_amount_minor}
+                              currency={g.currency}
+                            />
+                          </span>
+                        </div>
+
+                        {progressBar(
+                          g.current_saved_minor,
+                          g.target_amount_minor,
+                          `${t("Target")} ${g.name}`
+                        )}
+
+                        <div className="flex flex-wrap justify-between gap-2 text-xs text-secondary">
+                          {reached ? (
+                            <span className="flex items-center gap-1 text-income">
+                              <CheckCircle2 size={15} aria-hidden="true" />
+                              {t("Tercapai")}
+                            </span>
+                          ) : (
+                            <span>
+                              {t("Kurang")}{" "}
+                              <PrivateMoney
+                                minor={Math.max(
+                                  0,
+                                  g.target_amount_minor - g.current_saved_minor
+                                )}
+                                currency={g.currency}
+                              />
+                            </span>
+                          )}
+                          <span className="tabular-nums">
+                            {hidden ? "—" : `${pct}%`}
+                          </span>
+                        </div>
+                      </article>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    disabled={currency !== "IDR"}
+                    className="cta w-full"
+                    onClick={() => setCreateGoalOpen(true)}
+                  >
+                    <Plus size={18} aria-hidden="true" />
+                    <span>{t("Tambah Target")}</span>
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+        </>
+      )}
+
+      {/* Account Management Menu Modal */}
+      {accountMenuAcc && (
+        <Modal title="Kelola akun" close={() => setAccountMenuAcc(null)}>
+          <div className="space-y-4">
+            <div>
+              <p className="font-medium">{accountMenuAcc.name}</p>
+              <p className="text-sm text-secondary">
+                {t("Saldo")} <PrivateMoney minor={accountMenuAcc.current_balance_minor} currency={accountMenuAcc.currency} />
+              </p>
+            </div>
+            <div className="divide-y">
+              <button
+                type="button"
+                className="flex min-h-12 w-full items-center gap-3 py-3 text-left hover:text-primary"
+                onClick={() => openEditAccount(accountMenuAcc)}
+              >
+                <Pencil size={18} aria-hidden="true" />
+                <span>{t("Edit akun")}</span>
+              </button>
+              <button
+                type="button"
+                className="flex min-h-12 w-full items-center gap-3 py-3 text-left hover:text-primary"
+                onClick={() => openOpeningAdjust(accountMenuAcc)}
+              >
+                <WalletCards size={18} aria-hidden="true" />
+                <span>{t("Koreksi saldo awal")}</span>
+              </button>
+              <button
+                type="button"
+                className="flex min-h-12 w-full items-center gap-3 py-3 text-left hover:text-primary"
+                onClick={() => {
+                  const target = accountMenuAcc;
+                  setAccountMenuAcc(null);
+                  setConfirmAccAction({ acc: target, kind: "archive" });
+                }}
+              >
+                {accountMenuAcc.is_archived ? (
+                  <RefreshCw size={18} aria-hidden="true" />
+                ) : (
+                  <Archive size={18} aria-hidden="true" />
+                )}
+                <span>
+                  {t(accountMenuAcc.is_archived ? "Pulihkan" : "Arsipkan")}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="flex min-h-12 w-full items-center gap-3 py-3 text-left text-expense"
+                onClick={() => {
+                  const target = accountMenuAcc;
+                  setAccountMenuAcc(null);
+                  setConfirmAccAction({ acc: target, kind: "delete" });
+                }}
+              >
+                <Trash2 size={18} aria-hidden="true" />
+                <span>{t("Hapus akun")}</span>
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Create Account Modal */}
+      {createAccountOpen && (
+        <Modal title="Tambah Akun" close={() => setCreateAccountOpen(false)}>
+          <form onSubmit={createAccount} className="space-y-4">
+            <label className="field">
+              <span>{t("Nama akun")}</span>
+              <input
+                type="text"
+                required
+                value={accName}
+                onChange={(e) => setAccName(e.target.value)}
+                placeholder="Nama akun (mis. Seabank / Jago)"
+                className="control"
+              />
+            </label>
+            <label className="field">
+              <span>{t("Jenis akun")}</span>
               <select
                 aria-label="Tipe Akun"
                 value={accType}
                 onChange={(e) => setAccType(e.target.value as AccountType)}
-                className="px-3 py-2.5 rounded-lg border border-cardBorder bg-background text-sm touch-target"
+                className="control"
               >
                 <option value="bank">Bank</option>
                 <option value="ewallet">E-Wallet</option>
@@ -518,542 +1385,474 @@ export default function AccountsPage() {
                 <option value="credit_card">Kartu Kredit / Paylater</option>
                 <option value="other">Lainnya</option>
               </select>
+            </label>
+            <label className="field">
+              <span>
+                {t("Saldo awal")} ({currency})
+              </span>
               <input
                 type="text"
+                inputMode="decimal"
                 value={accOpening}
                 onChange={(e) => setAccOpening(e.target.value)}
-                placeholder="Saldo awal (IDR)"
-                className="px-3 py-2.5 rounded-lg border border-cardBorder bg-background text-sm tabular-nums touch-target"
+                placeholder={`Saldo awal (${currency})`}
+                className="control tabular-nums"
               />
-            </div>
-            <button
-              type="submit"
-              className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Simpan Akun</span>
-            </button>
-          </form>
-
-          <div className="rounded-xl border border-cardBorder bg-card divide-y divide-cardBorder">
-            {accounts.map((acc) => (
-              <div key={acc.id} className="p-3.5 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium flex items-center gap-2">
-                      <span className={acc.is_archived ? "line-through text-mutedForeground" : ""}>
-                        {acc.name}
-                      </span>
-                      {acc.is_archived && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-mutedForeground">
-                          Arsip
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-xs text-mutedForeground capitalize">
-                      {acc.type.replace("_", " ")} • Saldo awal {formatMoney(acc.opening_balance_minor, acc.currency)}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-sm font-bold tabular-nums">
-                      {formatMoney(acc.current_balance_minor, acc.currency)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => openEditAccount(acc)}
-                      aria-label={`Edit akun ${acc.name}`}
-                      className="p-2 rounded-lg border border-cardBorder text-mutedForeground hover:bg-muted touch-target"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmAccAction({ id: acc.id, kind: "archive" })}
-                      title={acc.is_archived ? "Aktifkan kembali" : "Arsipkan akun"}
-                      className="p-2 rounded-lg border border-cardBorder text-mutedForeground hover:bg-muted touch-target"
-                    >
-                      {acc.is_archived ? <RefreshCw className="w-4 h-4" /> : <Archive className="w-4 h-4" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmAccAction({ id: acc.id, kind: "delete" })}
-                      aria-label={`Hapus akun ${acc.name}`}
-                      className="p-2 rounded-lg border border-cardBorder text-mutedForeground hover:bg-muted touch-target"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {confirmAccAction?.id === acc.id && (
-                  <div className="flex items-center gap-2 text-xs pt-1">
-                    <span className="text-mutedForeground">
-                      {confirmAccAction.kind === "delete"
-                        ? "Hapus akun permanen?"
-                        : acc.is_archived
-                          ? "Aktifkan kembali akun?"
-                          : "Arsipkan akun ini?"}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        confirmAccAction.kind === "delete"
-                          ? deleteAccount(acc.id)
-                          : toggleArchiveAccount(acc)
-                      }
-                      className="px-2.5 py-1 rounded-lg bg-red-600 text-white font-semibold"
-                    >
-                      Yakin
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmAccAction(null)}
-                      className="px-2.5 py-1 rounded-lg border border-cardBorder"
-                    >
-                      Batal
-                    </button>
-                  </div>
-                )}
-
-                {editingAccount?.id === acc.id && (
-                  <form onSubmit={saveEditAccount} className="space-y-2 pt-2 border-t border-cardBorder text-xs">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        required
-                        value={editAccName}
-                        onChange={(e) => setEditAccName(e.target.value)}
-                        className="px-2.5 py-1.5 rounded-lg border border-cardBorder bg-background text-sm"
-                      />
-                      <select
-                        value={editAccType}
-                        onChange={(e) => setEditAccType(e.target.value as AccountType)}
-                        className="px-2.5 py-1.5 rounded-lg border border-cardBorder bg-background text-sm"
-                      >
-                        <option value="bank">Bank</option>
-                        <option value="ewallet">E-Wallet</option>
-                        <option value="cash">Cash</option>
-                        <option value="savings">Tabungan</option>
-                        <option value="credit_card">Kartu Kredit / Paylater</option>
-                        <option value="other">Lainnya</option>
-                      </select>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        value={editAccOpening}
-                        onChange={(e) => setEditAccOpening(e.target.value)}
-                        placeholder="Saldo awal (IDR)"
-                        className="px-2.5 py-1.5 rounded-lg border border-cardBorder bg-background text-sm tabular-nums"
-                      />
-                      <input
-                        type="text"
-                        value={editAccOpeningReason}
-                        onChange={(e) => setEditAccOpeningReason(e.target.value)}
-                        placeholder="Alasan koreksi saldo awal (bila berubah)"
-                        className="px-2.5 py-1.5 rounded-lg border border-cardBorder bg-background text-sm"
-                      />
-                    </div>
-                    <div className="flex gap-2">
-                      <button type="submit" className="px-3 py-1.5 rounded-lg bg-primary text-primaryForeground font-semibold">
-                        Simpan
-                      </button>
-                      <button type="button" onClick={() => setEditingAccount(null)} className="px-3 py-1.5 rounded-lg border border-cardBorder">
-                        Batal
-                      </button>
-                    </div>
-                  </form>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* CATEGORIES TAB */}
-      {tab === "categories" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <form onSubmit={createCategory} className="rounded-xl border border-cardBorder bg-card p-4 space-y-3 h-fit">
-            <h2 className="text-sm font-semibold">Tambah Kategori Baru</h2>
-            <input
-              type="text"
-              required
-              value={catName}
-              onChange={(e) => setCatName(e.target.value)}
-              placeholder="Nama kategori (mis. Skincare / Investasi)"
-              className="w-full px-3 py-2.5 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-            />
-            <select
-              aria-label="Jenis Kategori"
-              value={catKind}
-              onChange={(e) => setCatKind(e.target.value as CategoryKind)}
-              className="w-full px-3 py-2.5 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-            >
-              <option value="expense">Pengeluaran (Expense)</option>
-              <option value="income">Pemasukan (Income)</option>
-            </select>
-            <button
-              type="submit"
-              className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Simpan Kategori</span>
-            </button>
-          </form>
-
-          <div className="rounded-xl border border-cardBorder bg-card divide-y divide-cardBorder">
-            {categories.map((cat) => (
-              <div key={cat.id} className="p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className={`text-sm font-medium ${cat.is_archived ? "line-through text-mutedForeground" : ""}`}>
-                      {cat.name}
-                    </div>
-                    <div className="text-xs text-mutedForeground capitalize">{cat.kind}</div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => openEditCategory(cat)}
-                      aria-label={`Edit kategori ${cat.name}`}
-                      className="p-2 rounded-lg border border-cardBorder text-mutedForeground hover:bg-muted touch-target"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmCatAction({ id: cat.id, kind: "archive" })}
-                      className="px-2.5 py-1.5 rounded-lg border border-cardBorder text-xs touch-target"
-                    >
-                      {cat.is_archived ? "Aktifkan" : "Arsipkan"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmCatAction({ id: cat.id, kind: "delete" })}
-                      aria-label={`Hapus kategori ${cat.name}`}
-                      className="p-2 rounded-lg border border-cardBorder text-mutedForeground hover:bg-muted touch-target"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                {confirmCatAction?.id === cat.id && (
-                  <div className="flex items-center gap-2 text-xs pt-1">
-                    <span className="text-mutedForeground">
-                      {confirmCatAction.kind === "delete"
-                        ? "Hapus kategori permanen?"
-                        : cat.is_archived
-                          ? "Aktifkan kembali kategori?"
-                          : "Arsipkan kategori ini?"}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        confirmCatAction.kind === "delete"
-                          ? deleteCategory(cat.id)
-                          : toggleArchiveCategory(cat)
-                      }
-                      className="px-2.5 py-1 rounded-lg bg-red-600 text-white font-semibold"
-                    >
-                      Yakin
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmCatAction(null)}
-                      className="px-2.5 py-1 rounded-lg border border-cardBorder"
-                    >
-                      Batal
-                    </button>
-                  </div>
-                )}
-
-                {editingCategory?.id === cat.id && (
-                  <form onSubmit={saveEditCategory} className="space-y-2 pt-2 border-t border-cardBorder text-xs">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        required
-                        value={editCatName}
-                        onChange={(e) => setEditCatName(e.target.value)}
-                        className="px-2.5 py-1.5 rounded-lg border border-cardBorder bg-background text-sm"
-                      />
-                      <select
-                        value={editCatKind}
-                        onChange={(e) => setEditCatKind(e.target.value as CategoryKind)}
-                        className="px-2.5 py-1.5 rounded-lg border border-cardBorder bg-background text-sm"
-                      >
-                        <option value="expense">Expense</option>
-                        <option value="income">Income</option>
-                      </select>
-                    </div>
-                    <div className="flex gap-2">
-                      <button type="submit" className="px-3 py-1.5 rounded-lg bg-primary text-primaryForeground font-semibold">
-                        Simpan
-                      </button>
-                      <button type="button" onClick={() => setEditingCategory(null)} className="px-3 py-1.5 rounded-lg border border-cardBorder">
-                        Batal
-                      </button>
-                    </div>
-                  </form>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* BUDGETS & GOALS TAB */}
-      {tab === "budgets" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="rounded-xl border border-cardBorder bg-card p-4 space-y-3">
-            <h2 className="text-sm font-semibold">Budget Bulanan</h2>
-            <form onSubmit={saveBudget} className="space-y-2.5">
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="month"
-                  value={budgetMonth}
-                  onChange={(e) => setBudgetMonth(e.target.value)}
-                  className="px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-                />
-                <select
-                  value={budgetCatId}
-                  onChange={(e) => setBudgetCatId(e.target.value)}
-                  className="px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-                >
-                  {categories
-                    .filter((c) => c.kind === "expense" && !c.is_archived)
-                    .map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                </select>
-              </div>
-              <input
-                type="text"
-                value={budgetAmt}
-                onChange={(e) => setBudgetAmt(e.target.value)}
-                placeholder="Batas budget (mis. 1500000 atau 1,5 juta)"
-                className="w-full px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-              />
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
               <button
-                type="submit"
-                className="w-full py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target"
+                type="button"
+                className="quiet"
+                onClick={() => setCreateAccountOpen(false)}
               >
-                Simpan Budget
+                {t("Batal")}
               </button>
-            </form>
-            <div className="divide-y divide-cardBorder pt-2">
-              {budgets.map((b) => (
-                <div key={b.id} className="py-2 space-y-1.5 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span>{catNameMap.get(b.category_id) || "Kategori"} ({b.month_key})</span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-semibold tabular-nums">{formatMoney(b.amount_minor)}</span>
-                      <button
-                        type="button"
-                        onClick={() => openEditBudget(b)}
-                        aria-label="Edit budget"
-                        className="p-1.5 rounded-lg border border-cardBorder text-mutedForeground hover:bg-muted"
-                      >
-                        <Pencil className="w-3 h-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmBudgetDeleteId(b.id)}
-                        aria-label="Hapus budget"
-                        className="p-1.5 rounded-lg border border-cardBorder text-mutedForeground hover:bg-muted"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-                  {confirmBudgetDeleteId === b.id && (
-                    <div className="flex items-center gap-2">
-                      <span className="text-mutedForeground">Reset/hapus budget?</span>
-                      <button type="button" onClick={() => deleteBudget(b.id)} className="px-2 py-1 rounded bg-red-600 text-white font-semibold">
-                        Yakin
-                      </button>
-                      <button type="button" onClick={() => setConfirmBudgetDeleteId(null)} className="px-2 py-1 rounded border border-cardBorder">
-                        Batal
-                      </button>
-                    </div>
-                  )}
-                  {editingBudget?.id === b.id && (
-                    <form onSubmit={saveEditBudget} className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={editBudgetAmt}
-                        onChange={(e) => setEditBudgetAmt(e.target.value)}
-                        className="flex-1 px-2 py-1 rounded border border-cardBorder bg-background tabular-nums"
-                      />
-                      <button type="submit" className="px-2.5 py-1 rounded bg-primary text-primaryForeground font-semibold">
-                        Simpan
-                      </button>
-                      <button type="button" onClick={() => setEditingBudget(null)} className="px-2 py-1 rounded border border-cardBorder">
-                        Batal
-                      </button>
-                    </form>
-                  )}
-                </div>
-              ))}
+              <button type="submit" className="cta">
+                {t("Simpan Akun")}
+              </button>
             </div>
-          </div>
+          </form>
+        </Modal>
+      )}
 
-          <div className="rounded-xl border border-cardBorder bg-card p-4 space-y-3">
-            <h2 className="text-sm font-semibold">Target Tabungan</h2>
-            <form onSubmit={saveGoal} className="space-y-2.5">
+      {/* Edit Account Modal */}
+      {editingAccount && (
+        <Modal title="Edit Akun" close={() => setEditingAccount(null)}>
+          <form onSubmit={saveEditAccount} className="space-y-4">
+            <label className="field">
+              <span>{t("Nama akun")}</span>
               <input
                 type="text"
-                value={goalName}
-                onChange={(e) => setGoalName(e.target.value)}
-                placeholder="Nama target (mis. Dana Darurat)"
-                className="w-full px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
+                required
+                value={editAccName}
+                onChange={(e) => setEditAccName(e.target.value)}
+                className="control"
               />
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  value={goalTarget}
-                  onChange={(e) => setGoalTarget(e.target.value)}
-                  placeholder="Target nominal"
-                  className="px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-                />
-                <select
-                  value={goalLinkedAcc}
-                  onChange={(e) => setGoalLinkedAcc(e.target.value)}
-                  className="px-3 py-2 rounded-lg border border-cardBorder bg-background text-sm touch-target"
-                >
-                  {accounts.filter((a) => !a.is_archived).map((a) => (
-                    <option key={a.id} value={a.id}>
-                      Link: {a.name}
+            </label>
+            <label className="field">
+              <span>{t("Jenis akun")}</span>
+              <select
+                value={editAccType}
+                onChange={(e) => setEditAccType(e.target.value as AccountType)}
+                className="control"
+              >
+                <option value="bank">Bank</option>
+                <option value="ewallet">E-Wallet</option>
+                <option value="cash">Cash</option>
+                <option value="savings">Tabungan</option>
+                <option value="credit_card">Kartu Kredit / Paylater</option>
+                <option value="other">Lainnya</option>
+              </select>
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => setEditingAccount(null)}
+              >
+                {t("Batal")}
+              </button>
+              <button type="submit" className="cta">
+                {t("Simpan")}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Opening Balance Adjustment Modal */}
+      {adjustingAccount && (
+        <Modal
+          title="Koreksi saldo awal"
+          close={() => setAdjustingAccount(null)}
+        >
+          <form onSubmit={saveOpeningAdjustment} className="space-y-4">
+            <p className="text-sm text-secondary">
+              {adjustingAccount.name}
+            </p>
+            <label className="field">
+              <span>
+                {t("Saldo awal")} ({adjustingAccount.currency})
+              </span>
+              <input
+                type="text"
+                inputMode="decimal"
+                required
+                value={adjOpening}
+                onChange={(e) => setAdjOpening(e.target.value)}
+                className="control tabular-nums"
+              />
+            </label>
+            <label className="field">
+              <span>{t("Alasan koreksi")}</span>
+              <input
+                type="text"
+                required
+                value={adjReason}
+                onChange={(e) => setAdjReason(e.target.value)}
+                placeholder="Contoh: rekonsiliasi saldo rekening"
+                className="control"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => setAdjustingAccount(null)}
+              >
+                {t("Batal")}
+              </button>
+              <button type="submit" className="cta">
+                {t("Simpan Koreksi")}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {confirmAccAction && (
+        <ConfirmDialog
+          title={
+            confirmAccAction.kind === "delete"
+              ? "Hapus akun?"
+              : confirmAccAction.acc.is_archived
+                ? "Pulihkan akun?"
+                : "Arsipkan akun?"
+          }
+          message={
+            confirmAccAction.kind === "delete"
+              ? "Hanya akun tanpa riwayat transaksi yang dapat dihapus permanen."
+              : "Akun yang diarsipkan mempertahankan seluruh riwayat transaksinya."
+          }
+          confirmLabel={
+            confirmAccAction.kind === "delete"
+              ? "Hapus"
+              : confirmAccAction.acc.is_archived
+                ? "Pulihkan"
+                : "Arsipkan"
+          }
+          destructive={confirmAccAction.kind === "delete"}
+          onConfirm={() =>
+            confirmAccAction.kind === "delete"
+              ? deleteAccount(confirmAccAction.acc.id)
+              : toggleArchiveAccount(confirmAccAction.acc)
+          }
+          onCancel={() => setConfirmAccAction(null)}
+        />
+      )}
+
+      {/* Create Category Modal */}
+      {createCategoryOpen && (
+        <Modal
+          title="Tambah Kategori"
+          close={() => setCreateCategoryOpen(false)}
+        >
+          <form onSubmit={createCategory} className="space-y-4">
+            <label className="field">
+              <span>{t("Jenis")}</span>
+              <select
+                value={catKind}
+                onChange={(e) => setCatKind(e.target.value as CategoryKind)}
+                className="control"
+              >
+                <option value="expense">{t("Pengeluaran")}</option>
+                <option value="income">{t("Pemasukan")}</option>
+              </select>
+            </label>
+            <CategoryPicker
+              name={catName}
+              onNameChange={setCatName}
+              icon={catIcon}
+              onIconChange={setCatIcon}
+              color={catColor}
+              onColorChange={setCatColor}
+              namePlaceholder="Nama kategori (mis. Kesehatan)"
+            />
+            <button type="submit" className="cta w-full">
+              {t("Simpan Kategori")}
+            </button>
+          </form>
+        </Modal>
+      )}
+
+      {/* Edit Category Modal */}
+      {editingCategory && (
+        <Modal title="Edit Kategori" close={() => setEditingCategory(null)}>
+          <form onSubmit={saveEditCategory} className="space-y-4">
+            <CategoryPicker
+              name={editCatName}
+              onNameChange={setEditCatName}
+              icon={editCatIcon}
+              onIconChange={setEditCatIcon}
+              color={editCatColor}
+              onColorChange={setEditCatColor}
+            />
+            <button type="submit" className="cta w-full">
+              {t("Simpan Kategori")}
+            </button>
+          </form>
+        </Modal>
+      )}
+
+      {confirmCatAction && (
+        <ConfirmDialog
+          title={
+            confirmCatAction.kind === "delete"
+              ? "Hapus kategori?"
+              : confirmCatAction.cat.is_archived
+                ? "Pulihkan kategori?"
+                : "Arsipkan kategori?"
+          }
+          message={
+            confirmCatAction.kind === "delete"
+              ? "Kategori dengan riwayat transaksi sebaiknya diarsipkan agar laporan tetap akurat."
+              : "Kategori yang diarsipkan tetap menjaga histori transaksi."
+          }
+          confirmLabel={
+            confirmCatAction.kind === "delete"
+              ? "Hapus"
+              : confirmCatAction.cat.is_archived
+                ? "Pulihkan"
+                : "Arsipkan"
+          }
+          destructive={confirmCatAction.kind === "delete"}
+          onConfirm={() =>
+            confirmCatAction.kind === "delete"
+              ? deleteCategory(confirmCatAction.cat.id)
+              : toggleArchiveCategory(confirmCatAction.cat)
+          }
+          onCancel={() => setConfirmCatAction(null)}
+        />
+      )}
+
+      {/* Create Budget Modal */}
+      {createBudgetOpen && (
+        <Modal title="Tambah Anggaran" close={() => setCreateBudgetOpen(false)}>
+          <form onSubmit={saveBudget} className="space-y-4">
+            <label className="field">
+              <span>{t("Kategori")}</span>
+              <select
+                value={budgetCatId}
+                onChange={(e) => setBudgetCatId(e.target.value)}
+                className="control"
+              >
+                {categories
+                  .filter((c) => c.kind === "expense" && !c.is_archived)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {t(c.name)}
                     </option>
                   ))}
-                </select>
-              </div>
-              <button
-                type="submit"
-                className="w-full py-2.5 rounded-xl bg-primary text-primaryForeground text-sm font-semibold touch-target"
+              </select>
+            </label>
+            <label className="field">
+              <span>{t("Batas per bulan")} (IDR)</span>
+              <input
+                type="text"
+                inputMode="decimal"
+                required
+                value={budgetAmt}
+                onChange={(e) => setBudgetAmt(e.target.value)}
+                placeholder="Contoh: 1500000"
+                className="control tabular-nums"
+              />
+            </label>
+            <button type="submit" className="cta w-full">
+              {t("Simpan Anggaran")}
+            </button>
+          </form>
+        </Modal>
+      )}
+
+      {editingBudget && (
+        <Modal title="Edit Anggaran" close={() => setEditingBudget(null)}>
+          <form onSubmit={saveEditBudget} className="space-y-4">
+            <label className="field">
+              <span>
+                {t("Batas per bulan")} ({editingBudget.currency})
+              </span>
+              <input
+                type="text"
+                inputMode="decimal"
+                required
+                value={editBudgetAmt}
+                onChange={(e) => setEditBudgetAmt(e.target.value)}
+                className="control tabular-nums"
+              />
+            </label>
+            <button type="submit" className="cta w-full">
+              {t("Simpan")}
+            </button>
+          </form>
+        </Modal>
+      )}
+
+      {confirmBudgetDeleteId && (
+        <ConfirmDialog
+          title="Hapus anggaran?"
+          message="Hanya rencana anggaran yang dihapus. Transaksi dan saldo akun tidak berubah."
+          confirmLabel="Hapus"
+          destructive
+          onConfirm={() => deleteBudget(confirmBudgetDeleteId)}
+          onCancel={() => setConfirmBudgetDeleteId(null)}
+        />
+      )}
+
+      {/* Create Goal Modal */}
+      {createGoalOpen && (
+        <Modal title="Tambah Target" close={() => setCreateGoalOpen(false)}>
+          <form onSubmit={saveGoal} className="space-y-4">
+            <label className="field">
+              <span>{t("Nama target")}</span>
+              <input
+                type="text"
+                required
+                value={goalName}
+                onChange={(e) => setGoalName(e.target.value)}
+                placeholder="Contoh: Dana darurat"
+                className="control"
+              />
+            </label>
+            <label className="field">
+              <span>{t("Target Tabungan")} (IDR)</span>
+              <input
+                type="text"
+                inputMode="decimal"
+                required
+                value={goalTarget}
+                onChange={(e) => setGoalTarget(e.target.value)}
+                placeholder="Contoh: 15000000"
+                className="control tabular-nums"
+              />
+            </label>
+            <label className="field">
+              <span>Akun Tertaut (opsional)</span>
+              <select
+                value={goalLinkedAcc}
+                onChange={(e) => setGoalLinkedAcc(e.target.value)}
+                className="control"
               >
-                Tambah Target
-              </button>
-            </form>
-            <div className="divide-y divide-cardBorder pt-2">
-              {goals.map((g) => {
-                const status = g.status ?? (g.is_archived ? "archived" : "active");
-                return (
-                  <div key={g.id} className="py-2 space-y-1.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className={`truncate ${g.is_archived ? "line-through text-mutedForeground" : ""}`}>{g.name}</span>
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-muted text-mutedForeground capitalize">
-                          {status}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="font-semibold tabular-nums">{formatMoney(g.target_amount_minor)}</span>
-                        <button
-                          type="button"
-                          onClick={() => openEditGoal(g)}
-                          aria-label={`Edit target ${g.name}`}
-                          className="p-1.5 rounded-lg border border-cardBorder text-mutedForeground hover:bg-muted"
-                        >
-                          <Pencil className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmGoalAction({ id: g.id, kind: "archive" })}
-                          className="px-2 py-1 rounded-lg border border-cardBorder"
-                        >
-                          {g.is_archived ? "Aktifkan" : "Arsipkan"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmGoalAction({ id: g.id, kind: "delete" })}
-                          aria-label={`Hapus target ${g.name}`}
-                          className="p-1.5 rounded-lg border border-cardBorder text-mutedForeground hover:bg-muted"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                    {confirmGoalAction?.id === g.id && (
-                      <div className="flex items-center gap-2">
-                        <span className="text-mutedForeground">
-                          {confirmGoalAction.kind === "delete"
-                            ? "Hapus target tabungan?"
-                            : g.is_archived
-                              ? "Aktifkan kembali target?"
-                              : "Arsipkan target tabungan?"}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            confirmGoalAction.kind === "delete" ? deleteGoal(g.id) : archiveGoal(g)
-                          }
-                          className="px-2 py-1 rounded bg-red-600 text-white font-semibold"
-                        >
-                          Yakin
-                        </button>
-                        <button type="button" onClick={() => setConfirmGoalAction(null)} className="px-2 py-1 rounded border border-cardBorder">
-                          Batal
-                        </button>
-                      </div>
-                    )}
-                    {editingGoal?.id === g.id && (
-                      <form onSubmit={saveEditGoal} className="space-y-1.5 pt-1 border-t border-cardBorder">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                          <input
-                            type="text"
-                            value={editGoalName}
-                            onChange={(e) => setEditGoalName(e.target.value)}
-                            className="px-2 py-1 rounded border border-cardBorder bg-background"
-                          />
-                          <input
-                            type="text"
-                            value={editGoalTarget}
-                            onChange={(e) => setEditGoalTarget(e.target.value)}
-                            className="px-2 py-1 rounded border border-cardBorder bg-background tabular-nums"
-                          />
-                          <select
-                            value={editGoalLinkedAcc}
-                            onChange={(e) => setEditGoalLinkedAcc(e.target.value)}
-                            className="px-2 py-1 rounded border border-cardBorder bg-background"
-                          >
-                            <option value="">Tanpa akun tertaut</option>
-                            {accounts.map((a) => (
-                              <option key={a.id} value={a.id}>
-                                {a.name}
-                              </option>
-                            ))}
-                          </select>
-                          <select
-                            value={editGoalStatus}
-                            onChange={(e) => setEditGoalStatus(e.target.value as SavingsGoalStatus)}
-                            className="px-2 py-1 rounded border border-cardBorder bg-background"
-                          >
-                            <option value="active">Active</option>
-                            <option value="completed">Completed</option>
-                            <option value="cancelled">Cancelled</option>
-                            <option value="archived">Archived</option>
-                          </select>
-                        </div>
-                        <div className="flex gap-2">
-                          <button type="submit" className="px-2.5 py-1 rounded bg-primary text-primaryForeground font-semibold">
-                            Simpan
-                          </button>
-                          <button type="button" onClick={() => setEditingGoal(null)} className="px-2 py-1 rounded border border-cardBorder">
-                            Batal
-                          </button>
-                        </div>
-                      </form>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
+                <option value="">Manual</option>
+                {accounts
+                  .filter((a) => a.currency === "IDR" && !a.is_archived)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <button type="submit" className="cta w-full">
+              {t("Simpan Target")}
+            </button>
+          </form>
+        </Modal>
+      )}
+
+      {editingGoal && (
+        <Modal title="Edit Target" close={() => setEditingGoal(null)}>
+          <form onSubmit={saveEditGoal} className="space-y-4">
+            <label className="field">
+              <span>{t("Nama target")}</span>
+              <input
+                type="text"
+                required
+                value={editGoalName}
+                onChange={(e) => setEditGoalName(e.target.value)}
+                className="control"
+              />
+            </label>
+            <label className="field">
+              <span>
+                {t("Target Tabungan")} ({editingGoal.currency})
+              </span>
+              <input
+                type="text"
+                inputMode="decimal"
+                required
+                value={editGoalTarget}
+                onChange={(e) => setEditGoalTarget(e.target.value)}
+                className="control tabular-nums"
+              />
+            </label>
+            <label className="field">
+              <span>Terkumpul ({editingGoal.currency})</span>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={editGoalSaved}
+                onChange={(e) => setEditGoalSaved(e.target.value)}
+                className="control tabular-nums"
+              />
+            </label>
+            <label className="field">
+              <span>{t("Status")}</span>
+              <select
+                value={editGoalStatus}
+                onChange={(e) =>
+                  setEditGoalStatus(e.target.value as SavingsGoalStatus)
+                }
+                className="control"
+              >
+                <option value="active">{t("Aktif")}</option>
+                <option value="completed">{t("Tercapai")}</option>
+                <option value="cancelled">Dibatalkan</option>
+                <option value="archived">{t("Diarsipkan")}</option>
+              </select>
+            </label>
+            <label className="field">
+              <span>Akun Tertaut</span>
+              <select
+                value={editGoalLinkedAcc}
+                onChange={(e) => setEditGoalLinkedAcc(e.target.value)}
+                className="control"
+              >
+                <option value="">Manual</option>
+                {accounts
+                  .filter((a) => a.currency === editingGoal.currency)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <button type="submit" className="cta w-full">
+              {t("Simpan Target")}
+            </button>
+          </form>
+        </Modal>
+      )}
+
+      {confirmGoalAction && (
+        <ConfirmDialog
+          title={
+            confirmGoalAction.kind === "delete"
+              ? "Hapus target?"
+              : confirmGoalAction.goal.is_archived
+                ? "Pulihkan target?"
+                : "Arsipkan target?"
+          }
+          message={
+            confirmGoalAction.kind === "delete"
+              ? "Target yang memiliki progres atau riwayat selesai/batal hanya dapat diarsipkan."
+              : "Target yang diarsipkan dapat dikelola kembali dari daftar."
+          }
+          confirmLabel={
+            confirmGoalAction.kind === "delete"
+              ? "Hapus"
+              : confirmGoalAction.goal.is_archived
+                ? "Pulihkan"
+                : "Arsipkan"
+          }
+          destructive={confirmGoalAction.kind === "delete"}
+          onConfirm={() =>
+            confirmGoalAction.kind === "delete"
+              ? deleteGoal(confirmGoalAction.goal.id)
+              : archiveGoal(confirmGoalAction.goal)
+          }
+          onCancel={() => setConfirmGoalAction(null)}
+        />
       )}
     </div>
   );

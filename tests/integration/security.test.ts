@@ -1,11 +1,40 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { NextRequest } from "next/server";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetLocalRepositoryCacheForTest } from "@/lib/data";
+import { LOCAL_SESSION_COOKIE } from "@/lib/auth";
 import { LocalLedgerRepository } from "@/lib/data/local-repository";
-import { generatePersonalToken, hashToken, validateReceiptFile } from "@/lib/security";
+import { generatePersonalToken, hashToken, signSessionToken, validateReceiptFile } from "@/lib/security";
 import { parseIdrAmount } from "@/domain/money";
 import { MockAiProvider } from "@/lib/ai/mock-provider";
+
+const cookieJar = new Map<string, string>();
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get(name: string) {
+      const value = cookieJar.get(name);
+      return value !== undefined ? { name, value } : undefined;
+    },
+    getAll() {
+      return Array.from(cookieJar.entries()).map(([name, value]) => ({ name, value }));
+    },
+    set(name: string, value: string) {
+      cookieJar.set(name, value);
+    },
+    delete(name: string) {
+      cookieJar.delete(name);
+    },
+  }),
+}));
+
+import { POST as loginRoute } from "@/app/api/auth/login/route";
+import { POST as logoutRoute } from "@/app/api/auth/logout/route";
+import { POST as registerRoute } from "@/app/api/auth/register/route";
+import { GET as getSessionRoute, PATCH as patchSessionRoute } from "@/app/api/auth/session/route";
+import { GET as getTokensRoute, POST as createTokenRoute } from "@/app/api/tokens/route";
+import { DELETE as deleteTokenRoute } from "@/app/api/tokens/[id]/route";
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mtp-sec-test-"));
 
@@ -209,5 +238,173 @@ describe("Security, Idempotency, Receipt Validation & RLS Owner Isolation", () =
     }
     expect(rlsSql).toContain("'receipts'");
     expect(rlsSql).toContain("public = false");
+  });
+});
+
+describe("Slice F: Same-origin defense-in-depth on cookie-auth mutation routes", () => {
+  let repo: LocalLedgerRepository;
+  let user: { id: string; email: string };
+  let tokenId: string;
+
+  beforeEach(async () => {
+    const testDir = fs.mkdtempSync(path.join(tmpRoot, "origin-"));
+    process.env.APP_ENV = "test";
+    process.env.DATA_PROVIDER = "local";
+    process.env.LOCAL_DATA_DIR = testDir;
+    process.env.LOCAL_SESSION_SECRET = "test-origin-secret-key";
+    resetLocalRepositoryCacheForTest();
+    cookieJar.clear();
+
+    repo = new LocalLedgerRepository(testDir);
+    user = await repo.registerUser("origin-user@example.com", "OriginPass123!", "Origin User");
+    const generated = generatePersonalToken();
+    const createdTok = await repo.createPersonalToken(user.id, {
+      label: "Keep Alive",
+      token_hash: generated.tokenHash,
+      token_prefix: generated.tokenPrefix,
+    });
+    tokenId = createdTok.id;
+    cookieJar.set(LOCAL_SESSION_COOKIE, signSessionToken({ userId: user.id, email: user.email }));
+  });
+
+  const makeReq = (
+    url: string,
+    method: string,
+    origin: string | null,
+    rawBody?: string
+  ) =>
+    new NextRequest(url, {
+      method,
+      headers: {
+        ...(origin ? { origin } : {}),
+        ...(rawBody !== undefined ? { "content-type": "application/json" } : {}),
+      },
+      body: rawBody,
+    });
+
+  it("blocks cross-origin mutations with 403 + no-store before parsing body or mutating state", async () => {
+    const cases: Array<{
+      name: string;
+      invoke: () => Promise<Response>;
+    }> = [
+      {
+        name: "POST /api/auth/login (malformed JSON)",
+        invoke: () =>
+          loginRoute(makeReq("http://localhost/api/auth/login", "POST", "https://evil.example", "{bad-json")),
+      },
+      {
+        name: "POST /api/auth/logout (missing body)",
+        invoke: () =>
+          logoutRoute(makeReq("http://localhost/api/auth/logout", "POST", "https://evil.example")),
+      },
+      {
+        name: "POST /api/auth/register (malformed JSON)",
+        invoke: () =>
+          registerRoute(makeReq("http://localhost/api/auth/register", "POST", "https://evil.example", "not-json")),
+      },
+      {
+        name: "PATCH /api/auth/session (valid body)",
+        invoke: () =>
+          patchSessionRoute(
+            makeReq(
+              "http://localhost/api/auth/session",
+              "PATCH",
+              "https://evil.example",
+              JSON.stringify({ default_currency: "USD" })
+            )
+          ),
+      },
+      {
+        name: "POST /api/tokens (missing body)",
+        invoke: () =>
+          createTokenRoute(makeReq("http://localhost/api/tokens", "POST", "https://evil.example")),
+      },
+      {
+        name: "DELETE /api/tokens/[id]",
+        invoke: () =>
+          deleteTokenRoute(
+            makeReq(`http://localhost/api/tokens/${tokenId}`, "DELETE", "https://evil.example"),
+            { params: Promise.resolve({ id: tokenId }) }
+          ),
+      },
+    ];
+
+    for (const c of cases) {
+      const res = await c.invoke();
+      expect(res.status, c.name).toBe(403);
+      expect(res.headers.get("cache-control"), c.name).toBe("private, no-store, max-age=0");
+      expect(res.headers.get("pragma"), c.name).toBe("no-cache");
+    }
+
+    // Confirm zero state mutation occurred
+    const profile = await repo.getProfile(user.id);
+    expect(profile?.default_currency).toBe("IDR");
+    const tokens = await repo.listPersonalTokens(user.id);
+    expect(tokens).toHaveLength(1);
+    expect(tokens[0].revoked_at).toBeNull();
+    expect(cookieJar.has(LOCAL_SESSION_COOKIE)).toBe(true);
+  });
+
+  it("allows same-origin mutations and preserves GET read-only behavior with no-store headers", async () => {
+    const getSess = await getSessionRoute();
+    expect(getSess.status).toBe(200);
+    expect(getSess.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+
+    const getToks = await getTokensRoute();
+    expect(getToks.status).toBe(200);
+    expect(getToks.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+
+    const patchSess = await patchSessionRoute(
+      makeReq(
+        "http://localhost/api/auth/session",
+        "PATCH",
+        "http://localhost",
+        JSON.stringify({ default_currency: "USD" })
+      )
+    );
+    expect(patchSess.status).toBe(200);
+    expect((await repo.getProfile(user.id))?.default_currency).toBe("USD");
+
+    const postTok = await createTokenRoute(
+      makeReq(
+        "http://localhost/api/tokens",
+        "POST",
+        "http://localhost",
+        JSON.stringify({ label: "Same Origin" })
+      )
+    );
+    expect(postTok.status).toBe(201);
+    const createdId = (await postTok.json()).token.id as string;
+
+    const delTok = await deleteTokenRoute(
+      makeReq(`http://localhost/api/tokens/${createdId}`, "DELETE", "http://localhost"),
+      { params: Promise.resolve({ id: createdId }) }
+    );
+    expect(delTok.status).toBe(200);
+
+    const loginRes = await loginRoute(
+      makeReq(
+        "http://localhost/api/auth/login",
+        "POST",
+        "http://localhost",
+        JSON.stringify({ email: "origin-user@example.com", password: "OriginPass123!" })
+      )
+    );
+    expect(loginRes.status).toBe(200);
+
+    const regRes = await registerRoute(
+      makeReq(
+        "http://localhost/api/auth/register",
+        "POST",
+        "http://localhost",
+        JSON.stringify({ email: "origin-new@example.com", password: "NewPass123!" })
+      )
+    );
+    expect(regRes.status).toBe(201);
+
+    const logoutRes = await logoutRoute(
+      makeReq("http://localhost/api/auth/logout", "POST", "http://localhost")
+    );
+    expect(logoutRes.status).toBe(200);
   });
 });

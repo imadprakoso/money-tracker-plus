@@ -1,15 +1,22 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import { assertValidUuid, NotFoundError } from "@/domain/errors";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
-import { toErrorResponse } from "@/lib/http";
+import { applyNoStoreHeaders, noStoreJson, toErrorResponse, verifySameOrigin } from "@/lib/http";
 
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   const auth = await requireSessionUser();
-  if ("response" in auth) return auth.response;
+  if ("response" in auth) return applyNoStoreHeaders(auth.response);
+
+  if (!verifySameOrigin(req)) {
+    return noStoreJson(
+      { code: "forbidden_origin", error: "Asal permintaan tidak diizinkan." },
+      { status: 403 }
+    );
+  }
 
   try {
     const { id } = await context.params;
@@ -19,8 +26,8 @@ export async function DELETE(
     if (!ok) {
       throw new NotFoundError("Token not found or already revoked");
     }
-    return NextResponse.json({ revoked: true });
+    return noStoreJson({ revoked: true });
   } catch (err) {
-    return toErrorResponse(err, 400);
+    return applyNoStoreHeaders(toErrorResponse(err, 400));
   }
 }

@@ -1,12 +1,13 @@
 import type { Metadata, Viewport } from "next";
-import React, { Suspense } from "react";
+import React from "react";
 import "./globals.css";
 import { Providers } from "@/components/Providers";
 import { AppShell } from "@/components/AppShell";
 
 export const metadata: Metadata = {
   title: "Money Tracker+",
-  description: "Personal ledger-based money tracker with fast entry, receipt drafts, and Apple Shortcut ingestion.",
+  description:
+    "Personal ledger-based money tracker with fast entry, receipt drafts, and Apple Shortcut ingestion.",
   manifest: "/manifest.webmanifest",
   appleWebApp: {
     capable: true,
@@ -18,7 +19,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#0f766e",
+  themeColor: "#525252",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -26,9 +27,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="id" suppressHydrationWarning>
       <body>
         <Providers>
-          <Suspense fallback={<div className="p-6 text-sm text-mutedForeground">Memuat...</div>}>
-            <AppShell>{children}</AppShell>
-          </Suspense>
+          <AppShell>{children}</AppShell>
         </Providers>
       </body>
     </html>

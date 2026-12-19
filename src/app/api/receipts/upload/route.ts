@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireSessionUser } from "@/lib/auth";
 import { AiUnavailableError, ConfigurationError } from "@/lib/config";
 import { getRepository } from "@/lib/data";
-import { getAiProvider } from "@/lib/ai";
+import { getAiProviderForUser } from "@/lib/ai";
+import { enforceServerRateLimit } from "@/lib/rate-limit/server";
 import { validateReceiptFile } from "@/lib/security";
 import { toLocalDate } from "@/domain/dates";
 import type { ReceiptRetentionPolicy } from "@/domain/types";
@@ -11,9 +12,10 @@ export async function POST(req: NextRequest) {
   const auth = await requireSessionUser();
   if ("response" in auth) return auth.response;
 
+  const repo = await getRepository();
   let ai;
   try {
-    ai = getAiProvider();
+    ai = await getAiProviderForUser(auth.user.id);
   } catch (err) {
     if (err instanceof AiUnavailableError || err instanceof ConfigurationError) {
       return NextResponse.json(
@@ -24,15 +26,13 @@ export async function POST(req: NextRequest) {
     throw err;
   }
 
-  const repo = await getRepository();
-  const allowed = await repo.checkAndIncrementRateLimit(
+  const rateLimitRes = await enforceServerRateLimit(
     `receipt-up:${auth.user.id}`,
     20,
-    60
+    60,
+    "Terlalu banyak upload struk."
   );
-  if (!allowed) {
-    return NextResponse.json({ error: "Terlalu banyak upload struk." }, { status: 429 });
-  }
+  if (rateLimitRes) return rateLimitRes;
 
   const form = await req.formData().catch(() => null);
   if (!form) {
@@ -73,6 +73,44 @@ export async function POST(req: NextRequest) {
     repo.listAccounts(auth.user.id, false),
     repo.listCategories(auth.user.id, false),
   ]);
+
+  if (!ai.capabilities.receipt_vision) {
+    const receipt = await repo.createReceiptUpload(auth.user.id, {
+      mime_type: file.type,
+      file_size_bytes: file.size,
+      original_filename: file.name || "receipt.jpg",
+      retention_policy: retentionPolicy,
+      bytes,
+      status: "pending",
+      extracted_payload: null,
+    });
+
+    const signed =
+      retentionPolicy !== "delete_after_extraction"
+        ? await repo.createSignedReceiptUrl(auth.user.id, receipt.id, 60)
+        : null;
+
+    return NextResponse.json(
+      {
+        receipt: {
+          ...receipt,
+          storage_path: null,
+        },
+        signed_url: signed?.signed_url ?? null,
+        expires_in_seconds: signed?.expires_in_seconds ?? null,
+        extracted: null,
+        suggested_account_id: accounts[0]?.id ?? null,
+        suggested_category_id: null,
+        draft_transaction_id: null,
+        warning_code: "receipt_vision_unsupported",
+        warning:
+          "Penyedia AI aktif (" +
+          ai.providerName +
+          ") hanya mendukung teks dan tidak mendukung pembacaan gambar struk langsung. Silakan isi detail transaksi secara manual atau beralih ke Gemini di Pengaturan.",
+      },
+      { status: 201 }
+    );
+  }
 
   let extracted;
   try {

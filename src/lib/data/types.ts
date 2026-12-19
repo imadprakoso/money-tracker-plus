@@ -21,6 +21,17 @@ import type {
   TransactionStatus,
   TransactionType,
 } from "@/domain/types";
+import type {
+  AiConfigStatus,
+  AiProviderConfigRecord,
+  UpsertAiProviderConfigInput,
+} from "@/lib/ai/config-store";
+
+export type {
+  AiConfigStatus,
+  AiProviderConfigRecord,
+  UpsertAiProviderConfigInput,
+};
 
 export interface ReceiptWithLink extends ReceiptUpload {
   linked_transaction_id: string | null;
