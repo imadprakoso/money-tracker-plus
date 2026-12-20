@@ -41,6 +41,11 @@ import {
 } from "@/components/ui/formatters";
 import { WalletCard } from "@/components/dashboard/BalanceCards";
 import { CategoryPicker } from "@/components/categories/CategoryPicker";
+import { BudgetCategoryPreview } from "@/components/budgets/BudgetCategoryPreview";
+import {
+  getBudgetProgressPresentation,
+  resolveBudgetVisual,
+} from "@/components/budgets/budget-visuals";
 import { IconColorPicker } from "@/components/ui/IconColorPicker";
 import {
   DEFAULT_TARGET_COLOR,
@@ -122,8 +127,14 @@ export default function AccountsPage() {
   const [createBudgetOpen, setCreateBudgetOpen] = useState(false);
   const [budgetCatId, setBudgetCatId] = useState("");
   const [budgetAmt, setBudgetAmt] = useState("");
+  const [budgetSubmitting, setBudgetSubmitting] = useState(false);
+  const [budgetModalErr, setBudgetModalErr] = useState<string | null>(null);
   const [editingBudget, setEditingBudget] = useState<Budget | null>(null);
   const [editBudgetAmt, setEditBudgetAmt] = useState("");
+  const [budgetEditSubmitting, setBudgetEditSubmitting] = useState(false);
+  const [budgetEditModalErr, setBudgetEditModalErr] = useState<string | null>(
+    null
+  );
   const [confirmBudgetDeleteId, setConfirmBudgetDeleteId] = useState<
     string | null
   >(null);
@@ -523,56 +534,111 @@ export default function AccountsPage() {
     await loadAll();
   };
 
-  const saveBudget = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const activeExpenseCategories = useMemo(
+    () => categories.filter((c) => c.kind === "expense" && !c.is_archived),
+    [categories]
+  );
+
+  const selectedBudgetCat = useMemo(
+    () =>
+      activeExpenseCategories.find((c) => c.id === budgetCatId) ??
+      activeExpenseCategories[0] ??
+      null,
+    [activeExpenseCategories, budgetCatId]
+  );
+
+  const openCreateBudget = () => {
     setErr(null);
     setMsg(null);
+    setBudgetModalErr(null);
+    setBudgetCatId((prev) =>
+      activeExpenseCategories.some((c) => c.id === prev)
+        ? prev
+        : (activeExpenseCategories[0]?.id ?? "")
+    );
+    setCreateBudgetOpen(true);
+  };
+
+  const saveBudget = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (budgetSubmitting) return;
+    setErr(null);
+    setMsg(null);
+    setBudgetModalErr(null);
+    const chosenCatId = selectedBudgetCat?.id ?? budgetCatId;
     const amt = parseAmountInputToMinor(budgetAmt, "IDR");
-    if (!amt || !budgetCatId) {
-      setErr("Pilih kategori dan nominal anggaran yang valid.");
+    if (!amt || !chosenCatId) {
+      setBudgetModalErr("Pilih kategori dan nominal anggaran yang valid.");
       return;
     }
-    const res = await fetch("/api/budgets", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        category_id: budgetCatId,
-        month_key: budgetMonth,
-        amount_minor: amt,
-      }),
-    });
-    if (res.ok) {
-      setBudgetAmt("");
-      setCreateBudgetOpen(false);
-      setMsg("Anggaran disimpan.");
-      await loadAll();
-    } else {
-      setErr("Gagal menyimpan anggaran.");
+    setBudgetSubmitting(true);
+    try {
+      const res = await fetch("/api/budgets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category_id: chosenCatId,
+          month_key: budgetMonth,
+          amount_minor: amt,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setBudgetAmt("");
+        setBudgetModalErr(null);
+        setCreateBudgetOpen(false);
+        setMsg("Anggaran disimpan.");
+        await loadAll();
+      } else {
+        setBudgetModalErr(
+          typeof json.error === "string"
+            ? json.error
+            : "Gagal menyimpan anggaran."
+        );
+      }
+    } catch {
+      setBudgetModalErr("Gagal menyimpan anggaran.");
+    } finally {
+      setBudgetSubmitting(false);
     }
   };
 
   const saveEditBudget = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingBudget) return;
+    if (!editingBudget || budgetEditSubmitting) return;
     setErr(null);
     setMsg(null);
+    setBudgetEditModalErr(null);
     const amt = parseAmountInputToMinor(editBudgetAmt, editingBudget.currency);
     if (!amt) {
-      setErr("Nominal anggaran harus lebih dari nol.");
+      setBudgetEditModalErr("Nominal anggaran harus lebih dari nol.");
       return;
     }
-    const res = await fetch(`/api/budgets/${editingBudget.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ amount_minor: amt }),
-    });
-    if (!res.ok) {
-      setErr("Gagal memperbarui anggaran.");
-      return;
+    setBudgetEditSubmitting(true);
+    try {
+      const res = await fetch(`/api/budgets/${editingBudget.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ amount_minor: amt }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setBudgetEditModalErr(
+          typeof json.error === "string"
+            ? json.error
+            : "Gagal memperbarui anggaran."
+        );
+        return;
+      }
+      setEditingBudget(null);
+      setBudgetEditModalErr(null);
+      setMsg("Anggaran diperbarui.");
+      await loadAll();
+    } catch {
+      setBudgetEditModalErr("Gagal memperbarui anggaran.");
+    } finally {
+      setBudgetEditSubmitting(false);
     }
-    setEditingBudget(null);
-    setMsg("Anggaran diperbarui.");
-    await loadAll();
   };
 
   const deleteBudget = async (budgetId: string) => {
@@ -711,8 +777,17 @@ export default function AccountsPage() {
 
   const catMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
 
-  const progressBar = (used: number, target: number, label: string, over = false) => {
-    const pct = target > 0 ? Math.round((used / target) * 100) : 0;
+  const progressBar = (
+    used: number,
+    target: number,
+    label: string,
+    over = false,
+    accentColor?: PaletteColor
+  ) => {
+    const safePct =
+      target > 0 && Number.isFinite(used) && Number.isFinite(target)
+        ? Math.min(100, Math.max(0, Math.round((used / target) * 100)))
+        : 0;
     return (
       <div
         className="h-2 overflow-hidden rounded-full bg-muted"
@@ -720,11 +795,18 @@ export default function AccountsPage() {
         aria-label={label}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={Math.min(100, Math.max(0, pct))}
+        aria-valuenow={hidden ? 0 : safePct}
       >
         <div
-          className={`h-full rounded-full ${over ? "bg-expense" : "bg-primary"}`}
-          style={{ width: `${hidden ? 0 : Math.min(100, Math.max(0, pct))}%` }}
+          className={`h-full rounded-full ${over ? "bg-expense" : accentColor ? "" : "bg-primary"}`}
+          style={
+            over || !accentColor
+              ? { width: `${hidden ? 0 : safePct}%` }
+              : {
+                  width: `${hidden ? 0 : safePct}%`,
+                  backgroundColor: `var(--${accentColor})`,
+                }
+          }
         />
       </div>
     );
@@ -1040,7 +1122,7 @@ export default function AccountsPage() {
                       <button
                         type="button"
                         className="cta"
-                        onClick={() => setCreateBudgetOpen(true)}
+                        onClick={openCreateBudget}
                       >
                         <Plus size={18} aria-hidden="true" />
                         <span>{t("Tambah Anggaran")}</span>
@@ -1052,22 +1134,23 @@ export default function AccountsPage() {
                 <div className="space-y-5">
                   {bookBudgets.map((b) => {
                     const cat = catMap.get(b.category_id);
-                    const visual = resolveCategoryVisual(
-                      cat?.icon,
-                      cat?.color,
-                      cat?.name
-                    );
+                    const visual = resolveBudgetVisual(cat, b.category_id);
                     const spent = budgetSpentByCat.get(b.category_id) ?? 0;
-                    const over = spent > b.amount_minor;
-                    const pct =
-                      b.amount_minor > 0
-                        ? Math.round((spent / b.amount_minor) * 100)
-                        : 0;
+                    const progress = getBudgetProgressPresentation({
+                      spentMinor: spent,
+                      limitMinor: b.amount_minor,
+                      hidden,
+                    });
+                    const over = progress.isOverBudget;
 
                     return (
                       <article
                         key={b.id}
+                        data-budget-id={b.id}
                         data-budget-category-id={b.category_id}
+                        data-budget-status={progress.status}
+                        data-color={visual.color}
+                        data-icon={visual.iconKey}
                         className="panel space-y-3 p-5 sm:p-7"
                       >
                         <div className="flex items-center gap-3">
@@ -1081,9 +1164,12 @@ export default function AccountsPage() {
                           </h2>
                           <button
                             type="button"
-                            className="round"
+                            className="round size-11"
                             aria-label={`Edit anggaran ${cat?.name ?? b.id}`}
                             onClick={() => {
+                              setErr(null);
+                              setMsg(null);
+                              setBudgetEditModalErr(null);
                               setEditingBudget(b);
                               setEditBudgetAmt(
                                 minorToInputString(b.amount_minor, b.currency)
@@ -1094,7 +1180,7 @@ export default function AccountsPage() {
                           </button>
                           <button
                             type="button"
-                            className="round text-secondary"
+                            className="round size-11 text-secondary"
                             aria-label={`Hapus anggaran ${cat?.name ?? b.id}`}
                             onClick={() => setConfirmBudgetDeleteId(b.id)}
                           >
@@ -1121,7 +1207,8 @@ export default function AccountsPage() {
                           spent,
                           b.amount_minor,
                           `${t("Anggaran")} ${t(cat?.name ?? "")}`,
-                          over
+                          over,
+                          over ? undefined : visual.color
                         )}
 
                         <div
@@ -1138,7 +1225,7 @@ export default function AccountsPage() {
                             />
                           </span>
                           <span className="tabular-nums">
-                            {hidden ? "—" : `${pct}%`}
+                            {progress.displayPercentText}
                           </span>
                         </div>
                       </article>
@@ -1149,7 +1236,7 @@ export default function AccountsPage() {
                     type="button"
                     disabled={currency !== "IDR"}
                     className="cta w-full"
-                    onClick={() => setCreateBudgetOpen(true)}
+                    onClick={openCreateBudget}
                   >
                     <Plus size={18} aria-hidden="true" />
                     <span>{t("Tambah Anggaran")}</span>
@@ -1650,22 +1737,40 @@ export default function AccountsPage() {
 
       {/* Create Budget Modal */}
       {createBudgetOpen && (
-        <Modal title="Tambah Anggaran" close={() => setCreateBudgetOpen(false)}>
+        <Modal
+          title="Tambah Anggaran"
+          dismissDisabled={budgetSubmitting}
+          close={() => {
+            if (!budgetSubmitting) {
+              setBudgetModalErr(null);
+              setCreateBudgetOpen(false);
+            }
+          }}
+        >
           <form onSubmit={saveBudget} className="space-y-4">
+            {budgetModalErr && (
+              <InlineFeedback kind="error">{budgetModalErr}</InlineFeedback>
+            )}
+            <BudgetCategoryPreview
+              testId="budget-category-preview"
+              category={selectedBudgetCat}
+              monthLabel={formatMonthHeading(budgetMonth, language)}
+              helperText={t("Ikon & warna mengikuti kategori")}
+              live
+            />
             <label className="field">
               <span>{t("Kategori")}</span>
               <select
-                value={budgetCatId}
+                value={selectedBudgetCat?.id ?? budgetCatId}
                 onChange={(e) => setBudgetCatId(e.target.value)}
+                disabled={budgetSubmitting || activeExpenseCategories.length === 0}
                 className="control"
               >
-                {categories
-                  .filter((c) => c.kind === "expense" && !c.is_archived)
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {t(c.name)}
-                    </option>
-                  ))}
+                {activeExpenseCategories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {t(c.name)}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="field">
@@ -1674,22 +1779,49 @@ export default function AccountsPage() {
                 type="text"
                 inputMode="decimal"
                 required
+                disabled={budgetSubmitting}
                 value={budgetAmt}
                 onChange={(e) => setBudgetAmt(e.target.value)}
                 placeholder="Contoh: 1500000"
                 className="control tabular-nums"
               />
             </label>
-            <button type="submit" className="cta w-full">
-              {t("Simpan Anggaran")}
+            <button
+              type="submit"
+              disabled={budgetSubmitting || activeExpenseCategories.length === 0}
+              aria-busy={budgetSubmitting}
+              className="cta w-full"
+            >
+              {t(budgetSubmitting ? "Menyimpan…" : "Simpan Anggaran")}
             </button>
           </form>
         </Modal>
       )}
 
       {editingBudget && (
-        <Modal title="Edit Anggaran" close={() => setEditingBudget(null)}>
+        <Modal
+          title="Edit Anggaran"
+          dismissDisabled={budgetEditSubmitting}
+          close={() => {
+            if (!budgetEditSubmitting) {
+              setBudgetEditModalErr(null);
+              setEditingBudget(null);
+            }
+          }}
+        >
           <form onSubmit={saveEditBudget} className="space-y-4">
+            {budgetEditModalErr && (
+              <InlineFeedback kind="error">
+                {budgetEditModalErr}
+              </InlineFeedback>
+            )}
+            <BudgetCategoryPreview
+              testId="budget-edit-category-identity"
+              category={catMap.get(editingBudget.category_id)}
+              fallbackName={editingBudget.category_id}
+              monthLabel={formatMonthHeading(editingBudget.month_key, language)}
+              helperText={t("Kategori tidak dapat diubah setelah anggaran dibuat.")}
+            />
             <label className="field">
               <span>
                 {t("Batas per bulan")} ({editingBudget.currency})
@@ -1698,13 +1830,19 @@ export default function AccountsPage() {
                 type="text"
                 inputMode="decimal"
                 required
+                disabled={budgetEditSubmitting}
                 value={editBudgetAmt}
                 onChange={(e) => setEditBudgetAmt(e.target.value)}
                 className="control tabular-nums"
               />
             </label>
-            <button type="submit" className="cta w-full">
-              {t("Simpan")}
+            <button
+              type="submit"
+              disabled={budgetEditSubmitting}
+              aria-busy={budgetEditSubmitting}
+              className="cta w-full"
+            >
+              {t(budgetEditSubmitting ? "Menyimpan…" : "Simpan")}
             </button>
           </form>
         </Modal>

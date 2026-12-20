@@ -10,12 +10,14 @@ export function Modal({
   children,
   drawer = false,
   maxWidthClass = "max-w-md",
+  dismissDisabled = false,
 }: {
   title: string;
   close: () => void;
   children: ReactNode;
   drawer?: boolean;
   maxWidthClass?: string;
+  dismissDisabled?: boolean;
 }) {
   const { t } = useApp();
   const ref = useRef<HTMLDialogElement>(null);
@@ -41,7 +43,7 @@ export function Modal({
   }, []);
 
   function dismiss() {
-    if (closing) return;
+    if (closing || dismissDisabled) return;
     if (
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -76,6 +78,7 @@ export function Modal({
           <button
             type="button"
             aria-label={t("Tutup")}
+            disabled={dismissDisabled}
             className="round"
             onClick={dismiss}
           >

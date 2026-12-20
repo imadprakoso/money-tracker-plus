@@ -409,6 +409,7 @@ export default function DashboardPage() {
             budgets={bookData.bookBudgets}
             goals={bookData.bookGoals}
             bookCurrency={currency as CurrencyCode}
+            categoriesById={catsById}
           />
         </>
       ) : null}

@@ -321,6 +321,9 @@ const EN_DICT: Record<string, string> = {
   "Nama target": "Goal name",
   "Target baru": "New goal",
   "Tabungan": "Savings",
+  "Ikon & warna mengikuti kategori": "Icon & color follow category",
+  "Menyimpan…": "Saving…",
+  "Kategori tidak dapat diubah setelah anggaran dibuat.": "Category cannot be changed after budget creation.",
 };
 
 export function translate(input: string, lang: Language): string {

@@ -8,22 +8,32 @@ import type {
   CategorySpendingItem,
   SavingsGoalProgressItem,
 } from "@/domain/ledger";
-import type { CurrencyCode, Transaction } from "@/domain/types";
+import type { Category, CurrencyCode, Transaction } from "@/domain/types";
 import { useApp } from "@/components/Providers";
 import { PrivateMoney } from "@/components/ui/VisibilityButton";
 import { formatDateShort } from "@/components/ui/formatters";
-import { resolveTargetVisual } from "@/components/categories/category-icons";
+import {
+  resolveTargetVisual,
+  type PaletteColor,
+} from "@/components/categories/category-icons";
+import {
+  getBudgetProgressPresentation,
+  resolveBudgetVisual,
+} from "@/components/budgets/budget-visuals";
 
 function ProgressBar({
   ratio,
   over = false,
+  accentColor,
   label,
 }: {
   ratio: number;
   over?: boolean;
+  accentColor?: PaletteColor;
   label: string;
 }) {
-  const pct = Math.max(0, Math.min(100, Math.round(ratio * 100)));
+  const safeRatio = Number.isFinite(ratio) ? ratio : 0;
+  const pct = Math.max(0, Math.min(100, Math.round(safeRatio * 100)));
   return (
     <div
       className="h-2 overflow-hidden rounded-full bg-muted"
@@ -34,8 +44,12 @@ function ProgressBar({
       aria-valuemax={100}
     >
       <div
-        className={`h-full rounded-full ${over ? "bg-expense" : "bg-primary"}`}
-        style={{ width: `${pct}%` }}
+        className={`h-full rounded-full ${over ? "bg-expense" : accentColor ? "" : "bg-primary"}`}
+        style={
+          over || !accentColor
+            ? { width: `${pct}%` }
+            : { width: `${pct}%`, backgroundColor: `var(--${accentColor})` }
+        }
       />
     </div>
   );
@@ -239,10 +253,12 @@ export function PlansPanel({
   budgets,
   goals,
   bookCurrency,
+  categoriesById,
 }: {
   budgets: BudgetUsageItem[];
   goals: SavingsGoalProgressItem[];
   bookCurrency: CurrencyCode;
+  categoriesById?: ReadonlyMap<string, Category>;
 }) {
   const { hidden, t } = useApp();
 
@@ -274,19 +290,45 @@ export function PlansPanel({
             <p className="mt-1 text-sm text-secondary">{t("Batas bulanan")}</p>
             <ul className="mt-5 space-y-5">
               {budgets.map((b) => {
-                const over = b.ratio > 1;
-                const pct = Math.round(b.ratio * 100);
+                const cat = categoriesById?.get(b.category_id);
+                const visual = resolveBudgetVisual(cat, b.category_name);
+                const progress = getBudgetProgressPresentation({
+                  spentMinor: b.spent_minor,
+                  limitMinor: b.budget_minor,
+                  hidden,
+                });
+                const BudgetIcon = visual.icon;
+                const over = progress.isOverBudget;
                 return (
-                  <li key={b.budget_id} className="space-y-2">
+                  <li
+                    key={b.budget_id}
+                    data-budget-id={b.budget_id}
+                    data-budget-category-id={b.category_id}
+                    data-budget-status={progress.status}
+                    className="space-y-2"
+                  >
                     <div className="flex flex-wrap justify-between gap-1 text-sm">
-                      <span className="font-medium">{t(b.category_name)}</span>
+                      <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
+                        <span
+                          data-color={visual.color}
+                          data-icon={visual.iconKey}
+                          style={{ color: `var(--${visual.color})` }}
+                          className="inline-flex shrink-0 items-center"
+                          aria-hidden="true"
+                        >
+                          <BudgetIcon size={16} />
+                        </span>
+                        <span className="min-w-0 break-words">
+                          {t(b.category_name)}
+                        </span>
+                      </span>
                       <span
                         className={`flex items-center gap-1 tabular-nums ${
                           over ? "text-expense" : "text-secondary"
                         }`}
                       >
                         {over && <AlertCircle size={15} aria-hidden="true" />}
-                        {hidden ? "—" : `${pct}%`}
+                        {progress.displayPercentText}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
@@ -304,8 +346,9 @@ export function PlansPanel({
                       </span>
                     </div>
                     <ProgressBar
-                      ratio={hidden ? 0 : b.ratio}
+                      ratio={hidden ? 0 : progress.ratio}
                       over={over}
+                      accentColor={over ? undefined : visual.color}
                       label={`${t("Anggaran")} ${t(b.category_name)}`}
                     />
                     <p className={`text-xs ${over ? "text-expense" : "text-secondary"}`}>
