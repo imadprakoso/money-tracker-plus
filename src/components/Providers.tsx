@@ -119,6 +119,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       if (reqId !== refreshIdRef.current) return null;
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: unknown };
+        if (reqId !== refreshIdRef.current) return null;
         setSession({
           authenticated: false,
           mode: "supabase",
@@ -171,10 +172,18 @@ export function Providers({ children }: { children: React.ReactNode }) {
   }, []);
 
   const clearSession = useCallback(() => {
+    refreshIdRef.current += 1;
+    setSessionLoading(false);
     setSession((prev) =>
       prev
-        ? { ...prev, authenticated: false, user: undefined, profile: null }
-        : { authenticated: false, mode: "supabase", ai_provider: "disabled", ai_available: false }
+        ? { ...prev, authenticated: false, user: undefined, profile: null, error: undefined }
+        : {
+            authenticated: false,
+            mode: "supabase",
+            ai_provider: "disabled",
+            ai_available: false,
+            error: undefined,
+          }
     );
   }, []);
 

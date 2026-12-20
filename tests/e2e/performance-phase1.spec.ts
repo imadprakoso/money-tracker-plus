@@ -125,66 +125,273 @@ test.describe("Performance Hardening Phase 1", () => {
     const dashboardStarted = createDeferred();
     let postLoginSessionReleased = false;
     let dashboardStartedBeforeRefreshRelease = false;
+    const navigationPaths: string[] = [];
+    let postSubmitNavigationStart = 0;
 
-    await page.route("**/api/auth/session", async (route) => {
-      if (route.request().method() === "GET") {
-        if (!holdNextSession) {
-          initialSessionCalls += 1;
-        } else {
-          postLoginSessionStarted.resolve();
-          await postLoginSessionGate.promise;
-        }
-      }
-      await route.continue();
-    });
-
-    page.on("request", (req) => {
-      if (holdNextSession && req.url().includes("/api/dashboard")) {
-        if (!postLoginSessionReleased) {
-          dashboardStartedBeforeRefreshRelease = true;
-        }
-        dashboardStarted.resolve();
+    page.on("framenavigated", (frame) => {
+      if (frame === page.mainFrame()) {
+        navigationPaths.push(new URL(frame.url()).pathname);
       }
     });
 
     try {
-      await page.goto("/login");
-      await page.waitForLoadState("networkidle");
-      expect(initialSessionCalls).toBe(1);
+      await page.route("**/api/auth/session", async (route) => {
+        if (route.request().method() === "GET") {
+          if (!holdNextSession) {
+            initialSessionCalls += 1;
+          } else {
+            postLoginSessionStarted.resolve();
+            await postLoginSessionGate.promise;
+          }
+        }
+        await route.continue();
+      });
 
-      holdNextSession = true;
-      await page.getByLabel(/Email/i).fill(email);
-      await page.locator("#login-password").fill(password);
-      await page.locator('button[type="submit"]').click();
+      page.on("request", (req) => {
+        if (holdNextSession && req.url().includes("/api/dashboard")) {
+          if (!postLoginSessionReleased) {
+            dashboardStartedBeforeRefreshRelease = true;
+          }
+          dashboardStarted.resolve();
+        }
+      });
 
-      await Promise.race([
-        postLoginSessionStarted.promise,
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error("Timed out waiting for post-login /api/auth/session")), 5000)
-        ),
-      ]);
+      try {
+        await page.goto("/login");
+        await page.waitForLoadState("networkidle");
+        expect(initialSessionCalls).toBe(1);
 
-      await Promise.race([
-        dashboardStarted.promise,
-        new Promise((_, reject) =>
-          setTimeout(
-            () => reject(new Error("WATERFALL: post-login /api/dashboard waited for /api/auth/session")),
-            2500
-          )
-        ),
-      ]);
+        holdNextSession = true;
+        await page.getByLabel(/Email/i).fill(email);
+        await page.locator("#login-password").fill(password);
+        postSubmitNavigationStart = navigationPaths.length;
+        await page.locator('button[type="submit"]').click();
 
-      expect(dashboardStartedBeforeRefreshRelease).toBe(true);
+        await Promise.race([
+          postLoginSessionStarted.promise,
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error("Timed out waiting for post-login /api/auth/session")), 5000)
+          ),
+        ]);
+
+        await Promise.race([
+          dashboardStarted.promise,
+          new Promise((_, reject) =>
+            setTimeout(
+              () => reject(new Error("WATERFALL: post-login /api/dashboard waited for /api/auth/session")),
+              2500
+            )
+          ),
+        ]);
+
+        expect(dashboardStartedBeforeRefreshRelease).toBe(true);
+        expect(new URL(page.url()).pathname).toBe("/");
+        const heldPostSubmitPaths = navigationPaths.slice(postSubmitNavigationStart);
+        expect(heldPostSubmitPaths).toContain("/");
+        expect(heldPostSubmitPaths).not.toContain("/login");
+      } finally {
+        postLoginSessionReleased = true;
+        postLoginSessionGate.resolve();
+      }
+
+      await expect(page).toHaveURL(/\/$/);
+      await expect(page.getByTestId("kpi-total-balance")).toContainText("750.000");
+      const postSubmitNavigationPaths = navigationPaths.slice(postSubmitNavigationStart);
+      expect(postSubmitNavigationPaths).toContain("/");
+      expect(postSubmitNavigationPaths).not.toContain("/login");
+      expect(postSubmitNavigationPaths[postSubmitNavigationPaths.length - 1]).toBe("/");
     } finally {
       postLoginSessionReleased = true;
       postLoginSessionGate.resolve();
+      await page.unroute("**/api/auth/session").catch(() => {});
+      await page.close().catch(() => {});
+      await context.close().catch(() => {});
     }
+  });
 
-    await expect(page).toHaveURL(/\/$/);
-    await expect(page.getByTestId("kpi-total-balance")).toContainText("750.000");
-    await page.unroute("**/api/auth/session");
-    await page.close();
-    await context.close();
+  test("ignores an older failed session response whose body resolves after a newer successful refresh", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const email = `perf-stale-error-${Date.now()}@example.com`;
+    const password = "PerfPass123!";
+
+    const regRes = await page.request.post("/api/auth/register", {
+      data: { email, password, display_name: "Perf Stale Error" },
+    });
+    expect(regRes.status()).toBe(201);
+    await page.request.post("/api/auth/logout");
+
+    await page.addInitScript(() => {
+      const controls = window as typeof window & {
+        __staleSessionJsonStarted?: boolean;
+        __releaseStaleSessionJson?: () => void;
+      };
+      const originalFetch = window.fetch.bind(window);
+      let sessionGetCount = 0;
+      let releaseJson!: () => void;
+      const jsonGate = new Promise<void>((resolve) => {
+        releaseJson = resolve;
+      });
+      controls.__staleSessionJsonStarted = false;
+      controls.__releaseStaleSessionJson = () => releaseJson();
+
+      window.fetch = async (...args) => {
+        const input = args[0];
+        const init = args[1];
+        const rawUrl =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+        const isSessionGet =
+          method.toUpperCase() === "GET" &&
+          new URL(rawUrl, window.location.href).pathname === "/api/auth/session";
+
+        if (!isSessionGet || ++sessionGetCount !== 1) {
+          return originalFetch(...args);
+        }
+
+        const response = new Response(JSON.stringify({ error: "stale session failure" }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        });
+        const originalJson = response.json.bind(response);
+        return new Proxy(response, {
+          get(target, property) {
+            if (property === "json") {
+              return async () => {
+                controls.__staleSessionJsonStarted = true;
+                await jsonGate;
+                return originalJson();
+              };
+            }
+            const value = Reflect.get(target, property, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      };
+    });
+
+    try {
+      await page.goto("/login");
+      await expect
+        .poll(() => page.evaluate(() => Boolean((window as typeof window & { __staleSessionJsonStarted?: boolean }).__staleSessionJsonStarted)))
+        .toBe(true);
+
+      await page.getByLabel(/Email/i).fill(email);
+      await page.locator("#login-password").fill(password);
+      await page.locator('button[type="submit"]').click();
+      await page.waitForURL("**/");
+      await expect(page.getByTestId("kpi-total-balance")).toBeVisible();
+
+      await page.evaluate(() =>
+        (window as typeof window & { __releaseStaleSessionJson?: () => void }).__releaseStaleSessionJson?.()
+      );
+      await page.waitForTimeout(300);
+      expect(new URL(page.url()).pathname).toBe("/");
+    } finally {
+      await page
+        .evaluate(() =>
+          (window as typeof window & { __releaseStaleSessionJson?: () => void }).__releaseStaleSessionJson?.()
+        )
+        .catch(() => {});
+      await page.close().catch(() => {});
+      await context.close().catch(() => {});
+    }
+  });
+
+  test("logout invalidates an authenticated session response that is still parsing", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const email = `perf-logout-race-${Date.now()}@example.com`;
+
+    const regRes = await page.request.post("/api/auth/register", {
+      data: { email, password: "PerfPass123!", display_name: "Perf Logout Race" },
+    });
+    expect(regRes.status()).toBe(201);
+
+    await page.addInitScript(() => {
+      const controls = window as typeof window & {
+        __logoutSessionJsonStarted?: boolean;
+        __releaseLogoutSessionJson?: () => void;
+      };
+      const originalFetch = window.fetch.bind(window);
+      let sessionGetCount = 0;
+      let releaseJson!: () => void;
+      const jsonGate = new Promise<void>((resolve) => {
+        releaseJson = resolve;
+      });
+      controls.__logoutSessionJsonStarted = false;
+      controls.__releaseLogoutSessionJson = () => releaseJson();
+
+      window.fetch = async (...args) => {
+        const input = args[0];
+        const init = args[1];
+        const rawUrl =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url;
+        const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+        const isSessionGet =
+          method.toUpperCase() === "GET" &&
+          new URL(rawUrl, window.location.href).pathname === "/api/auth/session";
+        const response = await originalFetch(...args);
+
+        if (!isSessionGet || ++sessionGetCount !== 1) {
+          return response;
+        }
+
+        const originalJson = response.json.bind(response);
+        return new Proxy(response, {
+          get(target, property) {
+            if (property === "json") {
+              return async () => {
+                controls.__logoutSessionJsonStarted = true;
+                await jsonGate;
+                return originalJson();
+              };
+            }
+            const value = Reflect.get(target, property, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      };
+    });
+
+    try {
+      await page.goto("/");
+      await expect
+        .poll(() => page.evaluate(() => Boolean((window as typeof window & { __logoutSessionJsonStarted?: boolean }).__logoutSessionJsonStarted)))
+        .toBe(true);
+
+      await page.getByRole("button", { name: "Keluar", exact: true }).first().click();
+      const logoutDialog = page.getByRole("dialog", { name: "Keluar dari akun?" });
+      await expect(logoutDialog).toBeVisible();
+      await logoutDialog.getByRole("button", { name: "Keluar", exact: true }).click();
+      await page.waitForURL("**/login");
+
+      await page.evaluate(() =>
+        (window as typeof window & { __releaseLogoutSessionJson?: () => void }).__releaseLogoutSessionJson?.()
+      );
+      await page.waitForTimeout(300);
+      expect(new URL(page.url()).pathname).toBe("/login");
+    } finally {
+      await page
+        .evaluate(() =>
+          (window as typeof window & { __releaseLogoutSessionJson?: () => void }).__releaseLogoutSessionJson?.()
+        )
+        .catch(() => {});
+      await page.close().catch(() => {});
+      await context.close().catch(() => {});
+    }
   });
 
   test("keeps unauthenticated direct navigation and APIs fail-closed", async ({
