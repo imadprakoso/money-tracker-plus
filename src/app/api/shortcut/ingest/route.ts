@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceRepository } from "@/lib/data";
 import { getAiProviderForUser } from "@/lib/ai";
+import { isAllowedProvider, isReceiptMimeSupported } from "@/lib/ai/registry";
+import { AiCapabilityUnsupportedError } from "@/lib/ai/types";
 import { AiUnavailableError, ConfigurationError } from "@/lib/config";
 import { hashToken, validateReceiptFile } from "@/lib/security";
 import { parseIdrAmount } from "@/domain/money";
@@ -222,19 +224,49 @@ export async function POST(req: NextRequest) {
         {
           code: "receipt_vision_unsupported",
           message:
-            "Active AI provider does not support direct receipt vision extraction.",
+            "Active AI model does not support direct receipt vision extraction.",
         },
         { status: 422 }
       );
     }
 
-    const extracted = await ai.extractReceipt({
-      bytes,
-      mimeType: fileObj.type,
-      filename: fileObj.name || "shortcut-receipt.jpg",
-      hintText: text,
-      categories,
-    });
+    if (
+      isAllowedProvider(ai.providerName) &&
+      !isReceiptMimeSupported(ai.providerName, ai.modelName, fileObj.type)
+    ) {
+      const isPdf = fileObj.type.trim().toLowerCase() === "application/pdf";
+      return NextResponse.json(
+        {
+          code: isPdf ? "receipt_pdf_unsupported" : "receipt_mime_unsupported",
+          message: isPdf
+            ? "DeepSeek receipt vision currently accepts image files only (JPEG, PNG, GIF, WebP) and does not support PDF. Upload an image or switch to Gemini."
+            : "Unsupported receipt file format for the active AI model.",
+        },
+        { status: 422 }
+      );
+    }
+
+    let extracted;
+    try {
+      extracted = await ai.extractReceipt({
+        bytes,
+        mimeType: fileObj.type,
+        filename: fileObj.name || "shortcut-receipt.jpg",
+        hintText: text,
+        categories,
+      });
+    } catch (err) {
+      if (err instanceof AiCapabilityUnsupportedError) {
+        return NextResponse.json(
+          { code: err.code, message: err.message },
+          { status: err.statusCode }
+        );
+      }
+      return NextResponse.json(
+        { code: "extraction_failed", message: "Receipt extraction failed." },
+        { status: 422 }
+      );
+    }
     const receipt = await repo.createReceiptUpload(ownerId, {
       mime_type: fileObj.type,
       file_size_bytes: fileObj.size,

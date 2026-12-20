@@ -3,6 +3,8 @@ import { requireSessionUser } from "@/lib/auth";
 import { AiUnavailableError, ConfigurationError } from "@/lib/config";
 import { getRepository } from "@/lib/data";
 import { getAiProviderForUser } from "@/lib/ai";
+import { isAllowedProvider, isReceiptMimeSupported } from "@/lib/ai/registry";
+import { AiCapabilityUnsupportedError } from "@/lib/ai/types";
 import { enforceServerRateLimit } from "@/lib/rate-limit/server";
 import { validateReceiptFile } from "@/lib/security";
 import { toLocalDate } from "@/domain/dates";
@@ -104,11 +106,25 @@ export async function POST(req: NextRequest) {
         draft_transaction_id: null,
         warning_code: "receipt_vision_unsupported",
         warning:
-          "Penyedia AI aktif (" +
-          ai.providerName +
-          ") hanya mendukung teks dan tidak mendukung pembacaan gambar struk langsung. Silakan isi detail transaksi secara manual atau beralih ke Gemini di Pengaturan.",
+          `Model AI aktif (${ai.providerName} · ${ai.modelName}) hanya mendukung pemrosesan teks dan tidak mendukung pembacaan gambar struk langsung. Silakan isi detail transaksi secara manual atau pilih deepseek-flash / Gemini di Pengaturan.`,
       },
       { status: 201 }
+    );
+  }
+
+  if (
+    isAllowedProvider(ai.providerName) &&
+    !isReceiptMimeSupported(ai.providerName, ai.modelName, file.type)
+  ) {
+    const isPdf = file.type.trim().toLowerCase() === "application/pdf";
+    return NextResponse.json(
+      {
+        code: isPdf ? "receipt_pdf_unsupported" : "receipt_mime_unsupported",
+        error: isPdf
+          ? "DeepSeek receipt vision saat ini hanya mendukung file gambar (JPEG, PNG, GIF, WebP) dan belum mendukung PDF. Unggah gambar struk atau gunakan Gemini untuk PDF."
+          : "Format file struk tidak didukung oleh model AI aktif.",
+      },
+      { status: 422 }
     );
   }
 
@@ -121,7 +137,13 @@ export async function POST(req: NextRequest) {
       hintText,
       categories,
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof AiCapabilityUnsupportedError) {
+      return NextResponse.json(
+        { code: err.code, error: err.message },
+        { status: err.statusCode }
+      );
+    }
     return NextResponse.json(
       { code: "extraction_failed", error: "Ekstraksi struk gagal." },
       { status: 422 }

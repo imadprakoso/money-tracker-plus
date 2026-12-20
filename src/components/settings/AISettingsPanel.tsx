@@ -17,19 +17,18 @@ import { useApp } from "@/components/Providers";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { InlineFeedback } from "@/components/ui/Feedback";
 import { Modal } from "@/components/ui/Modal";
+import {
+  PUBLIC_AI_PROVIDERS,
+  clonePublicProviderDefinition,
+  getModelCapabilities,
+  type AiCapabilities,
+  type AiProviderId,
+  type PublicAiProviderDefinition,
+} from "@/lib/ai/model-catalog";
 
-type ProviderId = "gemini" | "deepseek";
+type ProviderId = AiProviderId;
 
-interface ProviderOption {
-  id: ProviderId;
-  display_name: string;
-  default_model: string;
-  models: string[];
-  capabilities: {
-    text: boolean;
-    receipt_vision: boolean;
-  };
-}
+type ProviderOption = PublicAiProviderDefinition;
 
 interface AiConfigView {
   configured: boolean;
@@ -40,31 +39,15 @@ interface AiConfigView {
   model: string | null;
   key_hint: string | null;
   status: string;
-  capabilities: {
-    text: boolean;
-    receipt_vision: boolean;
-  };
+  capabilities: AiCapabilities;
   last_tested_at: string | null;
   last_error_code: string | null;
   encryption_ready: boolean;
 }
 
-const DEFAULT_PROVIDERS: ProviderOption[] = [
-  {
-    id: "gemini",
-    display_name: "Gemini",
-    default_model: "gemini-2.5-flash",
-    models: ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"],
-    capabilities: { text: true, receipt_vision: true },
-  },
-  {
-    id: "deepseek",
-    display_name: "DeepSeek",
-    default_model: "deepseek-chat",
-    models: ["deepseek-chat", "deepseek-reasoner"],
-    capabilities: { text: true, receipt_vision: false },
-  },
-];
+const DEFAULT_PROVIDERS: ProviderOption[] = PUBLIC_AI_PROVIDERS.map(
+  clonePublicProviderDefinition
+);
 
 export function AISettingsPanel() {
   const { refreshSession, session, t } = useApp();
@@ -106,13 +89,12 @@ export function AISettingsPanel() {
         json.config.source === "user_web" &&
         (json.config.provider === "gemini" || json.config.provider === "deepseek")
       ) {
+        const providerDef =
+          (Array.isArray(json.providers) ? json.providers : DEFAULT_PROVIDERS).find(
+            (p) => p.id === json.config.provider
+          ) ?? DEFAULT_PROVIDERS[0];
         setSelectedProvider(json.config.provider);
-        setSelectedModel(
-          json.config.model ||
-            (json.config.provider === "deepseek"
-              ? "deepseek-chat"
-              : "gemini-2.5-flash")
-        );
+        setSelectedModel(json.config.model || providerDef.default_model);
       }
     } finally {
       setLoading(false);
@@ -126,6 +108,25 @@ export function AISettingsPanel() {
   const activeProviderDef = useMemo(
     () => providers.find((p) => p.id === selectedProvider) ?? providers[0],
     [providers, selectedProvider]
+  );
+
+  const selectedModelDef = useMemo(
+    () =>
+      activeProviderDef.model_definitions?.find((m) => m.id === selectedModel) ??
+      null,
+    [activeProviderDef, selectedModel]
+  );
+
+  const selectedModelCapabilities = useMemo<AiCapabilities>(() => {
+    if (selectedModelDef) return selectedModelDef.capabilities;
+    return getModelCapabilities(selectedProvider, selectedModel);
+  }, [selectedModelDef, selectedProvider, selectedModel]);
+
+  const savedModelMissingFromList = useMemo(
+    () =>
+      Boolean(selectedModel) &&
+      !activeProviderDef.models.includes(selectedModel),
+    [activeProviderDef, selectedModel]
   );
 
   const effectiveConfigured =
@@ -158,9 +159,12 @@ export function AISettingsPanel() {
   const summaryDescription = useMemo(() => {
     if (config?.source === "user_web" || config?.source === "deployment_default") {
       if (!config.capabilities.receipt_vision) {
-        return `${config.provider_label} aktif untuk pemrosesan teks. Pembacaan gambar struk langsung belum didukung oleh penyedia ini.`;
+        return `${config.provider_label} (${config.model}) aktif untuk pemrosesan teks saja. Pilih model dengan dukungan vision (seperti deepseek-flash atau Gemini) untuk membaca gambar struk.`;
       }
-      return `Penyedia ${config.provider_label} aktif. Setiap hasil AI selalu menjadi draf yang wajib ditinjau sebelum diposting.`;
+      if (config.provider === "deepseek") {
+        return `Penyedia ${config.provider_label} (${config.model}) aktif untuk teks dan gambar struk (PDF memerlukan Gemini). Setiap hasil AI selalu menjadi draf yang wajib ditinjau.`;
+      }
+      return `Penyedia ${config.provider_label} (${config.model}) aktif. Setiap hasil AI selalu menjadi draf yang wajib ditinjau sebelum diposting.`;
     }
     return `${t("AI belum diaktifkan")}. Input manual, laporan, dan buku kas tetap berjalan normal.`;
   }, [config, t]);
@@ -412,12 +416,20 @@ export function AISettingsPanel() {
                 <select
                   aria-label={t("Model")}
                   value={selectedModel}
-                  onChange={(e) => setSelectedModel(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedModel(e.target.value);
+                    setFeedback(null);
+                  }}
                   className="control"
                 >
-                  {activeProviderDef.models.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
+                  {savedModelMissingFromList && (
+                    <option value={selectedModel}>
+                      {selectedModel} (tersimpan · tidak lagi tersedia)
+                    </option>
+                  )}
+                  {(activeProviderDef.model_definitions ?? []).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
                     </option>
                   ))}
                 </select>
@@ -425,11 +437,13 @@ export function AISettingsPanel() {
             </div>
 
             <div className="flex flex-wrap gap-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-secondary">
-                <CheckCircle2 size={14} className="text-income" aria-hidden="true" />
-                <span>{t("Mendukung ekstraksi teks")}</span>
-              </span>
-              {activeProviderDef.capabilities.receipt_vision ? (
+              {selectedModelCapabilities.text && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-secondary">
+                  <CheckCircle2 size={14} className="text-income" aria-hidden="true" />
+                  <span>{t("Mendukung ekstraksi teks")}</span>
+                </span>
+              )}
+              {selectedModelCapabilities.receipt_vision ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-secondary">
                   <CheckCircle2 size={14} className="text-income" aria-hidden="true" />
                   <span>{t("Mendukung Vision Struk")}</span>
@@ -442,9 +456,17 @@ export function AISettingsPanel() {
               )}
             </div>
 
-            {!activeProviderDef.capabilities.receipt_vision && (
+            {selectedModelCapabilities.receipt_vision &&
+              selectedProvider === "deepseek" && (
+                <p className="text-xs leading-5 text-secondary">
+                  DeepSeek Flash mendukung ekstraksi teks dan gambar struk (JPEG, PNG, WebP). Untuk struk PDF, gunakan Gemini.
+                </p>
+              )}
+
+            {!selectedModelCapabilities.receipt_vision && (
               <p className="text-xs leading-5 text-secondary">
-                DeepSeek hanya memproses teks dan tidak membaca gambar struk secara langsung. Untuk Upload Struk otomatis, pilih Gemini.
+                Model {selectedModel} hanya memproses teks dan tidak membaca gambar struk secara langsung. Pilih{" "}
+                <strong>deepseek-flash</strong> atau Gemini untuk Upload Struk.
               </p>
             )}
 

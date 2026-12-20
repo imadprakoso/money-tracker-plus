@@ -1,6 +1,6 @@
 import { DomainError } from "@/domain/errors";
 import type { Account, Category } from "@/domain/types";
-import type { AiCapabilities } from "./registry";
+import type { AiCapabilities } from "./model-catalog";
 import type { AiReceiptExtractionResult, AiTextParseResult } from "./schemas";
 
 export type AiConnectionTestErrorCode =
@@ -19,10 +19,20 @@ export interface AiConnectionTestResult {
 
 export class AiCapabilityUnsupportedError extends DomainError {
   constructor(
-    message = "Penyedia AI aktif hanya mendukung pemrosesan teks dan belum mendukung pembacaan gambar struk.",
+    message = "Model AI aktif hanya mendukung pemrosesan teks dan belum mendukung pembacaan gambar struk.",
     code = "receipt_vision_unsupported"
   ) {
     super(message, 422, code);
+  }
+}
+
+export class AiExtractionError extends DomainError {
+  constructor(
+    message = "Ekstraksi struk gagal.",
+    code = "extraction_failed",
+    statusCode = 422
+  ) {
+    super(message, statusCode, code);
   }
 }
 

@@ -254,7 +254,7 @@ describe("AI Config API, Security Headers, Cross-User Isolation & DeepSeek Hones
     expect(throttled.status).toBe(429);
   });
 
-  it("blocks DeepSeek from sending receipt image bytes and returns honest receipt_vision_unsupported warning", async () => {
+  it("blocks legacy DeepSeek text-only models from sending receipt image bytes and returns honest receipt_vision_unsupported warning", async () => {
     loginAs(userA);
     const saveDs = await putAiConfigRoute(
       jsonReq("http://127.0.0.1:3100/api/ai/config", "PUT", {
@@ -264,6 +264,9 @@ describe("AI Config API, Security Headers, Cross-User Isolation & DeepSeek Hones
       })
     );
     expect(saveDs.status).toBe(200);
+    const saveJson = await saveDs.json();
+    expect(saveJson.config.model).toBe("deepseek-chat");
+    expect(saveJson.config.capabilities).toEqual({ text: true, receipt_vision: false });
 
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const png1x1 = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 1]);
@@ -281,5 +284,159 @@ describe("AI Config API, Security Headers, Cross-User Isolation & DeepSeek Hones
     expect(uploadJson.warning_code).toBe("receipt_vision_unsupported");
     expect(uploadJson.extracted).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("reports model-specific capabilities, allows switching saved DeepSeek model without new key, extracts image to draft-only, and rejects PDF honestly", async () => {
+    loginAs(userA);
+    const secret = "sk-deepseek-flash-api-7777";
+
+    // Start with legacy text-only DeepSeek model
+    const saveLegacy = await putAiConfigRoute(
+      jsonReq("http://127.0.0.1:3100/api/ai/config", "PUT", {
+        provider: "deepseek",
+        model: "deepseek-chat",
+        api_key: secret,
+      })
+    );
+    expect(saveLegacy.status).toBe(200);
+    const legacyTest = await testAiConfigRoute(
+      jsonReq("http://127.0.0.1:3100/api/ai/config/test", "POST", {
+        provider: "deepseek",
+        model: "deepseek-chat",
+      })
+    );
+    expect(legacyTest.status).toBe(200);
+    expect((await legacyTest.json()).capabilities).toEqual({
+      text: true,
+      receipt_vision: false,
+    });
+
+    // Switch saved DeepSeek config to deepseek-flash WITHOUT re-sending api_key
+    const switchFlash = await putAiConfigRoute(
+      jsonReq("http://127.0.0.1:3100/api/ai/config", "PUT", {
+        provider: "deepseek",
+        model: "deepseek-flash",
+      })
+    );
+    expect(switchFlash.status).toBe(200);
+    const switchText = await switchFlash.text();
+    expect(switchText).not.toContain(secret);
+    const switchJson = JSON.parse(switchText);
+    expect(switchJson.config.model).toBe("deepseek-flash");
+    expect(switchJson.config.key_hint).toBe("••••7777");
+    expect(switchJson.config.capabilities).toEqual({ text: true, receipt_vision: true });
+
+    // GET /api/ai/config and /api/auth/session agree on model-specific capability
+    const cfgJson = await (await getAiConfigRoute()).json();
+    expect(cfgJson.config.model).toBe("deepseek-flash");
+    expect(cfgJson.config.capabilities).toEqual({ text: true, receipt_vision: true });
+    const sessJson = await (await getSessionRoute()).json();
+    expect(sessJson.ai_model).toBe("deepseek-flash");
+    expect(sessJson.ai_capabilities).toEqual({ text: true, receipt_vision: true });
+
+    // POST /api/ai/config/test returns model-specific capability for deepseek-flash
+    const flashTest = await testAiConfigRoute(
+      jsonReq("http://127.0.0.1:3100/api/ai/config/test", "POST", {
+        provider: "deepseek",
+        model: "deepseek-flash",
+      })
+    );
+    expect(flashTest.status).toBe(200);
+    expect((await flashTest.json()).capabilities).toEqual({
+      text: true,
+      receipt_vision: true,
+    });
+
+    // PDF upload while deepseek-flash is active fails honestly BEFORE fetch or persistence
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a]);
+    const pdfFd = new FormData();
+    pdfFd.append("file", new File([pdfBytes], "struk.pdf", { type: "application/pdf" }));
+    const pdfRes = await uploadReceiptRoute(
+      new NextRequest("http://127.0.0.1:3100/api/receipts/upload", {
+        method: "POST",
+        body: pdfFd,
+      })
+    );
+    expect(pdfRes.status).toBe(422);
+    const pdfJson = await pdfRes.json();
+    expect(pdfJson.code).toBe("receipt_pdf_unsupported");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(await repo.listReceiptUploads(userA.id)).toHaveLength(0);
+    expect(await repo.listTransactions(userA.id)).toHaveLength(0);
+
+    // Image upload with deepseek-flash succeeds and creates DRAFT ONLY
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 1]);
+    const pngB64 = Buffer.from(pngBytes).toString("base64");
+    fetchSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  merchant: "Kopi Flash Uji",
+                  occurred_date: "2026-12-20",
+                  occurred_time: "08:30",
+                  total_minor: 52000,
+                  tax_minor: 5153,
+                  service_charge_minor: 0,
+                  discount_minor: 0,
+                  payment_method_hint: "Bank A",
+                  currency: "IDR",
+                  receipt_number: null,
+                  suggested_category_name: null,
+                  line_items: [{ name: "Latte", quantity: 1, amount_minor: 46847 }],
+                  field_confidence: { merchant: 0.9, total_minor: 0.95 },
+                  unresolved_fields: ["receipt_number"],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      )
+    );
+    const pngFd = new FormData();
+    pngFd.append("file", new File([pngBytes], "struk-flash.png", { type: "image/png" }));
+    pngFd.append("retention_policy", "keep");
+    const pngRes = await uploadReceiptRoute(
+      new NextRequest("http://127.0.0.1:3100/api/receipts/upload", {
+        method: "POST",
+        body: pngFd,
+      })
+    );
+    expect(pngRes.status).toBe(201);
+    const pngText = await pngRes.text();
+    expect(pngText).not.toContain(secret);
+    expect(pngText).not.toContain(pngB64);
+    const pngJson = JSON.parse(pngText);
+    expect(pngJson.receipt.storage_path).toBeNull();
+    expect(pngJson.draft_transaction_id).toBeTruthy();
+
+    const txsAfter = await repo.listTransactions(userA.id);
+    expect(txsAfter).toHaveLength(1);
+    expect(txsAfter[0].status).toBe("draft");
+    expect(txsAfter[0].amount_minor).toBe(52000);
+
+    // Failed provider extraction returns 422 and creates NO transaction/receipt
+    fetchSpy.mockResolvedValueOnce(new Response("Upstream error", { status: 500 }));
+    const failFd = new FormData();
+    failFd.append("file", new File([pngBytes], "struk-fail.png", { type: "image/png" }));
+    const failRes = await uploadReceiptRoute(
+      new NextRequest("http://127.0.0.1:3100/api/receipts/upload", {
+        method: "POST",
+        body: failFd,
+      })
+    );
+    expect(failRes.status).toBe(422);
+    expect((await failRes.json()).code).toBe("extraction_failed");
+    expect(await repo.listTransactions(userA.id)).toHaveLength(1);
+
+    // Audit logs never contain raw secret or base64 payload
+    const audits = await repo.listAuditLogs(userA.id, 50);
+    const auditBlob = JSON.stringify(audits);
+    expect(auditBlob).not.toContain(secret);
+    expect(auditBlob).not.toContain(pngB64);
   });
 });

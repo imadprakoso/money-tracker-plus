@@ -5,6 +5,14 @@
     "filename": "kopi-tuku-75000.png",
     "mime_type": "image/png",
     "hint_text": "Kopi Tuku 75000 BCA",
+    "receipt_lines": [
+      "TOKO KOPI TUKU",
+      "TIME 12:30",
+      "1X ES KOPI SUSU 67568",
+      "TAX 7432",
+      "TOTAL 75000",
+      "PAY BCA"
+    ],
     "expected": {
       "merchant": "Toko Kopi Tuku",
       "occurred_date": "TODAY_JAKARTA",
@@ -26,6 +34,13 @@
     "filename": "indomaret-125000.png",
     "mime_type": "image/png",
     "hint_text": "Indomaret 125000",
+    "receipt_lines": [
+      "INDOMARET",
+      "TIME 12:30",
+      "1X BELANJA HARIAN 112613",
+      "TAX 12387",
+      "TOTAL 125000"
+    ],
     "expected": {
       "merchant": "Indomaret",
       "occurred_date": "TODAY_JAKARTA",
@@ -44,9 +59,17 @@
   {
     "id": "syn-dining-03",
     "description": "Synthetic restaurant receipt with BCA payment hint",
-    "filename": "warteg-48000.jpg",
-    "mime_type": "image/jpeg",
+    "filename": "warteg-48000.png",
+    "mime_type": "image/png",
     "hint_text": "Makan siang 48000 BCA",
+    "receipt_lines": [
+      "MERCHANT STRUK",
+      "TIME 12:30",
+      "1X MAKAN SIANG 43243",
+      "TAX 4757",
+      "TOTAL 48000",
+      "PAY BCA"
+    ],
     "expected": {
       "merchant": "Merchant Struk",
       "occurred_date": "TODAY_JAKARTA",
@@ -68,6 +91,7 @@
     "filename": "blurry-unreadable-receipt.png",
     "mime_type": "image/png",
     "hint_text": "blur",
+    "receipt_lines": [],
     "expected": {
       "merchant": null,
       "occurred_date": null,
@@ -89,6 +113,13 @@
     "filename": "coffee-92000.pdf",
     "mime_type": "application/pdf",
     "hint_text": "Fore Coffee 92000",
+    "receipt_lines": [
+      "TOKO KOPI TUKU",
+      "TIME 12:30",
+      "1X ES KOPI SUSU 82883",
+      "TAX 9117",
+      "TOTAL 92000"
+    ],
     "expected": {
       "merchant": "Toko Kopi Tuku",
       "occurred_date": "TODAY_JAKARTA",

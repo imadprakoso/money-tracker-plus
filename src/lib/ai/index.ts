@@ -14,6 +14,7 @@ import { DeepSeekAiProvider } from "./deepseek-provider";
 import { GeminiAiProvider } from "./gemini-provider";
 import { MockAiProvider } from "./mock-provider";
 import {
+  getModelCapabilities,
   getProviderDefinition,
   isAllowedModel,
   isAllowedProvider,
@@ -98,16 +99,20 @@ export async function getAiConfigStatusForUser(
 
   if (userConfig && userConfig.status !== "disabled" && isAllowedProvider(userConfig.provider)) {
     const def = getProviderDefinition(userConfig.provider);
+    const modelAllowed = isAllowedModel(userConfig.provider, userConfig.model);
+    const capabilities = modelAllowed
+      ? getModelCapabilities(userConfig.provider, userConfig.model)
+      : { text: false, receipt_vision: false };
     return {
       configured: true,
-      available: userConfig.status !== "invalid" && encryptionReady,
+      available: userConfig.status !== "invalid" && encryptionReady && modelAllowed,
       source: "user_web",
       provider: userConfig.provider,
       provider_label: def.display_name,
       model: userConfig.model,
       key_hint: userConfig.key_hint,
       status: userConfig.status,
-      capabilities: { ...def.capabilities },
+      capabilities,
       last_tested_at: userConfig.last_tested_at,
       last_error_code: userConfig.last_error_code,
       encryption_ready: encryptionReady,
@@ -118,16 +123,17 @@ export async function getAiConfigStatusForUser(
   const envGeminiKey = process.env.GEMINI_API_KEY?.trim();
   if (envGeminiKey) {
     const def = getProviderDefinition("gemini");
+    const envModel = process.env.GEMINI_MODEL || def.default_model;
     return {
       configured: true,
-      available: true,
+      available: isAllowedModel("gemini", envModel),
       source: "deployment_default",
       provider: "gemini",
       provider_label: def.display_name,
-      model: process.env.GEMINI_MODEL || def.default_model,
+      model: envModel,
       key_hint: null,
       status: "configured",
-      capabilities: { ...def.capabilities },
+      capabilities: getModelCapabilities("gemini", envModel),
       last_tested_at: null,
       last_error_code: null,
       encryption_ready: encryptionReady,
