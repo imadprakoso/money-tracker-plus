@@ -160,4 +160,114 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
 
     expect(consoleErrors, `Browser console errors: ${consoleErrors.join("; ")}`).toEqual([]);
   });
+
+  test("renders legacy receipt title without redundant Struk prefix while preserving manual notes and Upload Struk metadata", async ({
+    page,
+  }) => {
+    const email = `receipt-title-${Date.now()}@example.com`;
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    const patchRequests: string[] = [];
+    page.on("request", (req) => {
+      if (req.method() === "PATCH" && req.url().includes("/api/transactions/")) {
+        patchRequests.push(req.url());
+      }
+    });
+
+    await page.goto("/login");
+    await page.getByRole("button", { name: "Daftar", exact: true }).first().click();
+    await page.locator("#login-display-name").fill("Receipt Title QA");
+    await page.getByLabel(/Email/i).fill(email);
+    await page.locator("#login-password").fill("TitlePass123!");
+    await page.locator('button[type="submit"]').click();
+    await page.waitForURL("**/");
+
+    const accRes = await page.request.post("/api/accounts", {
+      data: {
+        name: "Bank Receipt QA",
+        type: "bank",
+        currency: "IDR",
+        opening_balance_minor: 500_000,
+      },
+    });
+    expect(accRes.status()).toBe(201);
+    const { account } = await accRes.json();
+
+    const catRes = await page.request.post("/api/categories", {
+      data: {
+        name: "Kopi QA",
+        kind: "expense",
+      },
+    });
+    expect(catRes.status()).toBe(201);
+    const { category } = await catRes.json();
+
+    const legacyRes = await page.request.post("/api/transactions", {
+      data: {
+        type: "expense",
+        status: "draft",
+        account_id: account.id,
+        category_id: category.id,
+        amount_minor: 45_000,
+        currency: "IDR",
+        local_date: "2026-12-20",
+        merchant: "KA Coffeeshop & Roastery",
+        description: "Struk: KA Coffeeshop & Roastery",
+        input_source: "receipt",
+      },
+    });
+    expect(legacyRes.status()).toBe(201);
+
+    const manualRes = await page.request.post("/api/transactions", {
+      data: {
+        type: "expense",
+        status: "posted",
+        account_id: account.id,
+        category_id: category.id,
+        amount_minor: 25_000,
+        currency: "IDR",
+        local_date: "2026-12-20",
+        description: "Struk: beli map kantor",
+        input_source: "manual",
+      },
+    });
+    expect(manualRes.status()).toBe(201);
+
+    await page.goto("/transactions");
+
+    const receiptRow = page
+      .getByRole("button")
+      .filter({ hasText: "KA Coffeeshop & Roastery" })
+      .first();
+    await expect(receiptRow).toBeVisible();
+    await expect(receiptRow).not.toContainText("Struk:");
+    await expect(receiptRow).toContainText("Upload Struk");
+    await expect(receiptRow).toContainText(/Draft|Draf/i);
+    await expect(receiptRow).toContainText("45.000");
+
+    const manualRow = page
+      .getByRole("button")
+      .filter({ hasText: "Struk: beli map kantor" })
+      .first();
+    await expect(manualRow).toBeVisible();
+    await expect(manualRow).toContainText("25.000");
+
+    // Open legacy receipt detail modal — verify clean title, metadata, and no mutation on open
+    await receiptRow.click();
+    const modal = page.locator("dialog[open]");
+    await expect(modal).toBeVisible();
+    await expect(modal).toContainText("KA Coffeeshop & Roastery");
+    await expect(modal).not.toContainText("Struk:");
+    await expect(modal).toContainText("Upload Struk");
+    await expect(modal).toContainText("45.000");
+    await expect(modal).toContainText("Bank Receipt QA");
+    await expect(modal).toContainText("Kopi QA");
+    await expect(modal).toContainText("20 Des 2026");
+
+    // Open edit mode — legacy boilerplate note should present as empty string
+    await modal.getByRole("button", { name: /^Edit$/i }).click();
+    const noteInput = modal.getByLabel(/Catatan/i);
+    await expect(noteInput).toHaveValue("");
+    expect(patchRequests).toEqual([]);
+  });
 });

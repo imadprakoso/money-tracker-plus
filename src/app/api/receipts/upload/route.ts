@@ -197,8 +197,8 @@ export async function POST(req: NextRequest) {
       category_id: matchedCategory?.id ?? null,
       merchant: extracted.merchant,
       description: extracted.merchant
-        ? `Struk: ${extracted.merchant}`
-        : `Struk (${receipt.original_filename})`,
+        ? ""
+        : receipt.original_filename || "receipt",
       input_source: "receipt",
       ai_confidence: extracted.field_confidence.total_minor ?? null,
       ai_field_confidence: extracted.field_confidence,

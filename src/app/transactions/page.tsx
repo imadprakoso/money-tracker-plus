@@ -21,6 +21,7 @@ import { PrivateMoney, VisibilityButton } from "@/components/ui/VisibilityButton
 import { resolveCategoryVisual } from "@/components/categories/category-icons";
 import { formatDateShort, formatInputSourceLabel } from "@/components/ui/formatters";
 import { TransactionDetailModal } from "@/components/transactions/TransactionDetailModal";
+import { getTransactionDisplayTitle } from "@/components/transactions/transaction-display";
 
 const PAGE_SIZE = 20;
 
@@ -396,11 +397,10 @@ export default function TransactionsPage() {
                     />
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-medium group-hover:text-primary">
-                        {tx.description ||
-                          tx.merchant ||
-                          cat?.name ||
-                          tx.category_name_snapshot ||
-                          tx.type}
+                        {getTransactionDisplayTitle(tx, {
+                          categoryName: cat?.name,
+                          fallback: tx.type,
+                        })}
                       </p>
                       <p className="mt-0.5 truncate whitespace-nowrap text-sm text-secondary">
                         {formatDateShort(tx.local_date, language)}
