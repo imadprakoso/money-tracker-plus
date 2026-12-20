@@ -29,45 +29,37 @@ interface DashboardResponse {
   drafts: Transaction[];
   recent_posted: Transaction[];
   categories: Category[];
+  accounts: Account[];
+  transactions: Transaction[];
 }
 
 export default function DashboardPage() {
   const { currency, language, t } = useApp();
   const [month, setMonth] = useState(() => getCurrentJakartaMonthKey());
   const [data, setData] = useState<DashboardResponse | null>(null);
-  const [allTransactions, setAllTransactions] = useState<Transaction[]>([]);
-  const [accountsList, setAccountsList] = useState<Account[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [selectedTxId, setSelectedTxId] = useState<string | null>(null);
 
+  const allTransactions = useMemo(() => data?.transactions ?? [], [data]);
+  const accountsList = useMemo(() => data?.accounts ?? [], [data]);
+
   const loadDashboard = useCallback(async (selectedMonth: string) => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [dashRes, txRes, accRes] = await Promise.all([
-        fetch(`/api/dashboard?month=${encodeURIComponent(selectedMonth)}`, {
-          cache: "no-store",
-        }),
-        fetch(`/api/transactions`, { cache: "no-store" }),
-        fetch(`/api/accounts?includeArchived=true`, { cache: "no-store" }),
-      ]);
+      const dashRes = await fetch(
+        `/api/dashboard?month=${encodeURIComponent(selectedMonth)}`,
+        { cache: "no-store" }
+      );
       if (!dashRes.ok) {
         setErrorMsg("Data belum dapat ditampilkan. Coba muat ulang ringkasan.");
         return;
       }
       const dashJson = (await dashRes.json()) as DashboardResponse;
-      const txJson = txRes.ok
-        ? ((await txRes.json()) as { transactions: Transaction[] })
-        : { transactions: [] };
-      const accJson = accRes.ok
-        ? ((await accRes.json()) as { accounts: Account[] })
-        : { accounts: [] };
       setData(dashJson);
-      setAllTransactions(txJson.transactions ?? []);
-      setAccountsList(accJson.accounts ?? []);
     } catch {
       setErrorMsg("Data belum dapat ditampilkan. Coba muat ulang ringkasan.");
     } finally {

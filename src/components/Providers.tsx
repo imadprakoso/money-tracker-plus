@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { CurrencyCode, Profile } from "@/domain/types";
 import {
   translate,
@@ -26,6 +26,7 @@ export interface SessionState {
   ai_status?: string;
   user?: { id: string; email: string };
   profile?: Profile | null;
+  error?: string;
 }
 
 interface AppContextValue {
@@ -83,6 +84,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const [currency, setCurrencyState] = useState<CurrencyBook>("IDR");
   const [session, setSession] = useState<SessionState | null>(null);
   const [sessionLoading, setSessionLoading] = useState(true);
+  const refreshIdRef = useRef(0);
 
   const applyTheme = useCallback((next: Theme) => {
     setThemeState(next);
@@ -110,13 +112,24 @@ export function Providers({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshSession = useCallback(async (): Promise<SessionState | null> => {
+    const reqId = ++refreshIdRef.current;
+    setSessionLoading(true);
     try {
       const res = await fetch("/api/auth/session", { cache: "no-store" });
+      if (reqId !== refreshIdRef.current) return null;
       if (!res.ok) {
-        setSession({ authenticated: false, mode: "supabase", ai_provider: "disabled", ai_available: false });
+        const errData = (await res.json().catch(() => ({}))) as { error?: unknown };
+        setSession({
+          authenticated: false,
+          mode: "supabase",
+          ai_provider: "disabled",
+          ai_available: false,
+          error: typeof errData.error === "string" ? errData.error : undefined,
+        });
         return null;
       }
       const data = (await res.json()) as SessionState;
+      if (reqId !== refreshIdRef.current) return null;
       setSession(data);
       if (data.authenticated && data.profile?.default_currency) {
         const book: CurrencyBook =
@@ -127,7 +140,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
     } catch {
       return null;
     } finally {
-      setSessionLoading(false);
+      if (reqId === refreshIdRef.current) {
+        setSessionLoading(false);
+      }
     }
   }, []);
 

@@ -3,7 +3,6 @@ import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { ConfigurationError, resolveDataProvider } from "@/lib/config";
 import { verifySessionToken } from "@/lib/security";
-import { getRepository } from "@/lib/data";
 
 export const LOCAL_SESSION_COOKIE = "mtp_local_session";
 
@@ -19,12 +18,6 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     const supabase = await createSupabaseServerClient();
     const { data, error } = await supabase.auth.getUser();
     if (error || !data.user) return null;
-    const repo = await getRepository();
-    await repo.ensureDefaultUserData(
-      data.user.id,
-      data.user.email ?? "",
-      (data.user.user_metadata?.display_name as string | undefined) ?? undefined
-    );
     return {
       id: data.user.id,
       email: data.user.email ?? "",
