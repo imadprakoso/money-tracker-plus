@@ -1,7 +1,13 @@
 import type { Account, Category } from "@/domain/types";
 import { toLocalDate } from "@/domain/dates";
+import { readBoundedResponseText } from "./bounded-response";
 import { redactAiSecrets } from "./crypto";
-import { isAiConfigTestStubEnabled, isAllowedModel } from "./registry";
+import {
+  getModelCapabilities,
+  isAiConfigTestStubEnabled,
+  isAllowedModel,
+  type AiCapabilities,
+} from "./registry";
 import {
   AiReceiptExtractionSchema,
   AiTextParseResultSchema,
@@ -61,7 +67,7 @@ function runStubConnectionCheck(apiKey: string): AiConnectionTestResult {
 export class GeminiAiProvider implements AiExtractionProvider {
   public readonly providerName = "gemini";
   public readonly modelName: string;
-  public readonly capabilities = { text: true, receipt_vision: true } as const;
+  public readonly capabilities: AiCapabilities;
   private readonly apiKey: string;
 
   constructor(apiKey: string, modelName = process.env.GEMINI_MODEL || "gemini-2.5-flash") {
@@ -69,11 +75,13 @@ export class GeminiAiProvider implements AiExtractionProvider {
     if (!trimmed) {
       throw new Error("GEMINI_API_KEY is required for GeminiAiProvider");
     }
-    if (!isAllowedModel("gemini", modelName)) {
-      throw new Error(`Model Gemini tidak diizinkan: ${modelName}`);
+    const normalizedModel = modelName.trim();
+    if (!isAllowedModel("gemini", normalizedModel)) {
+      throw new Error(`Model Gemini tidak diizinkan: ${normalizedModel}`);
     }
     this.apiKey = trimmed;
-    this.modelName = modelName;
+    this.modelName = normalizedModel;
+    this.capabilities = getModelCapabilities("gemini", normalizedModel);
   }
 
   private endpointUrl(): string {
@@ -83,11 +91,11 @@ export class GeminiAiProvider implements AiExtractionProvider {
   }
 
   private async readBoundedText(res: Response): Promise<string> {
-    const text = await res.text();
-    if (Buffer.byteLength(text, "utf8") > MAX_RESPONSE_BYTES) {
-      throw new Error("Gemini response exceeded maximum allowed size");
-    }
-    return text;
+    return readBoundedResponseText(
+      res,
+      MAX_RESPONSE_BYTES,
+      () => new Error("Gemini response exceeded maximum allowed size")
+    );
   }
 
   async testConnection(): Promise<AiConnectionTestResult> {

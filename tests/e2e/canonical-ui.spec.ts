@@ -286,10 +286,13 @@ test.describe("Canonical UI Integration & KPI Geometry Gate", () => {
     await page.reload();
     await expect(page.getByText(/Gemini · gemini-2\.5-flash · Terverifikasi/i)).toBeVisible();
 
-    // Switch to DeepSeek -> verify /add?tab=receipt states DeepSeek does not support receipt vision
+    // Switch to DeepSeek -> verify model-specific capability badges & switching without re-entering key
     await page.getByRole("button", { name: /AI Assist/i }).click();
     const aiModal2 = page.locator("dialog[open]");
     await aiModal2.getByRole("combobox", { name: "Penyedia AI" }).selectOption("deepseek");
+    await expect(aiModal2.getByRole("combobox", { name: "Model" })).toHaveValue("deepseek-flash");
+    await expect(aiModal2.getByText("Mendukung Vision Struk")).toBeVisible();
+    await aiModal2.getByRole("combobox", { name: "Model" }).selectOption("deepseek-chat");
     await expect(aiModal2.getByText("Tidak mendukung Vision Struk")).toBeVisible();
     await aiModal2.locator("#ai-api-key").fill(deepseekSecret);
     await aiModal2.getByRole("button", { name: "Simpan konfigurasi" }).click();
@@ -297,7 +300,29 @@ test.describe("Canonical UI Integration & KPI Geometry Gate", () => {
     await aiModal2.getByRole("button", { name: "Tutup" }).click();
 
     await page.goto("/add?tab=receipt");
-    await expect(page.getByText(/DeepSeek tidak mendukung pembacaan gambar struk/i)).toBeVisible();
+    await expect(page.getByText(/deepseek-chat/i)).toBeVisible();
+    await expect(page.getByText(/tidak mendukung pembacaan gambar struk/i)).toBeVisible();
+
+    // Switch saved DeepSeek model to deepseek-flash WITHOUT re-entering key -> test keeps selection, then save enables receipt upload
+    await page.goto("/settings");
+    await page.getByRole("button", { name: /AI Assist/i }).click();
+    const aiModal3 = page.locator("dialog[open]");
+    const modelSelect3 = aiModal3.getByRole("combobox", { name: "Model" });
+    await modelSelect3.selectOption("deepseek-flash");
+    await expect(aiModal3.getByText("Mendukung Vision Struk")).toBeVisible();
+    await aiModal3.getByRole("button", { name: "Uji koneksi" }).click();
+    await expect(aiModal3.getByText(/berhasil diverifikasi/i)).toBeVisible();
+    await expect(modelSelect3).toHaveValue("deepseek-flash");
+    await aiModal3.getByRole("button", { name: "Simpan konfigurasi" }).click();
+    await expect(aiModal3.getByText(/tersimpan dan terverifikasi/i)).toBeVisible();
+    await expect(aiModal3.getByText("••••4321").first()).toBeVisible();
+    await aiModal3.getByRole("button", { name: "Tutup" }).click();
+
+    await page.reload();
+    await expect(page.getByText(/DeepSeek · deepseek-flash · Terverifikasi/i)).toBeVisible();
+
+    await page.goto("/add?tab=receipt");
+    await expect(page.getByRole("button", { name: "Ekstrak ke Draft" })).toBeVisible();
 
     // Delete AI configuration cleanly
     await page.goto("/settings");
@@ -350,5 +375,69 @@ test.describe("Canonical UI Integration & KPI Geometry Gate", () => {
 
     expect(serverErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
+  });
+
+  test("Renders unknown/retired saved AI model as unavailable instead of verified or text-only active", async ({
+    page,
+  }) => {
+    const email = `stale-model-${Date.now()}@example.com`;
+    await page.goto("/login");
+    await page.getByRole("button", { name: "Daftar", exact: true }).first().click();
+    await page.locator("#login-display-name").fill("Stale Model QA");
+    await page.getByLabel(/Email/i).fill(email);
+    await page.locator("#login-password").fill("StalePass123!");
+    await page.locator('button[type="submit"]').click();
+    await page.waitForURL("**/");
+
+    await page.request.post("/api/accounts", {
+      data: {
+        name: "Bank Stale QA",
+        type: "bank",
+        currency: "IDR",
+        opening_balance_minor: 100_000,
+      },
+    });
+
+    await page.route("**/api/ai/config", async (route) => {
+      const real = await route.fetch();
+      const json = await real.json();
+      json.config = {
+        configured: true,
+        available: false,
+        source: "user_web",
+        provider: "deepseek",
+        provider_label: "DeepSeek",
+        model: "deepseek-v4-flash-vision-exp",
+        key_hint: "••••9999",
+        status: "verified",
+        capabilities: { text: false, receipt_vision: false },
+        last_tested_at: "2026-12-20T00:00:00.000Z",
+        last_error_code: null,
+        encryption_ready: true,
+      };
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(json),
+      });
+    });
+
+    await page.goto("/settings");
+    await expect(
+      page.getByText(/DeepSeek · deepseek-v4-flash-vision-exp · Model tidak tersedia/i)
+    ).toBeVisible();
+    await expect(page.getByText(/aktif untuk pemrosesan teks saja/i)).toHaveCount(0);
+    await page.getByRole("button", { name: /AI Assist/i }).click();
+    const modal = page.locator("dialog[open]");
+    await expect(modal.getByText("Model tidak tersedia", { exact: true })).toBeVisible();
+    await expect(modal.getByText("Terverifikasi", { exact: true })).toHaveCount(0);
+    await expect(modal.getByRole("button", { name: "Uji koneksi" })).toBeDisabled();
+    await expect(modal.getByRole("button", { name: "Simpan konfigurasi" })).toBeDisabled();
+    await expect(modal.getByRole("link", { name: "Upload Struk" })).toHaveCount(0);
+
+    await page.goto("/add?tab=receipt");
+    await expect(page.getByText(/Model tersimpan .* tidak lagi tersedia/i)).toBeVisible();
+    await expect(page.getByText(/hanya mendukung pemrosesan teks/i)).toHaveCount(0);
+    await page.unroute("**/api/ai/config");
   });
 });

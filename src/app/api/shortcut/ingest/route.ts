@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceRepository } from "@/lib/data";
 import { getAiProviderForUser } from "@/lib/ai";
+import { isAllowedProvider, isReceiptMimeSupported } from "@/lib/ai/registry";
+import { AiCapabilityUnsupportedError } from "@/lib/ai/types";
 import { AiUnavailableError, ConfigurationError } from "@/lib/config";
 import { hashToken, validateReceiptFile } from "@/lib/security";
 import { parseIdrAmount } from "@/domain/money";
 import { toLocalDate } from "@/domain/dates";
 import { detectPossibleDuplicate } from "@/domain/ledger";
-import type { InputSource, TransactionType } from "@/domain/types";
+import type { InputSource, ReceiptExtractionPayload, TransactionType } from "@/domain/types";
 
 /**
  * Apple Shortcut secure ingestion endpoint.
@@ -177,6 +179,13 @@ export async function POST(req: NextRequest) {
   }
 
   let receiptId: string | null = null;
+  let pendingReceipt: {
+    mime_type: string;
+    file_size_bytes: number;
+    original_filename: string;
+    bytes: Uint8Array;
+    extracted_payload: ReceiptExtractionPayload;
+  } | null = null;
   let parsedAmount = amountHint;
   let parsedDate = localDateHint;
   let parsedType: TransactionType = explicitType ?? "expense";
@@ -208,7 +217,7 @@ export async function POST(req: NextRequest) {
     try {
       ai = await getAiProviderForUser(ownerId);
     } catch (err) {
-      if (err instanceof AiUnavailableError) {
+      if (err instanceof AiUnavailableError || err instanceof ConfigurationError) {
         return NextResponse.json(
           { code: err.code, message: err.message },
           { status: err.statusCode }
@@ -222,29 +231,56 @@ export async function POST(req: NextRequest) {
         {
           code: "receipt_vision_unsupported",
           message:
-            "Active AI provider does not support direct receipt vision extraction.",
+            "Active AI model does not support direct receipt vision extraction.",
         },
         { status: 422 }
       );
     }
 
-    const extracted = await ai.extractReceipt({
-      bytes,
-      mimeType: fileObj.type,
-      filename: fileObj.name || "shortcut-receipt.jpg",
-      hintText: text,
-      categories,
-    });
-    const receipt = await repo.createReceiptUpload(ownerId, {
+    if (
+      isAllowedProvider(ai.providerName) &&
+      !isReceiptMimeSupported(ai.providerName, ai.modelName, fileObj.type)
+    ) {
+      const isPdf = fileObj.type.trim().toLowerCase() === "application/pdf";
+      return NextResponse.json(
+        {
+          code: isPdf ? "receipt_pdf_unsupported" : "receipt_mime_unsupported",
+          message: isPdf
+            ? "DeepSeek receipt vision currently accepts image files only (JPEG, PNG, WebP) and does not support PDF. Upload an image or switch to Gemini."
+            : "Unsupported receipt file format for the active AI model.",
+        },
+        { status: 422 }
+      );
+    }
+
+    let extracted;
+    try {
+      extracted = await ai.extractReceipt({
+        bytes,
+        mimeType: fileObj.type,
+        filename: fileObj.name || "shortcut-receipt.jpg",
+        hintText: text,
+        categories,
+      });
+    } catch (err) {
+      if (err instanceof AiCapabilityUnsupportedError) {
+        return NextResponse.json(
+          { code: err.code, message: err.message },
+          { status: err.statusCode }
+        );
+      }
+      return NextResponse.json(
+        { code: "extraction_failed", message: "Receipt extraction failed." },
+        { status: 422 }
+      );
+    }
+    pendingReceipt = {
       mime_type: fileObj.type,
       file_size_bytes: fileObj.size,
       original_filename: fileObj.name || "shortcut-receipt.jpg",
-      retention_policy: "keep",
       bytes,
-      status: "extracted",
       extracted_payload: extracted,
-    });
-    receiptId = receipt.id;
+    };
     parsedAmount = parsedAmount ?? extracted.total_minor;
     parsedDate = parsedDate ?? extracted.occurred_date;
     merchant = extracted.merchant;
@@ -263,7 +299,7 @@ export async function POST(req: NextRequest) {
     try {
       ai = await getAiProviderForUser(ownerId);
     } catch (err) {
-      if (err instanceof AiUnavailableError) {
+      if (err instanceof AiUnavailableError || err instanceof ConfigurationError) {
         return NextResponse.json(
           { code: err.code, message: err.message },
           { status: err.statusCode }
@@ -272,7 +308,15 @@ export async function POST(req: NextRequest) {
       throw err;
     }
 
-    const nlp = await ai.parseNaturalLanguage({ text, accounts, categories });
+    let nlp;
+    try {
+      nlp = await ai.parseNaturalLanguage({ text, accounts, categories });
+    } catch {
+      return NextResponse.json(
+        { code: "extraction_failed", message: "Text parsing failed." },
+        { status: 422 }
+      );
+    }
     parsedAmount = nlp.amount_minor;
     parsedDate = parsedDate ?? nlp.local_date;
     parsedType = explicitType ?? nlp.type;
@@ -343,6 +387,19 @@ export async function POST(req: NextRequest) {
     },
     existingTxs
   );
+
+  if (pendingReceipt) {
+    const receipt = await repo.createReceiptUpload(ownerId, {
+      mime_type: pendingReceipt.mime_type,
+      file_size_bytes: pendingReceipt.file_size_bytes,
+      original_filename: pendingReceipt.original_filename,
+      retention_policy: "keep",
+      bytes: pendingReceipt.bytes,
+      status: "extracted",
+      extracted_payload: pendingReceipt.extracted_payload,
+    });
+    receiptId = receipt.id;
+  }
 
   const { transaction, deduplicated } = await repo.createTransaction(
     ownerId,

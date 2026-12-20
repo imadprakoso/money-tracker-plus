@@ -21,6 +21,7 @@ import type {
   TransactionType,
 } from "@/domain/types";
 import { toLocalDate } from "@/domain/dates";
+import { deriveAiConfigUiState } from "@/lib/ai/model-catalog";
 import type { AiReceiptExtractionResult } from "@/lib/ai/schemas";
 import { useApp } from "@/components/Providers";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -458,10 +459,14 @@ export default function AddTransactionPage() {
     activeCurrency === "USD" ? "$" : activeCurrency === "JPY" ? "¥" : "Rp";
   const amountPrefix = `${isTransfer ? "" : isExpense ? "-" : "+"}${currencyPrefix}`;
 
-  const canUseReceiptVision =
-    effectiveAi.available && effectiveAi.capabilities.receipt_vision;
-  const isNonVisionProvider =
-    effectiveAi.configured && !effectiveAi.capabilities.receipt_vision;
+  const aiUiState = useMemo(
+    () => deriveAiConfigUiState(effectiveAi),
+    [effectiveAi]
+  );
+  const canUseReceiptVision = aiUiState.canUseReceiptVision;
+  const isUnavailableConfiguredModel =
+    aiUiState.isStaleModel || (effectiveAi.configured && !effectiveAi.available);
+  const isNonVisionProvider = aiUiState.isAvailableTextOnly;
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -853,14 +858,18 @@ export default function AddTransactionPage() {
                       />
                       <div className="min-w-0 space-y-1.5">
                         <p className="font-medium text-foreground">
-                          {isNonVisionProvider
-                            ? `${effectiveAi.provider_label} tidak mendukung pembacaan gambar struk`
-                            : t("OCR / AI belum tersedia")}
+                          {isUnavailableConfiguredModel
+                            ? "Model AI tersimpan tidak tersedia"
+                            : isNonVisionProvider
+                              ? `${effectiveAi.provider_label} tidak mendukung pembacaan gambar struk`
+                              : t("OCR / AI belum tersedia")}
                         </p>
                         <p className="leading-5">
-                          {isNonVisionProvider
-                            ? `Penyedia aktif (${effectiveAi.provider_label} · ${effectiveAi.model}) hanya mendukung pemrosesan teks dan belum mendukung ekstraksi gambar struk langsung. Beralihlah ke Gemini di Pengaturan atau isi detail transaksi di bawah secara manual.`
-                            : "Ekstraksi otomatis tidak aktif. Isi detail transaksi di bawah secara manual atau aktifkan AI Assist di Pengaturan."}
+                          {isUnavailableConfiguredModel
+                            ? `Model tersimpan (${effectiveAi.provider_label} · ${effectiveAi.model ?? "tidak dikenal"}) tidak lagi tersedia. Pilih dan simpan model yang didukung di Pengaturan, atau isi detail transaksi di bawah secara manual.`
+                            : isNonVisionProvider
+                              ? `Model aktif (${effectiveAi.provider_label} · ${effectiveAi.model}) hanya mendukung pemrosesan teks dan belum mendukung ekstraksi gambar struk langsung. Pilih deepseek-flash atau Gemini di Pengaturan, atau isi detail transaksi di bawah secara manual.`
+                              : "Ekstraksi otomatis tidak aktif. Isi detail transaksi di bawah secara manual atau aktifkan AI Assist di Pengaturan."}
                         </p>
                         <div className="flex flex-wrap gap-3 pt-1 text-xs font-medium">
                           <Link href="/settings" className="text-primary hover:underline">
@@ -959,12 +968,18 @@ export default function AddTransactionPage() {
                   <form onSubmit={handleUploadReceipt} className="space-y-4">
                     <label className="field" htmlFor="receipt-file">
                       <span>
-                        Foto Struk atau Bukti Bayar (JPEG, PNG, WebP, PDF maks 5MB)
+                        {effectiveAi.provider === "deepseek"
+                          ? "Foto Struk atau Bukti Bayar (JPEG, PNG, WebP maks 5MB · PDF memerlukan Gemini)"
+                          : "Foto Struk atau Bukti Bayar (JPEG, PNG, WebP, PDF maks 5MB)"}
                       </span>
                       <input
                         id="receipt-file"
                         type="file"
-                        accept="image/jpeg,image/png,image/webp,application/pdf"
+                        accept={
+                          effectiveAi.provider === "deepseek"
+                            ? "image/jpeg,image/png,image/webp"
+                            : "image/jpeg,image/png,image/webp,application/pdf"
+                        }
                         capture="environment"
                         onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
                         className="w-full text-xs file:mr-3 file:rounded-full file:border file:bg-muted file:px-4 file:py-2 file:font-medium file:text-foreground"
