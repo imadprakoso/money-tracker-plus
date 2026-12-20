@@ -239,24 +239,50 @@ function renderSyntheticPdf(lines: string[]): Uint8Array {
     .map((line, i) => `1 0 0 1 36 ${720 - i * 18} Tm (${escapePdfText(line)}) Tj`)
     .join("\n");
   const streamContent = `BT\n/F1 12 Tf\n${textOps}\nET\n`;
-  const pdf = [
-    "%PDF-1.4",
-    "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
-    "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
-    "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 400 780] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj",
-    `4 0 obj << /Length ${Buffer.byteLength(streamContent, "ascii")} >> stream\n${streamContent}endstream endobj`,
-    "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Courier >> endobj",
-    "trailer << /Root 1 0 R >>",
-    "%%EOF",
-  ].join("\n");
-  return new Uint8Array(Buffer.from(pdf, "ascii"));
+  const objects = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 780] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
+    `4 0 obj\n<< /Length ${Buffer.byteLength(streamContent, "ascii")} >>\nstream\n${streamContent}endstream\nendobj\n`,
+    "5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n",
+  ];
+
+  const header = "%PDF-1.4\n";
+  const parts: string[] = [header];
+  const offsets: number[] = [];
+  let cursor = Buffer.byteLength(header, "ascii");
+  for (const obj of objects) {
+    offsets.push(cursor);
+    parts.push(obj);
+    cursor += Buffer.byteLength(obj, "ascii");
+  }
+
+  const xrefOffset = cursor;
+  const xrefEntries = [
+    "0000000000 65535 f \n",
+    ...offsets.map((off) => `${String(off).padStart(10, "0")} 00000 n \n`),
+  ];
+  const xrefSection = `xref\n0 ${objects.length + 1}\n${xrefEntries.join("")}`;
+  const trailer = `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  parts.push(xrefSection, trailer);
+
+  return new Uint8Array(Buffer.from(parts.join(""), "ascii"));
+}
+
+/**
+ * Resolves runtime placeholders (such as {{TODAY_JAKARTA}}) in fixture receipt lines.
+ */
+export function resolveFixtureReceiptLines(fx: SyntheticReceiptFixture): string[] {
+  const rawLines = fx.receipt_lines ?? [fx.hint_text || "SYNTHETIC RECEIPT"];
+  const dateStr = todayJakarta();
+  return rawLines.map((line) => line.replace(/\{\{TODAY_JAKARTA\}\}/g, dateStr));
 }
 
 /**
  * Generates deterministic synthetic receipt bytes (PNG bitmap or PDF) with zero network/external deps.
  */
 export function generateSyntheticReceiptBytes(fx: SyntheticReceiptFixture): Uint8Array {
-  const lines = fx.receipt_lines ?? [fx.hint_text || "SYNTHETIC RECEIPT"];
+  const lines = resolveFixtureReceiptLines(fx);
   if (fx.mime_type === "application/pdf") {
     return renderSyntheticPdf(lines);
   }
@@ -440,16 +466,162 @@ function runMockExtraction(filename: string, hintText: string): ReceiptCandidate
   };
 }
 
-async function readBoundedResponseText(res: Response): Promise<string> {
-  const lenHeader = Number(res.headers.get("content-length") ?? 0);
-  if (Number.isFinite(lenHeader) && lenHeader > MAX_LIVE_RESPONSE_BYTES) {
-    throw new Error("Provider eval response exceeded maximum allowed size.");
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asNullableString(obj: Record<string, unknown>, key: string): string | null {
+  const v = obj[key];
+  if (v === null) return null;
+  if (typeof v === "string") return v;
+  throw new Error(`Invalid live eval response schema: field ${key} must be string or null.`);
+}
+
+function asNullableSafeNonNegativeInt(
+  obj: Record<string, unknown>,
+  key: string
+): number | null {
+  const v = obj[key];
+  if (v === null) return null;
+  if (typeof v === "number" && Number.isSafeInteger(v) && v >= 0) return v;
+  throw new Error(
+    `Invalid live eval response schema: field ${key} must be non-negative safe integer or null.`
+  );
+}
+
+/**
+ * Strictly validates live provider JSON before passing to evaluation scoring.
+ * Never includes raw provider text in thrown error messages.
+ */
+export function validateEvalCandidateOutput(raw: unknown): ReceiptCandidateOutput {
+  if (!isPlainObject(raw)) {
+    throw new Error("Invalid live eval response schema: root must be a JSON object.");
   }
-  const text = await res.text();
-  if (Buffer.byteLength(text, "utf8") > MAX_LIVE_RESPONSE_BYTES) {
-    throw new Error("Provider eval response exceeded maximum allowed size.");
+
+  if (!Array.isArray(raw.line_items)) {
+    throw new Error("Invalid live eval response schema: field line_items must be an array.");
   }
-  return text;
+  const lineItems = raw.line_items.map((item, idx) => {
+    if (!isPlainObject(item)) {
+      throw new Error(`Invalid live eval response schema: line_items[${idx}] must be an object.`);
+    }
+    if (typeof item.name !== "string") {
+      throw new Error(
+        `Invalid live eval response schema: line_items[${idx}].name must be a string.`
+      );
+    }
+    const q = item.quantity;
+    if (q !== null && !(typeof q === "number" && Number.isFinite(q) && q >= 0)) {
+      throw new Error(
+        `Invalid live eval response schema: line_items[${idx}].quantity must be non-negative number or null.`
+      );
+    }
+    const amt = item.amount_minor;
+    if (amt !== null && !(typeof amt === "number" && Number.isSafeInteger(amt) && amt >= 0)) {
+      throw new Error(
+        `Invalid live eval response schema: line_items[${idx}].amount_minor must be non-negative safe integer or null.`
+      );
+    }
+    return {
+      name: item.name,
+      quantity: q as number | null,
+      amount_minor: amt as number | null,
+    };
+  });
+
+  if (
+    !Array.isArray(raw.unresolved_fields) ||
+    raw.unresolved_fields.some((entry) => typeof entry !== "string")
+  ) {
+    throw new Error(
+      "Invalid live eval response schema: field unresolved_fields must be a string array."
+    );
+  }
+
+  return {
+    merchant: asNullableString(raw, "merchant"),
+    occurred_date: asNullableString(raw, "occurred_date"),
+    occurred_time: asNullableString(raw, "occurred_time"),
+    total_minor: asNullableSafeNonNegativeInt(raw, "total_minor"),
+    tax_minor: asNullableSafeNonNegativeInt(raw, "tax_minor"),
+    service_charge_minor: asNullableSafeNonNegativeInt(raw, "service_charge_minor"),
+    discount_minor: asNullableSafeNonNegativeInt(raw, "discount_minor"),
+    payment_method_hint: asNullableString(raw, "payment_method_hint"),
+    receipt_number: asNullableString(raw, "receipt_number"),
+    suggested_category_name: asNullableString(raw, "suggested_category_name"),
+    line_items: lineItems,
+    unresolved_fields: [...raw.unresolved_fields],
+  };
+}
+
+export interface EvalRunSummary {
+  passed: boolean;
+  zeroEvaluated: boolean;
+  evaluated: number;
+  skipped: number;
+  fabrications: number;
+  scoreSum: number;
+  maxScoreSum: number;
+  accuracyPct: (hits: number) => number;
+}
+
+export function summarizeEvalRun(
+  totalCases: number,
+  skippedCases: number,
+  totalFabrications: number,
+  scoreSum: number,
+  maxScoreSum: number
+): EvalRunSummary {
+  const zeroEvaluated = totalCases <= 0;
+  return {
+    passed: !zeroEvaluated && totalFabrications === 0,
+    zeroEvaluated,
+    evaluated: totalCases,
+    skipped: skippedCases,
+    fabrications: totalFabrications,
+    scoreSum,
+    maxScoreSum,
+    accuracyPct: (hits: number) =>
+      zeroEvaluated ? 0 : Math.round((hits / totalCases) * 100),
+  };
+}
+
+export async function readBoundedResponseText(
+  res: Response,
+  maxBytes: number = MAX_LIVE_RESPONSE_BYTES
+): Promise<string> {
+  const rawLength = res.headers.get("content-length");
+  if (rawLength !== null && rawLength.trim() !== "") {
+    const parsedLength = Number(rawLength);
+    if (Number.isFinite(parsedLength) && parsedLength >= 0 && parsedLength > maxBytes) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error("Provider eval response exceeded maximum allowed size.");
+    }
+  }
+  if (!res.body) {
+    return "";
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: false });
+  let totalBytes = 0;
+  let result = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error("Provider eval response exceeded maximum allowed size.");
+      }
+      result += decoder.decode(value, { stream: true });
+    }
+    result += decoder.decode();
+    return result;
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 const EVAL_PROMPT = [
@@ -460,6 +632,29 @@ const EVAL_PROMPT = [
   "- Return valid JSON only with keys: merchant, occurred_date (YYYY-MM-DD or null), occurred_time (HH:MM or null), total_minor, tax_minor, service_charge_minor, discount_minor, payment_method_hint, receipt_number, suggested_category_name, line_items ([{name, quantity, amount_minor}]), unresolved_fields (string[]).",
   'Allowed category suggestions: ["Coffee & Drinks", "Shopping", "Food & Dining"]',
 ].join("\n");
+
+export function buildDeepSeekEvalRequestBody(
+  model: string,
+  mimeType: string,
+  base64: string
+): Record<string, unknown> {
+  return {
+    model,
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: EVAL_PROMPT },
+          { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64}` } },
+        ],
+      },
+    ],
+    response_format: { type: "json_object" },
+    temperature: 0.1,
+    max_tokens: 1200,
+    ...(model === "deepseek-flash" ? { thinking: { type: "disabled" } } : {}),
+  };
+}
 
 async function runCli() {
   const providerArg = process.argv.find((a) => a.startsWith("--provider="))?.split("=")[1];
@@ -541,9 +736,10 @@ async function runCli() {
       const payload = JSON.parse(rawBody) as {
         candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
       };
-      output = JSON.parse(
+      const rawCandidate = JSON.parse(
         payload.candidates?.[0]?.content?.parts?.[0]?.text || "{}"
-      ) as ReceiptCandidateOutput;
+      ) as unknown;
+      output = validateEvalCandidateOutput(rawCandidate);
     } else if (provider === "deepseek") {
       const bytes = generateSyntheticReceiptBytes(fx);
       const base64 = Buffer.from(bytes).toString("base64");
@@ -553,21 +749,7 @@ async function runCli() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${process.env.DEEPSEEK_API_KEY!.trim()}`,
         },
-        body: JSON.stringify({
-          model: deepseekModel,
-          messages: [
-            {
-              role: "user",
-              content: [
-                { type: "text", text: EVAL_PROMPT },
-                { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64}` } },
-              ],
-            },
-          ],
-          response_format: { type: "json_object" },
-          temperature: 0.1,
-          max_tokens: 1200,
-        }),
+        body: JSON.stringify(buildDeepSeekEvalRequestBody(deepseekModel, mimeType, base64)),
         signal: AbortSignal.timeout(20_000),
       });
       if (!resDeepSeek.ok) {
@@ -577,9 +759,10 @@ async function runCli() {
       const payload = JSON.parse(rawBody) as {
         choices?: Array<{ message?: { content?: string } }>;
       };
-      output = JSON.parse(
+      const rawCandidate = JSON.parse(
         payload.choices?.[0]?.message?.content || "{}"
-      ) as ReceiptCandidateOutput;
+      ) as unknown;
+      output = validateEvalCandidateOutput(rawCandidate);
     } else {
       output = runMockExtraction(fx.filename, fx.hint_text);
     }
@@ -598,15 +781,30 @@ async function runCli() {
     );
   }
 
-  console.log("\n=== FIELD-LEVEL ACCURACY REPORT ===");
-  for (const [field, hits] of fieldHits.entries()) {
-    console.log(`  ${field.padEnd(24)} : ${hits}/${totalCases} (${Math.round((hits / totalCases) * 100)}%)`);
-  }
-  console.log(
-    `OVERALL SCORE: ${scoreSum.toFixed(1)} / ${maxScoreSum} | EVALUATED: ${totalCases} | SKIPPED: ${skippedCases} | FABRICATIONS: ${totalFabrications} | PROVIDER: ${provider}`
+  const summary = summarizeEvalRun(
+    totalCases,
+    skippedCases,
+    totalFabrications,
+    scoreSum,
+    maxScoreSum
   );
 
-  if (totalFabrications > 0) {
+  if (summary.zeroEvaluated) {
+    console.error("EVAL_FAILED: No fixtures were evaluated.");
+    process.exit(1);
+  }
+
+  console.log("\n=== FIELD-LEVEL ACCURACY REPORT ===");
+  for (const [field, hits] of fieldHits.entries()) {
+    console.log(
+      `  ${field.padEnd(24)} : ${hits}/${summary.evaluated} (${summary.accuracyPct(hits)}%)`
+    );
+  }
+  console.log(
+    `OVERALL SCORE: ${summary.scoreSum.toFixed(1)} / ${summary.maxScoreSum} | EVALUATED: ${summary.evaluated} | SKIPPED: ${summary.skipped} | FABRICATIONS: ${summary.fabrications} | PROVIDER: ${provider}`
+  );
+
+  if (!summary.passed) {
     process.exit(1);
   }
 }

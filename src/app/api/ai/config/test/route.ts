@@ -95,7 +95,12 @@ export async function POST(req: NextRequest) {
     }
 
     const existing = await aiStore.getForOwner(auth.user.id);
-    const testingStoredConfig = !providedKey;
+    const isTestingExactSavedConfig = Boolean(
+      !providedKey &&
+        existing &&
+        existing.provider === provider &&
+        existing.model === model
+    );
 
     let keyToTest: string;
     if (providedKey) {
@@ -124,7 +129,7 @@ export async function POST(req: NextRequest) {
     const result = await instance.testConnection();
     const testedAt = new Date().toISOString();
 
-    if (testingStoredConfig && existing) {
+    if (isTestingExactSavedConfig && existing) {
       await aiStore.updateTestStatusForOwner(auth.user.id, {
         status: result.ok ? "verified" : "invalid",
         last_tested_at: testedAt,

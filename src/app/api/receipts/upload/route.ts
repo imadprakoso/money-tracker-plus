@@ -121,7 +121,7 @@ export async function POST(req: NextRequest) {
       {
         code: isPdf ? "receipt_pdf_unsupported" : "receipt_mime_unsupported",
         error: isPdf
-          ? "DeepSeek receipt vision saat ini hanya mendukung file gambar (JPEG, PNG, GIF, WebP) dan belum mendukung PDF. Unggah gambar struk atau gunakan Gemini untuk PDF."
+          ? "DeepSeek receipt vision saat ini hanya mendukung file gambar (JPEG, PNG, WebP) dan belum mendukung PDF. Unggah gambar struk atau gunakan Gemini untuk PDF."
           : "Format file struk tidak didukung oleh model AI aktif.",
       },
       { status: 422 }

@@ -19,7 +19,10 @@ import {
 } from "@/lib/ai/registry";
 import { AiCapabilityUnsupportedError } from "@/lib/ai/types";
 import { ConfigurationError, isDemoAuthEnabled, resolveAiProviderMode } from "@/lib/config";
-import { generateSyntheticReceiptBytes } from "../../eval/receipt-eval";
+import {
+  buildDeepSeekEvalRequestBody,
+  generateSyntheticReceiptBytes,
+} from "../../eval/receipt-eval";
 
 describe("AI Settings Cryptography & Redaction", () => {
   const testHexKey = crypto.randomBytes(32).toString("hex");
@@ -134,7 +137,7 @@ describe("AI Provider Allowlist, Capabilities & DeepSeek Adapter", () => {
 
     expect(isReceiptMimeSupported("deepseek", "deepseek-flash", "image/jpeg")).toBe(true);
     expect(isReceiptMimeSupported("deepseek", "deepseek-flash", "image/png")).toBe(true);
-    expect(isReceiptMimeSupported("deepseek", "deepseek-flash", "image/gif")).toBe(true);
+    expect(isReceiptMimeSupported("deepseek", "deepseek-flash", "image/gif")).toBe(false);
     expect(isReceiptMimeSupported("deepseek", "deepseek-flash", "image/webp")).toBe(true);
     expect(isReceiptMimeSupported("deepseek", "deepseek-flash", "application/pdf")).toBe(false);
     expect(isReceiptMimeSupported("deepseek", "deepseek-chat", "image/png")).toBe(false);
@@ -150,11 +153,15 @@ describe("AI Provider Allowlist, Capabilities & DeepSeek Adapter", () => {
       publicDeepSeek?.model_definitions.find((m) => m.id === "deepseek-flash")?.capabilities
     ).toEqual({ text: true, receipt_vision: true });
     expect(
+      publicDeepSeek?.model_definitions.find((m) => m.id === "deepseek-flash")
+        ?.supported_receipt_mimes
+    ).toEqual(["image/jpeg", "image/png", "image/webp"]);
+    expect(
       publicDeepSeek?.model_definitions.find((m) => m.id === "deepseek-chat")?.capabilities
     ).toEqual({ text: true, receipt_vision: false });
   });
 
-  it("extracts receipt JSON for all 4 documented image formats with deepseek-flash", async () => {
+  it("extracts receipt JSON for app-supported image formats (JPEG, PNG, WebP) with deepseek-flash", async () => {
     const validExtraction = {
       merchant: "Toko Kopi Uji",
       occurred_date: "2026-12-20",
@@ -172,14 +179,20 @@ describe("AI Provider Allowlist, Capabilities & DeepSeek Adapter", () => {
       unresolved_fields: ["receipt_number"],
     };
 
-    const mimes = ["image/jpeg", "image/png", "image/gif", "image/webp"] as const;
-    const sampleBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const mimeFixtures: ReadonlyArray<{
+      mimeType: "image/jpeg" | "image/png" | "image/webp";
+      bytes: Uint8Array;
+    }> = [
+      { mimeType: "image/jpeg", bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 1]) },
+      { mimeType: "image/png", bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) },
+      { mimeType: "image/webp", bytes: new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]) },
+    ];
     const apiKey = "sk-deepseek-flash-unit-9999";
     const provider = new DeepSeekAiProvider(apiKey);
     expect(provider.modelName).toBe("deepseek-flash");
     expect(provider.capabilities).toEqual({ text: true, receipt_vision: true });
 
-    for (const mimeType of mimes) {
+    for (const { mimeType, bytes: sampleBytes } of mimeFixtures) {
       const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
         new Response(
           JSON.stringify({
@@ -236,13 +249,79 @@ describe("AI Provider Allowlist, Capabilities & DeepSeek Adapter", () => {
       };
       expect(reqBody.model).toBe("deepseek-flash");
       expect(reqBody.response_format).toEqual({ type: "json_object" });
+      expect((reqBody as Record<string, unknown>).thinking).toEqual({
+        type: "disabled",
+      });
       const blocks = reqBody.messages[0].content;
       expect(blocks.map((b) => b.type)).toEqual(["text", "image_url"]);
+      expect(blocks[0].text).toMatch(/JSON/);
       expect(blocks[0].text).toContain("Coffee & Drinks");
       expect(blocks[0].text).not.toContain("Gaji");
       expect(blocks[1].image_url?.url.startsWith(`data:${mimeType};base64,`)).toBe(true);
       fetchSpy.mockRestore();
     }
+  });
+
+  it("disables thinking mode on all deepseek-flash requests and omits it on legacy deepseek-chat", async () => {
+    const flash = new DeepSeekAiProvider("sk-test-deepseek-flash-1111", "deepseek-flash");
+    const legacy = new DeepSeekAiProvider("sk-test-deepseek-legacy-2222", "deepseek-chat");
+
+    const connFlashSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [] }), { status: 200 }));
+    expect((await flash.testConnection()).ok).toBe(true);
+    const connFlashBody = JSON.parse(String(connFlashSpy.mock.calls[0][1]?.body)) as Record<string, unknown>;
+    expect(connFlashBody.thinking).toEqual({ type: "disabled" });
+    connFlashSpy.mockRestore();
+
+    const nlpFlashSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  type: "expense",
+                  amount_minor: 15000,
+                  currency: "IDR",
+                  local_date: "2026-12-20",
+                  account_id: null,
+                  account_name: null,
+                  destination_account_id: null,
+                  destination_account_name: null,
+                  category_id: null,
+                  category_name: null,
+                  merchant: "Kopi",
+                  description: "Kopi",
+                  field_confidence: {},
+                  missing_fields: [],
+                  warnings: [],
+                  ambiguous_date: false,
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      )
+    );
+    await flash.parseNaturalLanguage({ text: "Kopi 15rb", accounts: [], categories: [] });
+    const nlpFlashBody = JSON.parse(String(nlpFlashSpy.mock.calls[0][1]?.body)) as Record<string, unknown>;
+    expect(nlpFlashBody.thinking).toEqual({ type: "disabled" });
+    expect(JSON.stringify(nlpFlashBody.messages)).toMatch(/JSON/);
+    nlpFlashSpy.mockRestore();
+
+    const connLegacySpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({ choices: [] }), { status: 200 }));
+    expect((await legacy.testConnection()).ok).toBe(true);
+    const connLegacyBody = JSON.parse(String(connLegacySpy.mock.calls[0][1]?.body)) as Record<string, unknown>;
+    expect("thinking" in connLegacyBody).toBe(false);
+    connLegacySpy.mockRestore();
+
+    const evalBody = buildDeepSeekEvalRequestBody("deepseek-flash", "image/png", "ZmFrZQ==");
+    expect(evalBody.thinking).toEqual({ type: "disabled" });
+    expect(evalBody.response_format).toEqual({ type: "json_object" });
   });
 
   it("rejects legacy DeepSeek text-only models, PDFs, and unsupported MIMEs without calling fetch", async () => {
@@ -264,16 +343,36 @@ describe("AI Provider Allowlist, Capabilities & DeepSeek Adapter", () => {
     });
 
     const flashProvider = new DeepSeekAiProvider("sk-test-deepseek-1234", "deepseek-flash");
-    await expect(
-      flashProvider.extractReceipt({
+    let pdfErr: Error | null = null;
+    try {
+      await flashProvider.extractReceipt({
         bytes: sampleBytes,
         mimeType: "application/pdf",
         filename: "struk.pdf",
         categories: [],
-      })
-    ).rejects.toMatchObject({
-      code: "receipt_pdf_unsupported",
-    });
+      });
+    } catch (err) {
+      pdfErr = err as Error;
+    }
+    expect(pdfErr).toMatchObject({ code: "receipt_pdf_unsupported" });
+    expect(pdfErr?.message).not.toMatch(/\bgif\b/i);
+
+    const gif89aBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0]);
+    let gifErr: Error | null = null;
+    try {
+      await flashProvider.extractReceipt({
+        bytes: gif89aBytes,
+        mimeType: "image/gif",
+        filename: "struk.gif",
+        categories: [],
+      });
+    } catch (err) {
+      gifErr = err as Error;
+    }
+    expect(gifErr).toBeInstanceOf(AiCapabilityUnsupportedError);
+    expect(gifErr).toMatchObject({ code: "receipt_mime_unsupported" });
+    expect(gifErr?.message).not.toMatch(/\bgif\b/i);
+
     await expect(
       flashProvider.extractReceipt({
         bytes: sampleBytes,

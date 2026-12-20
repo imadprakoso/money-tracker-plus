@@ -1,5 +1,6 @@
 import { toLocalDate } from "@/domain/dates";
 import type { Account, Category } from "@/domain/types";
+import { readBoundedResponseText } from "./bounded-response";
 import { redactAiSecrets } from "./crypto";
 import {
   getModelCapabilities,
@@ -25,7 +26,23 @@ import {
 const DEEPSEEK_ENDPOINT = "https://api.deepseek.com/chat/completions";
 const MAX_RESPONSE_BYTES = 256 * 1024;
 const DEEPSEEK_PDF_UNSUPPORTED_MESSAGE =
-  "DeepSeek receipt vision saat ini hanya mendukung file gambar (JPEG, PNG, GIF, WebP) dan belum mendukung PDF. Unggah gambar struk atau gunakan Gemini untuk PDF.";
+  "DeepSeek receipt vision saat ini hanya mendukung file gambar (JPEG, PNG, WebP) dan belum mendukung PDF. Unggah gambar struk atau gunakan Gemini untuk PDF.";
+
+function buildDeepSeekChatPayload(
+  model: string,
+  payload: {
+    messages: Array<{ role: string; content: unknown }>;
+    temperature: number;
+    max_tokens: number;
+    response_format?: { type: "json_object" };
+  }
+): Record<string, unknown> {
+  return {
+    model,
+    ...payload,
+    ...(model === "deepseek-flash" ? { thinking: { type: "disabled" } } : {}),
+  };
+}
 
 function runStubConnectionCheck(apiKey: string): AiConnectionTestResult {
   const lower = apiKey.toLowerCase();
@@ -70,7 +87,7 @@ function runStubConnectionCheck(apiKey: string): AiConnectionTestResult {
 
 /**
  * Server-only DeepSeek adapter with model-specific capabilities.
- * - `deepseek-flash`: text + receipt image vision (JPEG, PNG, GIF, WebP).
+ * - `deepseek-flash`: text + receipt image vision (app-supported: JPEG, PNG, WebP).
  * - Legacy `deepseek-chat` / `deepseek-reasoner`: text only.
  */
 export class DeepSeekAiProvider implements AiExtractionProvider {
@@ -97,21 +114,15 @@ export class DeepSeekAiProvider implements AiExtractionProvider {
   }
 
   private async readBoundedText(res: Response): Promise<string> {
-    const contentLength = Number(res.headers.get("content-length") ?? 0);
-    if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES) {
-      throw new AiExtractionError(
-        "Respons penyedia AI melebihi batas ukuran yang diizinkan.",
-        "provider_response_too_large"
-      );
-    }
-    const text = await res.text();
-    if (Buffer.byteLength(text, "utf8") > MAX_RESPONSE_BYTES) {
-      throw new AiExtractionError(
-        "Respons penyedia AI melebihi batas ukuran yang diizinkan.",
-        "provider_response_too_large"
-      );
-    }
-    return text;
+    return readBoundedResponseText(
+      res,
+      MAX_RESPONSE_BYTES,
+      () =>
+        new AiExtractionError(
+          "Respons penyedia AI melebihi batas ukuran yang diizinkan.",
+          "provider_response_too_large"
+        )
+    );
   }
 
   async testConnection(): Promise<AiConnectionTestResult> {
@@ -126,12 +137,13 @@ export class DeepSeekAiProvider implements AiExtractionProvider {
           "Content-Type": "application/json",
           Authorization: `Bearer ${this.apiKey}`,
         },
-        body: JSON.stringify({
-          model: this.modelName,
-          messages: [{ role: "user", content: "Reply with OK" }],
-          max_tokens: 8,
-          temperature: 0,
-        }),
+        body: JSON.stringify(
+          buildDeepSeekChatPayload(this.modelName, {
+            messages: [{ role: "user", content: "Reply with OK" }],
+            max_tokens: 8,
+            temperature: 0,
+          })
+        ),
         signal: AbortSignal.timeout(10_000),
       });
 
@@ -226,13 +238,14 @@ export class DeepSeekAiProvider implements AiExtractionProvider {
         "Content-Type": "application/json",
         Authorization: `Bearer ${this.apiKey}`,
       },
-      body: JSON.stringify({
-        model: this.modelName,
-        messages: [{ role: "user", content: prompt }],
-        response_format: { type: "json_object" },
-        temperature: 0.1,
-        max_tokens: 700,
-      }),
+      body: JSON.stringify(
+        buildDeepSeekChatPayload(this.modelName, {
+          messages: [{ role: "user", content: prompt }],
+          response_format: { type: "json_object" },
+          temperature: 0.1,
+          max_tokens: 700,
+        })
+      ),
       signal: AbortSignal.timeout(12_000),
     });
 
@@ -275,7 +288,7 @@ export class DeepSeekAiProvider implements AiExtractionProvider {
         );
       }
       throw new AiCapabilityUnsupportedError(
-        "Format file struk tidak didukung oleh DeepSeek receipt vision. Gunakan JPEG, PNG, GIF, atau WebP.",
+        "Format file struk tidak didukung oleh DeepSeek receipt vision di aplikasi ini. Gunakan JPEG, PNG, atau WebP.",
         "receipt_mime_unsupported"
       );
     }
@@ -307,21 +320,22 @@ export class DeepSeekAiProvider implements AiExtractionProvider {
           "Content-Type": "application/json",
           Authorization: `Bearer ${this.apiKey}`,
         },
-        body: JSON.stringify({
-          model: this.modelName,
-          messages: [
-            {
-              role: "user",
-              content: [
-                { type: "text", text: prompt },
-                { type: "image_url", image_url: { url: dataUrl } },
-              ],
-            },
-          ],
-          response_format: { type: "json_object" },
-          temperature: 0.1,
-          max_tokens: 1200,
-        }),
+        body: JSON.stringify(
+          buildDeepSeekChatPayload(this.modelName, {
+            messages: [
+              {
+                role: "user",
+                content: [
+                  { type: "text", text: prompt },
+                  { type: "image_url", image_url: { url: dataUrl } },
+                ],
+              },
+            ],
+            response_format: { type: "json_object" },
+            temperature: 0.1,
+            max_tokens: 1200,
+          })
+        ),
         signal: AbortSignal.timeout(20_000),
       });
     } catch (err) {

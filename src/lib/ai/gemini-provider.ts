@@ -1,5 +1,6 @@
 import type { Account, Category } from "@/domain/types";
 import { toLocalDate } from "@/domain/dates";
+import { readBoundedResponseText } from "./bounded-response";
 import { redactAiSecrets } from "./crypto";
 import {
   getModelCapabilities,
@@ -90,15 +91,11 @@ export class GeminiAiProvider implements AiExtractionProvider {
   }
 
   private async readBoundedText(res: Response): Promise<string> {
-    const contentLength = Number(res.headers.get("content-length") ?? 0);
-    if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES) {
-      throw new Error("Gemini response exceeded maximum allowed size");
-    }
-    const text = await res.text();
-    if (Buffer.byteLength(text, "utf8") > MAX_RESPONSE_BYTES) {
-      throw new Error("Gemini response exceeded maximum allowed size");
-    }
-    return text;
+    return readBoundedResponseText(
+      res,
+      MAX_RESPONSE_BYTES,
+      () => new Error("Gemini response exceeded maximum allowed size")
+    );
   }
 
   async testConnection(): Promise<AiConnectionTestResult> {

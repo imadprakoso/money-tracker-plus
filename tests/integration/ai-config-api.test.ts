@@ -361,6 +361,23 @@ describe("AI Config API, Security Headers, Cross-User Isolation & DeepSeek Hones
     expect(pdfRes.status).toBe(422);
     const pdfJson = await pdfRes.json();
     expect(pdfJson.code).toBe("receipt_pdf_unsupported");
+    expect(pdfJson.error).not.toMatch(/\bgif\b/i);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(await repo.listReceiptUploads(userA.id)).toHaveLength(0);
+    expect(await repo.listTransactions(userA.id)).toHaveLength(0);
+
+    // GIF upload is rejected honestly at the app boundary (zero fetch, zero persistence)
+    const gif89aBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0]);
+    const gifFd = new FormData();
+    gifFd.append("file", new File([gif89aBytes], "struk.gif", { type: "image/gif" }));
+    const gifRes = await uploadReceiptRoute(
+      new NextRequest("http://127.0.0.1:3100/api/receipts/upload", {
+        method: "POST",
+        body: gifFd,
+      })
+    );
+    expect(gifRes.status).toBe(400);
+    expect((await gifRes.json()).code).toBe("invalid_file_type");
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(await repo.listReceiptUploads(userA.id)).toHaveLength(0);
     expect(await repo.listTransactions(userA.id)).toHaveLength(0);
@@ -438,5 +455,131 @@ describe("AI Config API, Security Headers, Cross-User Isolation & DeepSeek Hones
     const auditBlob = JSON.stringify(audits);
     expect(auditBlob).not.toContain(secret);
     expect(auditBlob).not.toContain(pngB64);
+  });
+
+  it("does not mutate persisted config status when testing an unsaved same-provider model and rejects cross-provider blank-key test", async () => {
+    loginAs(userA);
+    const secret = "sk-deepseek-saved-model-3333";
+
+    const saveLegacy = await putAiConfigRoute(
+      jsonReq("http://127.0.0.1:3100/api/ai/config", "PUT", {
+        provider: "deepseek",
+        model: "deepseek-chat",
+        api_key: secret,
+      })
+    );
+    expect(saveLegacy.status).toBe(200);
+    const beforeRow = await getAiConfigStore().getForOwner(userA.id);
+    expect(beforeRow?.model).toBe("deepseek-chat");
+    expect(beforeRow?.status).toBe("verified");
+    const beforeAudits = await repo.listAuditLogs(userA.id, 50, {
+      entityType: "ai_provider_config",
+    });
+
+    // Test unsaved deepseek-flash using saved DeepSeek key (success) -> must NOT mutate saved row or audit
+    const testUnsavedOk = await testAiConfigRoute(
+      jsonReq("http://127.0.0.1:3100/api/ai/config/test", "POST", {
+        provider: "deepseek",
+        model: "deepseek-flash",
+      })
+    );
+    expect(testUnsavedOk.status).toBe(200);
+    const testUnsavedOkJson = await testUnsavedOk.json();
+    expect(testUnsavedOkJson.ok).toBe(true);
+    expect(testUnsavedOkJson.model).toBe("deepseek-flash");
+    expect(testUnsavedOkJson.capabilities).toEqual({
+      text: true,
+      receipt_vision: true,
+    });
+
+    const afterOkRow = await getAiConfigStore().getForOwner(userA.id);
+    expect(afterOkRow?.model).toBe("deepseek-chat");
+    expect(afterOkRow?.status).toBe("verified");
+    expect(afterOkRow?.last_tested_at).toBe(beforeRow?.last_tested_at);
+    expect(afterOkRow?.last_error_code).toBeNull();
+    const afterOkAudits = await repo.listAuditLogs(userA.id, 50, {
+      entityType: "ai_provider_config",
+    });
+    expect(afterOkAudits).toHaveLength(beforeAudits.length);
+
+    // Test unsaved deepseek-flash when provider returns 503 (disable stub momentarily) -> saved deepseek-chat MUST stay verified!
+    delete process.env.AI_CONFIG_TEST_MODE;
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("Service Unavailable", { status: 503 }));
+    const testUnsavedFail = await testAiConfigRoute(
+      jsonReq("http://127.0.0.1:3100/api/ai/config/test", "POST", {
+        provider: "deepseek",
+        model: "deepseek-flash",
+      })
+    );
+    expect(testUnsavedFail.status).toBe(200);
+    const failJson = await testUnsavedFail.json();
+    expect(failJson.ok).toBe(false);
+    expect(failJson.error_code).toBe("provider_unavailable");
+    fetchSpy.mockRestore();
+
+    const afterFailRow = await getAiConfigStore().getForOwner(userA.id);
+    expect(afterFailRow?.model).toBe("deepseek-chat");
+    expect(afterFailRow?.status).toBe("verified");
+    expect(afterFailRow?.last_error_code).toBeNull();
+    expect(afterFailRow?.last_tested_at).toBe(beforeRow?.last_tested_at);
+
+    // Exact saved model test DOES persist test status & audit log
+    const exactFailSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("Service Unavailable", { status: 503 }));
+    const exactFailRes = await testAiConfigRoute(
+      jsonReq("http://127.0.0.1:3100/api/ai/config/test", "POST", {
+        provider: "deepseek",
+        model: "deepseek-chat",
+      })
+    );
+    expect(exactFailRes.status).toBe(200);
+    exactFailSpy.mockRestore();
+    const afterExactRow = await getAiConfigStore().getForOwner(userA.id);
+    expect(afterExactRow?.status).toBe("invalid");
+    expect(afterExactRow?.last_error_code).toBe("provider_unavailable");
+
+    // Cross-provider blank-key test is rejected with api_key_required
+    process.env.AI_CONFIG_TEST_MODE = "stub";
+    const crossProviderRes = await testAiConfigRoute(
+      jsonReq("http://127.0.0.1:3100/api/ai/config/test", "POST", {
+        provider: "gemini",
+        model: "gemini-2.5-flash",
+      })
+    );
+    expect(crossProviderRes.status).toBe(400);
+    expect((await crossProviderRes.json()).error_code).toBe("api_key_required");
+  });
+
+  it("reports unknown/retired persisted model as configured but unavailable without silently rewriting it", async () => {
+    loginAs(userA);
+    await getAiConfigStore().upsertForOwner(userA.id, {
+      provider: "deepseek",
+      model: "deepseek-v4-flash-vision-exp",
+      encrypted_api_key: "dGVzdC1jaXBoZXJ0ZXh0",
+      key_iv: "dGVzdC1pdi0xMjM0",
+      key_auth_tag: "dGVzdC10YWctMTIzNDU2Nzg=",
+      key_version: 1,
+      key_hint: "••••9999",
+      status: "verified",
+      last_tested_at: "2026-12-20T00:00:00.000Z",
+      last_error_code: null,
+    });
+
+    const getRes = await getAiConfigRoute();
+    expect(getRes.status).toBe(200);
+    const json = await getRes.json();
+    expect(json.config.configured).toBe(true);
+    expect(json.config.available).toBe(false);
+    expect(json.config.model).toBe("deepseek-v4-flash-vision-exp");
+    expect(json.config.capabilities).toEqual({
+      text: false,
+      receipt_vision: false,
+    });
+
+    const rowAfter = await getAiConfigStore().getForOwner(userA.id);
+    expect(rowAfter?.model).toBe("deepseek-v4-flash-vision-exp");
   });
 });

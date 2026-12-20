@@ -20,6 +20,7 @@ import { Modal } from "@/components/ui/Modal";
 import {
   PUBLIC_AI_PROVIDERS,
   clonePublicProviderDefinition,
+  deriveAiConfigUiState,
   getModelCapabilities,
   type AiCapabilities,
   type AiProviderId,
@@ -50,7 +51,7 @@ const DEFAULT_PROVIDERS: ProviderOption[] = PUBLIC_AI_PROVIDERS.map(
 );
 
 export function AISettingsPanel() {
-  const { refreshSession, session, t } = useApp();
+  const { refreshSession, t } = useApp();
   const [open, setOpen] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
 
@@ -129,10 +130,10 @@ export function AISettingsPanel() {
     [activeProviderDef, selectedModel]
   );
 
-  const effectiveConfigured =
-    config?.source === "user_web" ||
-    config?.source === "deployment_default" ||
-    Boolean(session?.ai_configured);
+  const uiState = useMemo(
+    () => deriveAiConfigUiState(config, providers),
+    [config, providers]
+  );
 
   const isUserManaged = config?.source === "user_web";
   const sameSavedProvider =
@@ -142,32 +143,22 @@ export function AISettingsPanel() {
   const summarySubtitle = useMemo(() => {
     if (loading && !config) return t("Memuat…");
     if (config?.source === "user_web") {
-      const statusText =
-        config.status === "verified"
-          ? t("Terverifikasi")
-          : config.status === "invalid"
-            ? "Kunci perlu diperbarui"
-            : t("Terkonfigurasi");
-      return `${config.provider_label} · ${config.model} · ${statusText}`;
+      return `${config.provider_label} · ${config.model ?? "tidak dikenal"} · ${t(uiState.statusLabel)}`;
     }
     if (config?.source === "deployment_default") {
-      return `${config.provider_label} · ${config.model}`;
+      return uiState.isStaleModel
+        ? `${config.provider_label} · ${config.model ?? "tidak dikenal"} · ${t(uiState.statusLabel)}`
+        : `${config.provider_label} · ${config.model}`;
     }
     return t("Belum dikonfigurasi");
-  }, [config, loading, t]);
+  }, [config, loading, t, uiState.isStaleModel, uiState.statusLabel]);
 
   const summaryDescription = useMemo(() => {
     if (config?.source === "user_web" || config?.source === "deployment_default") {
-      if (!config.capabilities.receipt_vision) {
-        return `${config.provider_label} (${config.model}) aktif untuk pemrosesan teks saja. Pilih model dengan dukungan vision (seperti deepseek-flash atau Gemini) untuk membaca gambar struk.`;
-      }
-      if (config.provider === "deepseek") {
-        return `Penyedia ${config.provider_label} (${config.model}) aktif untuk teks dan gambar struk (PDF memerlukan Gemini). Setiap hasil AI selalu menjadi draf yang wajib ditinjau.`;
-      }
-      return `Penyedia ${config.provider_label} (${config.model}) aktif. Setiap hasil AI selalu menjadi draf yang wajib ditinjau sebelum diposting.`;
+      return uiState.summaryDescription;
     }
     return `${t("AI belum diaktifkan")}. Input manual, laporan, dan buku kas tetap berjalan normal.`;
-  }, [config, t]);
+  }, [config, t, uiState.summaryDescription]);
 
   const clearTransientSecrets = () => {
     setApiKeyInput("");
@@ -244,7 +235,12 @@ export function AISettingsPanel() {
           text: json.message || "Koneksi AI berhasil diverifikasi.",
         });
       }
-      if (!trimmedKey) {
+      const isTestingExactSavedConfig =
+        !trimmedKey &&
+        sameSavedProvider &&
+        !replacingKey &&
+        config?.model === selectedModel;
+      if (isTestingExactSavedConfig) {
         await Promise.all([loadConfig(), refreshSession()]);
       }
     } catch {
@@ -366,18 +362,14 @@ export function AISettingsPanel() {
                   </span>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                      config.status === "verified"
+                      uiState.modalBadgeTone === "income"
                         ? "bg-card text-income"
-                        : config.status === "invalid"
+                        : uiState.modalBadgeTone === "expense"
                           ? "bg-card text-expense"
                           : "bg-card text-secondary"
                     }`}
                   >
-                    {config.status === "verified"
-                      ? t("Terverifikasi")
-                      : config.status === "invalid"
-                        ? "Perlu uji ulang"
-                        : t("Terkonfigurasi")}
+                    {t(uiState.modalBadgeLabel)}
                   </span>
                 </div>
               )}
@@ -437,37 +429,55 @@ export function AISettingsPanel() {
             </div>
 
             <div className="flex flex-wrap gap-2 text-xs">
-              {selectedModelCapabilities.text && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-secondary">
-                  <CheckCircle2 size={14} className="text-income" aria-hidden="true" />
-                  <span>{t("Mendukung ekstraksi teks")}</span>
-                </span>
-              )}
-              {selectedModelCapabilities.receipt_vision ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-secondary">
-                  <CheckCircle2 size={14} className="text-income" aria-hidden="true" />
-                  <span>{t("Mendukung Vision Struk")}</span>
+              {savedModelMissingFromList || !selectedModelCapabilities.text ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-expense">
+                  <AlertCircle size={14} aria-hidden="true" />
+                  <span>Model tersimpan tidak lagi didukung</span>
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-[var(--warning)]">
-                  <AlertCircle size={14} aria-hidden="true" />
-                  <span>{t("Tidak mendukung Vision Struk")}</span>
-                </span>
+                <>
+                  {selectedModelCapabilities.text && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-secondary">
+                      <CheckCircle2 size={14} className="text-income" aria-hidden="true" />
+                      <span>{t("Mendukung ekstraksi teks")}</span>
+                    </span>
+                  )}
+                  {selectedModelCapabilities.receipt_vision ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-secondary">
+                      <CheckCircle2 size={14} className="text-income" aria-hidden="true" />
+                      <span>{t("Mendukung Vision Struk")}</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1 text-[var(--warning)]">
+                      <AlertCircle size={14} aria-hidden="true" />
+                      <span>{t("Tidak mendukung Vision Struk")}</span>
+                    </span>
+                  )}
+                </>
               )}
             </div>
 
-            {selectedModelCapabilities.receipt_vision &&
-              selectedProvider === "deepseek" && (
-                <p className="text-xs leading-5 text-secondary">
-                  DeepSeek Flash mendukung ekstraksi teks dan gambar struk (JPEG, PNG, WebP). Untuk struk PDF, gunakan Gemini.
-                </p>
-              )}
-
-            {!selectedModelCapabilities.receipt_vision && (
-              <p className="text-xs leading-5 text-secondary">
-                Model {selectedModel} hanya memproses teks dan tidak membaca gambar struk secara langsung. Pilih{" "}
-                <strong>deepseek-flash</strong> atau Gemini untuk Upload Struk.
+            {savedModelMissingFromList || !selectedModelCapabilities.text ? (
+              <p className="text-xs leading-5 text-expense">
+                Model tersimpan ({selectedModel}) tidak lagi tersedia. Pilih model yang didukung (seperti{" "}
+                <strong>deepseek-flash</strong> atau Gemini) lalu simpan konfigurasi.
               </p>
+            ) : (
+              <>
+                {selectedModelCapabilities.receipt_vision &&
+                  selectedProvider === "deepseek" && (
+                    <p className="text-xs leading-5 text-secondary">
+                      DeepSeek Flash mendukung ekstraksi teks dan gambar struk (JPEG, PNG, WebP). Untuk struk PDF, gunakan Gemini.
+                    </p>
+                  )}
+
+                {!selectedModelCapabilities.receipt_vision && (
+                  <p className="text-xs leading-5 text-secondary">
+                    Model {selectedModel} hanya memproses teks dan tidak membaca gambar struk secara langsung. Pilih{" "}
+                    <strong>deepseek-flash</strong> atau Gemini untuk Upload Struk.
+                  </p>
+                )}
+              </>
             )}
 
             {sameSavedProvider && !replacingKey ? (
@@ -546,7 +556,7 @@ export function AISettingsPanel() {
             <div className="grid grid-cols-2 gap-2 pt-1">
               <button
                 type="button"
-                disabled={testing || saving || deleting}
+                disabled={testing || saving || deleting || savedModelMissingFromList}
                 onClick={handleTestConnection}
                 className="quiet"
               >
@@ -554,7 +564,7 @@ export function AISettingsPanel() {
               </button>
               <button
                 type="submit"
-                disabled={saving || testing || deleting}
+                disabled={saving || testing || deleting || savedModelMissingFromList}
                 className="cta"
               >
                 {saving ? "Menyimpan..." : t("Simpan konfigurasi")}
@@ -576,7 +586,7 @@ export function AISettingsPanel() {
                 <span />
               )}
 
-              {effectiveConfigured && config?.capabilities.receipt_vision && (
+              {Boolean(config?.configured && uiState.canUseReceiptVision) && (
                 <Link
                   href="/add?tab=receipt"
                   onClick={closeDialog}
