@@ -144,6 +144,9 @@ describe("POST /api/shortcut/ingest DeepSeek Flash safety & draft-only invariant
     expect(receipts).toHaveLength(1);
     expect(txs).toHaveLength(1);
     expect(txs[0].status).toBe("draft");
+    expect(txs[0].merchant).toBe("Kopi Shortcut");
+    expect(txs[0].description).toBe("");
+    expect(txs[0].description).not.toMatch(/^Struk[: (]/i);
     expect(txs[0].receipt_id).toBe(receipts[0].id);
 
     // Retry with same idempotency key returns duplicate_retry without calling provider or duplicating
@@ -159,6 +162,54 @@ describe("POST /api/shortcut/ingest DeepSeek Flash safety & draft-only invariant
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(await repo.listReceiptUploads(userId)).toHaveLength(1);
     expect(await repo.listTransactions(userId)).toHaveLength(1);
+  });
+
+  it("preserves user-supplied Shortcut text alongside extracted merchant as draft", async () => {
+    await saveDeepSeekModel("deepseek-flash");
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  merchant: "Kopi Shortcut",
+                  occurred_date: "2026-12-20",
+                  occurred_time: "09:00",
+                  total_minor: 35000,
+                  tax_minor: 3468,
+                  service_charge_minor: 0,
+                  discount_minor: 0,
+                  payment_method_hint: "Bank Shortcut",
+                  currency: "IDR",
+                  receipt_number: null,
+                  suggested_category_name: null,
+                  line_items: [{ name: "Americano", quantity: 1, amount_minor: 31532 }],
+                  field_confidence: { merchant: 0.9, total_minor: 0.95 },
+                  unresolved_fields: ["receipt_number"],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200 }
+      )
+    );
+
+    const res = await shortcutIngestRoute(
+      receiptFormReq(rawToken, {
+        file: new File([PNG_BYTES], "kopi.png", { type: "image/png" }),
+        idempotencyKey: "sc-flash-text-1",
+        text: "Kopi pagi dengan tim",
+      })
+    );
+    expect(res.status).toBe(201);
+
+    const txs = await repo.listTransactions(userId);
+    expect(txs).toHaveLength(1);
+    expect(txs[0].status).toBe("draft");
+    expect(txs[0].merchant).toBe("Kopi Shortcut");
+    expect(txs[0].description).toBe("Kopi pagi dengan tim");
   });
 
   it("rejects deepseek-flash PDF and legacy deepseek-chat image before fetch with zero mutation", async () => {

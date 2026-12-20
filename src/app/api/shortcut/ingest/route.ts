@@ -416,7 +416,7 @@ export async function POST(req: NextRequest) {
       description:
         text ||
         (merchant
-          ? `Struk: ${merchant}`
+          ? ""
           : parsedType === "adjustment"
             ? "Apple Shortcut Adjustment"
             : "Apple Shortcut Draft"),

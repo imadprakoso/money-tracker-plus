@@ -88,6 +88,36 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
     await page.getByRole("button", { name: /Konfirmasi & Posting Struk/i }).click();
     await expect(page.getByText(/Struk dikonfirmasi & diposting/i)).toBeVisible();
 
+    const txListRes = await page.request.get("/api/transactions");
+    expect(txListRes.status()).toBe(200);
+    const { transactions: afterReceiptTxs } = (await txListRes.json()) as {
+      transactions: Array<{
+        merchant: string | null;
+        description: string;
+        status: string;
+        input_source: string;
+        amount_minor: number;
+      }>;
+    };
+    const confirmedReceipt = afterReceiptTxs.find(
+      (item) =>
+        item.input_source === "receipt" &&
+        item.amount_minor === 40_000 &&
+        item.status === "posted"
+    );
+    expect(confirmedReceipt).toBeDefined();
+    expect(confirmedReceipt!.merchant).toBe("Toko Kopi Tuku");
+    expect(confirmedReceipt!.description).toBe("");
+    expect(confirmedReceipt!.description).not.toMatch(/^Struk[: (]/i);
+
+    await page.goto("/transactions");
+    const tukuRow = page
+      .getByRole("button")
+      .filter({ hasText: "Toko Kopi Tuku" })
+      .first();
+    await expect(tukuRow).toBeVisible();
+    await expect(tukuRow).not.toContainText("Struk:");
+
     // 7. Apple Shortcut Personal Token creation + /api/shortcut/ingest + Idempotency retry
     await page.goto("/settings");
     await page.getByRole("button", { name: /Buat Token Baru/i }).click();
@@ -159,5 +189,285 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
     }
 
     expect(consoleErrors, `Browser console errors: ${consoleErrors.join("; ")}`).toEqual([]);
+  });
+
+  test("renders legacy receipt title without redundant Struk prefix while preserving manual notes and Upload Struk metadata", async ({
+    page,
+  }) => {
+    const email = `receipt-title-${Date.now()}@example.com`;
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    const patchRequests: string[] = [];
+    page.on("request", (req) => {
+      if (req.method() === "PATCH" && req.url().includes("/api/transactions/")) {
+        patchRequests.push(req.url());
+      }
+    });
+
+    await page.goto("/login");
+    await page.getByRole("button", { name: "Daftar", exact: true }).first().click();
+    await page.locator("#login-display-name").fill("Receipt Title QA");
+    await page.getByLabel(/Email/i).fill(email);
+    await page.locator("#login-password").fill("TitlePass123!");
+    await page.locator('button[type="submit"]').click();
+    await page.waitForURL("**/");
+
+    const accRes = await page.request.post("/api/accounts", {
+      data: {
+        name: "Bank Receipt QA",
+        type: "bank",
+        currency: "IDR",
+        opening_balance_minor: 500_000,
+      },
+    });
+    expect(accRes.status()).toBe(201);
+    const { account } = await accRes.json();
+
+    const catRes = await page.request.post("/api/categories", {
+      data: {
+        name: "Kopi QA",
+        kind: "expense",
+      },
+    });
+    expect(catRes.status()).toBe(201);
+    const { category } = await catRes.json();
+
+    const legacyRes = await page.request.post("/api/transactions", {
+      data: {
+        type: "expense",
+        status: "draft",
+        account_id: account.id,
+        category_id: category.id,
+        amount_minor: 45_000,
+        currency: "IDR",
+        local_date: "2026-12-20",
+        merchant: "KA Coffeeshop & Roastery",
+        description: "Struk: KA Coffeeshop & Roastery",
+        input_source: "receipt",
+      },
+    });
+    expect(legacyRes.status()).toBe(201);
+
+    const postedLegacyRes = await page.request.post("/api/transactions", {
+      data: {
+        type: "expense",
+        status: "posted",
+        account_id: account.id,
+        category_id: category.id,
+        amount_minor: 35_000,
+        currency: "IDR",
+        local_date: "2026-12-20",
+        merchant: "Kopi Posted Legacy",
+        description: "Struk: Kopi Posted Legacy",
+        input_source: "receipt",
+      },
+    });
+    expect(postedLegacyRes.status()).toBe(201);
+
+    const manualRes = await page.request.post("/api/transactions", {
+      data: {
+        type: "expense",
+        status: "posted",
+        account_id: account.id,
+        category_id: category.id,
+        amount_minor: 25_000,
+        currency: "IDR",
+        local_date: "2026-12-20",
+        description: "Struk: beli map kantor",
+        input_source: "manual",
+      },
+    });
+    expect(manualRes.status()).toBe(201);
+
+    await page.goto("/transactions");
+
+    const receiptRow = page
+      .getByRole("button")
+      .filter({ hasText: "KA Coffeeshop & Roastery" })
+      .first();
+    await expect(receiptRow).toBeVisible();
+    await expect(receiptRow).not.toContainText("Struk:");
+    await expect(receiptRow).toContainText("Upload Struk");
+    await expect(receiptRow).toContainText(/Draft|Draf/i);
+    await expect(receiptRow).toContainText("45.000");
+
+    const manualRow = page
+      .getByRole("button")
+      .filter({ hasText: "Struk: beli map kantor" })
+      .first();
+    await expect(manualRow).toBeVisible();
+    await expect(manualRow).toContainText("25.000");
+
+    // Open legacy receipt detail modal — verify clean title, metadata, and no mutation on open
+    await receiptRow.click();
+    const modal = page.locator("dialog[open]");
+    await expect(modal).toBeVisible();
+    await expect(modal).toContainText("KA Coffeeshop & Roastery");
+    await expect(modal).not.toContainText("Struk:");
+    await expect(modal).toContainText("Upload Struk");
+    await expect(modal).toContainText("45.000");
+    await expect(modal).toContainText("Bank Receipt QA");
+    await expect(modal).toContainText("Kopi QA");
+    await expect(modal).toContainText("20 Des 2026");
+
+    // Open edit mode — legacy boilerplate note should present as empty string
+    await modal.getByRole("button", { name: /^Edit$/i }).click();
+    const noteInput = modal.getByLabel(/Catatan/i);
+    await expect(noteInput).toHaveValue("");
+    expect(patchRequests).toEqual([]);
+
+    // Cross-surface checks (Slice C): Dashboard Draft Review strip & Recent Transactions
+    await page.goto("/");
+    const draftStrip = page.locator("section", { hasText: /KA Coffeeshop & Roastery/i }).first();
+    await expect(draftStrip).toBeVisible();
+    await expect(draftStrip).not.toContainText("Struk: KA Coffeeshop");
+
+    const recentRow = page
+      .getByRole("button")
+      .filter({ hasText: "Kopi Posted Legacy" })
+      .first();
+    await expect(recentRow).toBeVisible();
+    await expect(recentRow).not.toContainText("Struk:");
+
+    const dashManualRow = page
+      .getByRole("button")
+      .filter({ hasText: "Struk: beli map kantor" })
+      .first();
+    await expect(dashManualRow).toBeVisible();
+
+    // Reports transaction list
+    await page.goto("/reports");
+    const reportLegacyRow = page
+      .getByRole("button")
+      .filter({ hasText: "Kopi Posted Legacy" })
+      .first();
+    await expect(reportLegacyRow).toBeVisible();
+    await expect(reportLegacyRow).not.toContainText("Struk:");
+
+    const reportManualRow = page
+      .getByRole("button")
+      .filter({ hasText: "Struk: beli map kantor" })
+      .first();
+    await expect(reportManualRow).toBeVisible();
+  });
+
+  test("persists clean receipt titles for confirmation fallback POST and manual receipt fallback", async ({
+    page,
+  }) => {
+    const email = `receipt-fallback-${Date.now()}@example.com`;
+    await page.goto("/login");
+    await page.getByRole("button", { name: "Daftar", exact: true }).first().click();
+    await page.locator("#login-display-name").fill("Fallback QA");
+    await page.getByLabel(/Email/i).fill(email);
+    await page.locator("#login-password").fill("FallbackPass123!");
+    await page.locator('button[type="submit"]').click();
+    await page.waitForURL("**/");
+
+    const accRes = await page.request.post("/api/accounts", {
+      data: {
+        name: "Bank Fallback QA",
+        type: "bank",
+        currency: "IDR",
+        opening_balance_minor: 500_000,
+      },
+    });
+    expect(accRes.status()).toBe(201);
+
+    // B1: confirmReceiptDraft() fallback POST when draftTxId === null (blur filename -> total_minor null)
+    await page.goto("/add?tab=receipt");
+    const png1x1 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x01]);
+    await page.locator("#receipt-file").setInputFiles({
+      name: "blur-fallback.png",
+      mimeType: "image/png",
+      buffer: png1x1,
+    });
+    await page.getByRole("button", { name: /Ekstrak ke Draft/i }).click();
+    await expect(page.getByText("Review Hasil Ekstraksi Struk")).toBeVisible();
+    await page.getByLabel(/Merchant/i).fill("  Kedai Fallback Post  ");
+    await page.getByLabel(/Total/i).fill("55000");
+    await page.getByRole("button", { name: /Konfirmasi & Posting Struk/i }).click();
+    await expect(page.getByText(/Struk dikonfirmasi & diposting/i)).toBeVisible();
+
+    const b1Res = await page.request.get("/api/transactions");
+    const b1Json = (await b1Res.json()) as {
+      transactions: Array<{
+        merchant: string | null;
+        description: string;
+        status: string;
+        input_source: string;
+        amount_minor: number;
+      }>;
+    };
+    const b1Tx = b1Json.transactions.find((t) => t.amount_minor === 55_000);
+    expect(b1Tx).toBeDefined();
+    expect(b1Tx!.input_source).toBe("receipt");
+    expect(b1Tx!.status).toBe("posted");
+    expect(b1Tx!.merchant).toBe("Kedai Fallback Post");
+    expect(b1Tx!.description).toBe("");
+    expect(b1Tx!.description).not.toMatch(/^Struk[: (]/i);
+
+    // B2: submitManualReceiptFallback() with merchant AND without merchant
+    await page.route("**/api/ai/config", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          config: {
+            configured: false,
+            available: false,
+            source: "none",
+            provider: "disabled",
+            provider_label: "Belum dikonfigurasi",
+            model: null,
+            key_hint: null,
+            status: "unconfigured",
+            capabilities: { text: false, receipt_vision: false },
+            last_tested_at: null,
+            last_error_code: null,
+            encryption_ready: true,
+          },
+          providers: [],
+        }),
+      });
+    });
+
+    await page.goto("/add?tab=receipt");
+    await expect(page.getByText(/OCR \/ AI belum tersedia/i)).toBeVisible();
+
+    await page.getByLabel(/Merchant/i).fill("  Kedai Manual Struk  ");
+    await page.getByLabel(/Nominal/i).fill("33000");
+    await page.getByRole("button", { name: "Simpan Transaksi" }).click();
+    await expect(page.getByText(/berhasil diposting/i)).toBeVisible();
+
+    await page.getByLabel(/Merchant/i).fill("");
+    await page.getByLabel(/Nominal/i).fill("22000");
+    await page.getByRole("button", { name: "Simpan Transaksi" }).click();
+    await expect(page.getByText(/22\.000/i)).toBeVisible();
+
+    await page.unroute("**/api/ai/config");
+
+    const b2Res = await page.request.get("/api/transactions");
+    const b2Json = (await b2Res.json()) as {
+      transactions: Array<{
+        merchant: string | null;
+        description: string;
+        status: string;
+        input_source: string;
+        amount_minor: number;
+      }>;
+    };
+    const b2WithMerchant = b2Json.transactions.find((t) => t.amount_minor === 33_000);
+    expect(b2WithMerchant).toBeDefined();
+    expect(b2WithMerchant!.input_source).toBe("manual");
+    expect(b2WithMerchant!.merchant).toBe("Kedai Manual Struk");
+    expect(b2WithMerchant!.description).toBe("");
+    expect(b2WithMerchant!.description).not.toMatch(/^Struk[: (]/i);
+
+    const b2NoMerchant = b2Json.transactions.find((t) => t.amount_minor === 22_000);
+    expect(b2NoMerchant).toBeDefined();
+    expect(b2NoMerchant!.input_source).toBe("manual");
+    expect(b2NoMerchant!.merchant).toBeNull();
+    expect(b2NoMerchant!.description).toBe("Transaksi dari struk");
+    expect(b2NoMerchant!.description).not.toMatch(/^Struk[: (]/i);
   });
 });

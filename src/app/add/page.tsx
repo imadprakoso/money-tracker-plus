@@ -342,6 +342,7 @@ export default function AddTransactionPage() {
     }
     setSubmitting(true);
     try {
+      const normalizedMerchant = receiptMerchant.trim();
       let res: Response;
       if (receiptResult.draftTxId) {
         res = await fetch(`/api/transactions/${receiptResult.draftTxId}`, {
@@ -353,10 +354,7 @@ export default function AddTransactionPage() {
             category_id: receiptCategoryId || null,
             amount_minor: amt,
             local_date: receiptDate,
-            merchant: receiptMerchant || null,
-            description: receiptMerchant
-              ? `Struk: ${receiptMerchant}`
-              : "Struk Terkonfirmasi",
+            merchant: normalizedMerchant || null,
           }),
         });
       } else {
@@ -371,10 +369,8 @@ export default function AddTransactionPage() {
             amount_minor: amt,
             currency: recCurr,
             local_date: receiptDate,
-            merchant: receiptMerchant || null,
-            description: receiptMerchant
-              ? `Struk: ${receiptMerchant}`
-              : "Struk Terkonfirmasi",
+            merchant: normalizedMerchant || null,
+            description: normalizedMerchant ? "" : "Transaksi dari struk",
             input_source: "receipt",
             receipt_id: receiptResult.receiptId,
           }),
@@ -407,6 +403,7 @@ export default function AddTransactionPage() {
     }
     setSubmitting(true);
     try {
+      const normalizedMerchant = receiptMerchant.trim();
       const res = await fetch("/api/transactions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -418,10 +415,8 @@ export default function AddTransactionPage() {
           amount_minor: amt,
           currency: recCurr,
           local_date: receiptDate,
-          merchant: receiptMerchant.trim() || null,
-          description: receiptMerchant.trim()
-            ? `Struk: ${receiptMerchant.trim()}`
-            : "Transaksi dari struk",
+          merchant: normalizedMerchant || null,
+          description: normalizedMerchant ? "" : "Transaksi dari struk",
           notes: receiptHint.trim(),
           input_source: "manual",
         }),

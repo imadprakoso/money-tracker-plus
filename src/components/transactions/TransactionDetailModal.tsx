@@ -5,6 +5,10 @@ import { ArrowLeftRight, FileClock, RotateCcw } from "lucide-react";
 import type { Account, Category, Transaction } from "@/domain/types";
 import { useApp } from "@/components/Providers";
 import { Modal } from "@/components/ui/Modal";
+import {
+  getTransactionDisplayTitle,
+  getTransactionEditableDescription,
+} from "@/components/transactions/transaction-display";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { Tile } from "@/components/ui/Tile";
@@ -48,7 +52,9 @@ export function TransactionDetailModal({
   const [editDate, setEditDate] = useState(tx.local_date);
   const [editAccountId, setEditAccountId] = useState(tx.account_id);
   const [editCategoryId, setEditCategoryId] = useState(tx.category_id ?? "");
-  const [editDesc, setEditDesc] = useState(tx.description);
+  const [editDesc, setEditDesc] = useState(() =>
+    getTransactionEditableDescription(tx)
+  );
 
   const [voidReason, setVoidReason] = useState("");
 
@@ -394,11 +400,10 @@ export function TransactionDetailModal({
               }
             />
             <p className="break-words text-center font-medium">
-              {tx.description ||
-                tx.merchant ||
-                cat?.name ||
-                tx.category_name_snapshot ||
-                tx.type}
+              {getTransactionDisplayTitle(tx, {
+                categoryName: cat?.name,
+                fallback: tx.type,
+              })}
             </p>
             {(isDraft || isVoided || isReversal || isTransfer) && (
               <div className="flex flex-wrap justify-center gap-2">
