@@ -20,6 +20,7 @@ import {
   getBudgetProgressPresentation,
   resolveBudgetVisual,
 } from "@/components/budgets/budget-visuals";
+import { getTransactionDisplayTitle } from "@/components/transactions/transaction-display";
 
 function ProgressBar({
   ratio,
@@ -101,7 +102,9 @@ export function DraftReviewStrip({
           >
             <div className="min-w-0 flex-1">
               <p className="truncate font-medium">
-                {tx.description || tx.merchant || "Draft Transaksi"}
+                {getTransactionDisplayTitle(tx, {
+                  fallback: "Draft Transaksi",
+                })}
               </p>
               <p className="text-xs text-secondary tabular-nums">
                 {formatDateShort(tx.local_date, language)} · {tx.input_source} ·{" "}

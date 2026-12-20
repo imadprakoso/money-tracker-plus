@@ -33,6 +33,7 @@ import { PrivateMoney, VisibilityButton } from "@/components/ui/VisibilityButton
 import { FeedbackPanel } from "@/components/ui/Feedback";
 import { formatDateShort, formatDecimal } from "@/components/ui/formatters";
 import { TransactionDetailModal } from "@/components/transactions/TransactionDetailModal";
+import { getTransactionDisplayTitle } from "@/components/transactions/transaction-display";
 import { ReportKpiCard } from "@/components/reports/ReportKpiCard";
 import {
   CashFlowTrendChart,
@@ -1151,7 +1152,10 @@ export default function ReportsPage() {
                               isVoided ? "line-through text-secondary" : ""
                             }`}
                           >
-                            {tx.description || tx.merchant || t(catName) || tx.type}
+                            {getTransactionDisplayTitle(tx, {
+                              categoryName: t(catName),
+                              fallback: tx.type,
+                            })}
                           </span>
                           <span className="block break-words text-xs leading-5 text-secondary">
                             {formatDateShort(tx.local_date, language)} ·{" "}

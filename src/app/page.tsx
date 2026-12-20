@@ -22,6 +22,7 @@ import {
   PlansPanel,
 } from "@/components/dashboard/DashboardInsights";
 import { TransactionDetailModal } from "@/components/transactions/TransactionDetailModal";
+import { getTransactionDisplayTitle } from "@/components/transactions/transaction-display";
 
 interface DashboardResponse {
   summary: MonthlyReportSummary;
@@ -357,11 +358,10 @@ export default function DashboardPage() {
                         />
                         <div className="min-w-0 flex-1">
                           <p className="truncate font-medium group-hover:text-primary">
-                            {tx.description ||
-                              tx.merchant ||
-                              cat?.name ||
-                              tx.category_name_snapshot ||
-                              tx.type}
+                            {getTransactionDisplayTitle(tx, {
+                              categoryName: cat?.name,
+                              fallback: tx.type,
+                            })}
                           </p>
                           <p className="mt-0.5 truncate whitespace-nowrap text-sm text-secondary">
                             {formatDateShort(tx.local_date, language)}
