@@ -30,6 +30,7 @@ import {
   validateSavingsGoalTransition,
 } from "@/domain/ledger";
 import { assertIntegerMinor } from "@/domain/money";
+import { normalizeTransactionProvenance } from "@/domain/provenance";
 import { ConfigurationError, isDemoAuthEnabled, isProduction } from "@/lib/config";
 import {
   DEFAULT_TARGET_COLOR,
@@ -923,6 +924,26 @@ export class LocalLedgerRepository implements LedgerRepository {
     );
   }
 
+  async findTransactionByProvenance(
+    ownerId: string,
+    sourceSystem: string,
+    sourceExternalId: string
+  ): Promise<Transaction | null> {
+    const sys = sourceSystem.trim();
+    const ext = sourceExternalId.trim();
+    if (!sys || !ext) return null;
+    const store = this.readStore();
+    return (
+      store.transactions.find(
+        (t) =>
+          t.owner_id === ownerId &&
+          t.source_system === sys &&
+          t.source_external_id === ext &&
+          !t.deleted_at
+      ) ?? null
+    );
+  }
+
   async createTransaction(
     ownerId: string,
     input: CreateTransactionInput,
@@ -930,6 +951,30 @@ export class LocalLedgerRepository implements LedgerRepository {
   ): Promise<{ transaction: Transaction; deduplicated: boolean }> {
     return this.withLock(() => {
       const store = this.readStore();
+      const provenance = normalizeTransactionProvenance(input);
+
+      if (provenance.source_system && provenance.source_external_id) {
+        const existingByProvenance = store.transactions.find(
+          (t) =>
+            t.owner_id === ownerId &&
+            t.source_system === provenance.source_system &&
+            t.source_external_id === provenance.source_external_id &&
+            !t.deleted_at
+        );
+        if (existingByProvenance) {
+          if (
+            provenance.source_checksum &&
+            existingByProvenance.source_checksum &&
+            existingByProvenance.source_checksum !== provenance.source_checksum
+          ) {
+            throw new ConflictError(
+              "Transaksi impor untuk sumber ini sudah ada dengan checksum berbeda.",
+              "provenance_checksum_mismatch"
+            );
+          }
+          return { transaction: existingByProvenance, deduplicated: true };
+        }
+      }
 
       if (input.idempotency_key) {
         const existing = store.transactions.find(
@@ -1045,6 +1090,10 @@ export class LocalLedgerRepository implements LedgerRepository {
         receipt_id: input.receipt_id ?? null,
         external_id: input.external_id ?? null,
         idempotency_key: input.idempotency_key ?? null,
+        source_system: provenance.source_system,
+        source_external_id: provenance.source_external_id,
+        migration_batch_id: provenance.migration_batch_id,
+        source_checksum: provenance.source_checksum,
         tags: input.tags ?? [],
         splits,
         deleted_at: null,
@@ -1298,6 +1347,10 @@ export class LocalLedgerRepository implements LedgerRepository {
         reverses_transaction_id: prev.id,
         idempotency_key: null,
         external_id: null,
+        source_system: null,
+        source_external_id: null,
+        migration_batch_id: null,
+        source_checksum: null,
         deleted_at: null,
         splits: prev.splits.map((s) => ({
           ...s,
