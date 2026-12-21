@@ -400,4 +400,58 @@ test.describe("Mobile Navbar Action Sheet, Simplified History Filters & Category
       page.locator(`[data-category-id="${createdCatId}"] [data-color]`)
     ).toHaveAttribute("data-color", "azure");
   });
+
+  test("mobile Upload Struk file input allows camera or gallery selection without forced capture", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await loginDemo(page);
+
+    const sessionRes = await page.request.get("/api/auth/session");
+    expect(sessionRes.status()).toBe(200);
+    const sessionJson = (await sessionRes.json()) as { ai_provider?: string };
+
+    const mobileNav = page.getByRole("navigation", { name: "Navigasi ponsel" });
+    await mobileNav.getByRole("button", { name: "Catat" }).click();
+    await page
+      .locator("#mobile-catat-sheet[open]")
+      .getByRole("button", { name: /Struk/i })
+      .click();
+    await page.waitForURL("**/add?tab=receipt");
+    await expect(page.getByRole("button", { name: "Upload Struk" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+
+    const receiptInput = page.locator("#receipt-file");
+    await expect(receiptInput).toBeVisible();
+    await expect(receiptInput).toHaveAttribute("type", "file");
+    expect(await receiptInput.getAttribute("capture")).toBeNull();
+
+    const accept = (await receiptInput.getAttribute("accept")) ?? "";
+    expect(accept).toContain("image/jpeg");
+    expect(accept).toContain("image/png");
+    expect(accept).toContain("image/webp");
+    if (sessionJson.ai_provider === "deepseek") {
+      expect(accept).not.toContain("application/pdf");
+    } else {
+      expect(accept).toContain("application/pdf");
+    }
+
+    await receiptInput.setInputFiles({
+      name: "gallery-receipt.jpg",
+      mimeType: "image/jpeg",
+      buffer: Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+    });
+
+    const selected = await receiptInput.evaluate((el) => {
+      const input = el as HTMLInputElement;
+      return {
+        count: input.files?.length ?? 0,
+        name: input.files?.[0]?.name ?? "",
+      };
+    });
+    expect(selected).toEqual({ count: 1, name: "gallery-receipt.jpg" });
+    await expect(page.locator('form button[type="submit"]')).toBeEnabled();
+  });
 });
