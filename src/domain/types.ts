@@ -111,6 +111,10 @@ export interface Transaction {
   receipt_id: string | null;
   external_id: string | null;
   idempotency_key: string | null;
+  source_system?: string | null;
+  source_external_id?: string | null;
+  migration_batch_id?: string | null;
+  source_checksum?: string | null;
   tags: string[];
   splits: TransactionSplit[];
   deleted_at: string | null;

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
 import { detectPossibleDuplicate, filterTransactions } from "@/domain/ledger";
+import { hasProvenanceFields } from "@/domain/provenance";
 import { toLocalDate } from "@/domain/dates";
 
 const SplitSchema = z.object({
@@ -77,7 +78,18 @@ export async function POST(req: NextRequest) {
   const auth = await requireSessionUser();
   if ("response" in auth) return auth.response;
 
-  const parsed = CreateTransactionSchema.safeParse(await req.json().catch(() => null));
+  const rawBody = await req.json().catch(() => null);
+  // Import provenance fields (source_system, source_external_id, migration_batch_id,
+  // source_checksum) are server-only metadata written by separately reviewed migration
+  // workers. The public POST /api/transactions endpoint is not the migration entry point.
+  if (hasProvenanceFields(rawBody)) {
+    return NextResponse.json(
+      { error: "Metadata provenance impor hanya dapat ditulis melalui jalur migrasi server." },
+      { status: 400 }
+    );
+  }
+
+  const parsed = CreateTransactionSchema.safeParse(rawBody);
   if (!parsed.success) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }

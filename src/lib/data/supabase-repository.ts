@@ -18,7 +18,13 @@ import type {
   Transaction,
 } from "@/domain/types";
 import { localDateToJakartaNoonIso } from "@/domain/dates";
-import { assertValidUuid, ConflictError, NotFoundError, ValidationError } from "@/domain/errors";
+import {
+  assertValidUuid,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from "@/domain/errors";
 import {
   assertCanDeleteSavingsGoal,
   assertCanDeleteTransaction,
@@ -28,6 +34,7 @@ import {
   validateSavingsGoalTransition,
 } from "@/domain/ledger";
 import { assertIntegerMinor } from "@/domain/money";
+import { normalizeTransactionProvenance } from "@/domain/provenance";
 import { MAX_SIGNED_URL_TTL_SECONDS } from "@/lib/security";
 import {
   DEFAULT_TARGET_COLOR,
@@ -506,6 +513,10 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       void_reason: (row.void_reason as string | null | undefined) ?? null,
       reversal_transaction_id: (row.reversal_transaction_id as string | null | undefined) ?? null,
       reverses_transaction_id: (row.reverses_transaction_id as string | null | undefined) ?? null,
+      source_system: (row.source_system as string | null | undefined) ?? null,
+      source_external_id: (row.source_external_id as string | null | undefined) ?? null,
+      migration_batch_id: (row.migration_batch_id as string | null | undefined) ?? null,
+      source_checksum: (row.source_checksum as string | null | undefined) ?? null,
       tags: Array.isArray(row.tags) ? (row.tags as string[]) : [],
       splits: rawSplits.map((s) => ({
         ...(s as Record<string, unknown>),
@@ -563,11 +574,31 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     return data ? this.mapTx(data) : null;
   }
 
+  async findTransactionByProvenance(
+    ownerId: string,
+    sourceSystem: string,
+    sourceExternalId: string
+  ): Promise<Transaction | null> {
+    const sys = sourceSystem.trim();
+    const ext = sourceExternalId.trim();
+    if (!sys || !ext) return null;
+    const { data } = await this.client
+      .from("transactions")
+      .select("*, splits:transaction_splits(*)")
+      .eq("owner_id", ownerId)
+      .eq("source_system", sys)
+      .eq("source_external_id", ext)
+      .is("deleted_at", null)
+      .maybeSingle();
+    return data ? this.mapTx(data) : null;
+  }
+
   async createTransaction(
     ownerId: string,
     input: CreateTransactionInput
   ): Promise<{ transaction: Transaction; deduplicated: boolean }> {
     const amountMinor = assertIntegerMinor(input.amount_minor, "amount_minor");
+    const provenance = normalizeTransactionProvenance(input);
     if (
       input.type === "adjustment" &&
       !(input.description || "").trim() &&
@@ -601,6 +632,10 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       receipt_id: input.receipt_id ?? null,
       external_id: input.external_id ?? null,
       idempotency_key: input.idempotency_key ?? null,
+      source_system: provenance.source_system,
+      source_external_id: provenance.source_external_id,
+      migration_batch_id: provenance.migration_batch_id,
+      source_checksum: provenance.source_checksum,
     };
 
     const { data: rpcRes, error } = await this.client.rpc("create_transaction_atomic", {
@@ -609,6 +644,26 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     });
 
     if (error) {
+      if (error.message.includes("PROVENANCE_WRITE_FORBIDDEN")) {
+        throw new ForbiddenError(
+          "Metadata provenance impor hanya dapat ditulis melalui jalur migrasi server.",
+          "provenance_write_forbidden"
+        );
+      }
+      if (error.message.includes("PROVENANCE_CHECKSUM_MISMATCH")) {
+        throw new ConflictError(
+          "Transaksi impor untuk sumber ini sudah ada dengan checksum berbeda.",
+          "provenance_checksum_mismatch"
+        );
+      }
+      if (
+        error.message.includes("PROVENANCE_PAIR_REQUIRED") ||
+        error.message.includes("PROVENANCE_REQUIRED") ||
+        error.message.includes("PROVENANCE_CHECKSUM_REQUIRED") ||
+        error.message.includes("PROVENANCE_CHECKSUM_INVALID")
+      ) {
+        throw new ValidationError(error.message, "provenance_invalid");
+      }
       throw new Error(error.message);
     }
 
