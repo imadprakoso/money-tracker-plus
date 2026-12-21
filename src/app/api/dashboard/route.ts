@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
+import { noStoreJson } from "@/lib/http";
 import { computeMonthlyReport, filterTransactions } from "@/domain/ledger";
 import { getCurrentJakartaMonthKey } from "@/domain/dates";
 
@@ -46,10 +47,12 @@ export async function GET(req: NextRequest) {
     status: "posted",
   }).slice(0, 12);
 
-  return NextResponse.json({
+  return noStoreJson({
     summary,
     drafts,
     recent_posted: recentPosted,
     categories,
+    accounts,
+    transactions,
   });
 }

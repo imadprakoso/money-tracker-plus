@@ -9,10 +9,8 @@ import { InlineFeedback } from "@/components/ui/Feedback";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { refreshSession, t } = useApp();
+  const { session, sessionLoading, refreshSession, t } = useApp();
   const [tab, setTab] = useState<"login" | "register">("login");
-  const [mode, setMode] = useState<"local" | "supabase">("supabase");
-  const [allowDemoLogin, setAllowDemoLogin] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -21,20 +19,15 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const mode = session?.mode ?? "supabase";
+  const allowDemoLogin = Boolean(session?.allow_demo_login);
+  const effectiveError = error ?? (!sessionLoading ? session?.error ?? null : null);
+
   useEffect(() => {
-    fetch("/api/auth/session", { cache: "no-store" })
-      .then(async (r) => ({ ok: r.ok, data: await r.json() }))
-      .then(({ ok, data }) => {
-        if (!ok && data.error) {
-          setError(data.error);
-          return;
-        }
-        if (data.mode) setMode(data.mode);
-        setAllowDemoLogin(Boolean(data.allow_demo_login));
-        if (data.authenticated) router.replace("/");
-      })
-      .catch(() => {});
-  }, [router]);
+    if (!sessionLoading && session?.authenticated) {
+      router.replace("/");
+    }
+  }, [router, session, sessionLoading]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -64,7 +57,7 @@ export default function LoginPage() {
         setLoading(false);
         return;
       }
-      await refreshSession();
+      void refreshSession();
       router.replace("/");
     } catch {
       setError("Koneksi gagal. Coba lagi.");
@@ -127,7 +120,7 @@ export default function LoginPage() {
             </button>
           </div>
 
-          {error && <InlineFeedback kind="error">{error}</InlineFeedback>}
+          {effectiveError && <InlineFeedback kind="error">{effectiveError}</InlineFeedback>}
           {notice && <InlineFeedback kind="success">{notice}</InlineFeedback>}
 
           <form onSubmit={submit} className="space-y-4">

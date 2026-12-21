@@ -44,7 +44,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { session, sessionLoading, t } = useApp();
 
   useEffect(() => {
-    if (!sessionLoading && session && !session.authenticated && pathname !== "/login") {
+    if (!sessionLoading && !session?.authenticated && pathname !== "/login") {
       router.replace("/login");
     }
   }, [pathname, router, session, sessionLoading]);
@@ -53,7 +53,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     return <>{children}</>;
   }
 
-  const ready = !sessionLoading && Boolean(session?.authenticated);
+  const shouldRenderChildren = sessionLoading || Boolean(session?.authenticated);
 
   return (
     <>
@@ -83,7 +83,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </header>
       <main id="main-content" tabIndex={-1} className="lg:ml-60">
         <div className="mx-auto max-w-[1340px] px-4 pb-[calc(94px+env(safe-area-inset-bottom))] pt-6 sm:px-8 lg:pb-10 lg:pt-8 xl:px-12 2xl:px-16">
-          {ready ? (
+          {shouldRenderChildren ? (
             <Suspense fallback={<PageSkeleton />}>
               <div key={pathname} className="page-enter">
                 {children}
