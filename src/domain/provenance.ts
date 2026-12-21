@@ -1,5 +1,12 @@
 import { ValidationError } from "@/domain/errors";
 
+export const PROVENANCE_FIELD_NAMES = [
+  "source_system",
+  "source_external_id",
+  "migration_batch_id",
+  "source_checksum",
+] as const;
+
 export interface TransactionProvenance {
   source_system?: string | null;
   source_external_id?: string | null;
@@ -15,6 +22,18 @@ export interface NormalizedTransactionProvenance {
 }
 
 const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/;
+
+/**
+ * Returns true if a raw request payload attempts to supply any server-only
+ * import provenance field (regardless of value).
+ */
+export function hasProvenanceFields(obj: unknown): boolean {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
+  const record = obj as Record<string, unknown>;
+  return PROVENANCE_FIELD_NAMES.some((key) =>
+    Object.prototype.hasOwnProperty.call(record, key)
+  );
+}
 
 function normalizeOptionalText(val: string | null | undefined): string | null {
   if (val === undefined || val === null) return null;
@@ -45,6 +64,17 @@ export function normalizeTransactionProvenance(
     throw new ValidationError(
       "migration_batch_id dan source_checksum memerlukan source_system dan source_external_id.",
       "provenance_required"
+    );
+  }
+
+  if (
+    source_system !== null &&
+    source_external_id !== null &&
+    source_checksum === null
+  ) {
+    throw new ValidationError(
+      "source_checksum wajib diisi ketika source_system dan source_external_id disertakan.",
+      "provenance_checksum_required"
     );
   }
 

@@ -962,11 +962,8 @@ export class LocalLedgerRepository implements LedgerRepository {
             !t.deleted_at
         );
         if (existingByProvenance) {
-          if (
-            provenance.source_checksum &&
-            existingByProvenance.source_checksum &&
-            existingByProvenance.source_checksum !== provenance.source_checksum
-          ) {
+          const existingChecksum = existingByProvenance.source_checksum ?? null;
+          if (existingChecksum !== provenance.source_checksum) {
             throw new ConflictError(
               "Transaksi impor untuk sumber ini sudah ada dengan checksum berbeda.",
               "provenance_checksum_mismatch"

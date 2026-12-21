@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { assertValidUuid, NotFoundError } from "@/domain/errors";
+import { hasProvenanceFields } from "@/domain/provenance";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
 import { toErrorResponse } from "@/lib/http";
@@ -53,7 +54,16 @@ export async function PATCH(
   try {
     const { id } = await context.params;
     const validId = assertValidUuid(id, "transaction_id");
-    const parsed = PatchTransactionSchema.safeParse(await req.json().catch(() => null));
+    const rawBody = await req.json().catch(() => null);
+    // Import provenance metadata is server-only and cannot be mutated via the public API.
+    if (hasProvenanceFields(rawBody)) {
+      return NextResponse.json(
+        { error: "Metadata provenance impor hanya dapat ditulis melalui jalur migrasi server." },
+        { status: 400 }
+      );
+    }
+
+    const parsed = PatchTransactionSchema.safeParse(rawBody);
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
     }

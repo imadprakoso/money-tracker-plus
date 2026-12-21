@@ -2,11 +2,37 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const cookieJar = new Map<string, string>();
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get(name: string) {
+      const value = cookieJar.get(name);
+      return value !== undefined ? { name, value } : undefined;
+    },
+    getAll() {
+      return Array.from(cookieJar.entries()).map(([name, value]) => ({ name, value }));
+    },
+    set(name: string, value: string) {
+      cookieJar.set(name, value);
+    },
+    delete(name: string) {
+      cookieJar.delete(name);
+    },
+  }),
+}));
+
+import { POST as createTxRoute } from "@/app/api/transactions/route";
+import { PATCH as patchTxRoute } from "@/app/api/transactions/[id]/route";
 import { ConflictError, ValidationError } from "@/domain/errors";
 import { computeAccountBalance } from "@/domain/ledger";
+import { LOCAL_SESSION_COOKIE } from "@/lib/auth";
+import { resetLocalRepositoryCacheForTest } from "@/lib/data";
 import { LocalLedgerRepository } from "@/lib/data/local-repository";
 import { SupabaseLedgerRepository } from "@/lib/data/supabase-repository";
+import { signSessionToken } from "@/lib/security";
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mtp-provenance-"));
 
@@ -15,14 +41,14 @@ afterAll(() => {
 });
 
 function createRepo(name: string) {
-  return new LocalLedgerRepository(path.join(tmpRoot, `${name}.json`));
+  return new LocalLedgerRepository(path.join(tmpRoot, name));
 }
 
 const CHECKSUM_A = "a".repeat(64);
 const CHECKSUM_B = "b".repeat(64);
 
 describe("transaction import provenance and idempotency (LocalLedgerRepository)", () => {
-  it("allows multiple normal non-imported writes with null provenance", async () => {
+  it("1. allows multiple normal non-imported writes with null provenance", async () => {
     const repo = createRepo("normal-writes");
     const user = await repo.registerUser!("normal@example.com", "Pass1234!", "Normal");
     const acc = await repo.createAccount(user.id, {
@@ -61,7 +87,76 @@ describe("transaction import provenance and idempotency (LocalLedgerRepository)"
     expect(computeAccountBalance(acc, txs)).toBe(450_000);
   });
 
-  it("deduplicates repeat imports for the same owner, source_system, and source_external_id without mutating balances", async () => {
+  it("2-4. rejects source pair without checksum, checksum without source pair, and partial source pair", async () => {
+    const repo = createRepo("invalid-provenance");
+    const user = await repo.registerUser!("invalid@example.com", "Pass1234!", "Invalid");
+    const acc = await repo.createAccount(user.id, { name: "Cash", type: "cash" });
+
+    // Source pair with no checksum
+    await expect(
+      repo.createTransaction(user.id, {
+        local_date: "2026-05-01",
+        type: "expense",
+        status: "draft",
+        account_id: acc.id,
+        amount_minor: 10_000,
+        source_system: "notion",
+        source_external_id: "page-no-checksum",
+      })
+    ).rejects.toMatchObject({
+      name: "ValidationError",
+      code: "provenance_checksum_required",
+    } satisfies Partial<ValidationError>);
+
+    // Checksum with no source pair
+    await expect(
+      repo.createTransaction(user.id, {
+        local_date: "2026-05-01",
+        type: "expense",
+        status: "draft",
+        account_id: acc.id,
+        amount_minor: 10_000,
+        source_checksum: CHECKSUM_A,
+      })
+    ).rejects.toMatchObject({
+      name: "ValidationError",
+      code: "provenance_required",
+    } satisfies Partial<ValidationError>);
+
+    // Partial source pair
+    await expect(
+      repo.createTransaction(user.id, {
+        local_date: "2026-05-01",
+        type: "expense",
+        status: "draft",
+        account_id: acc.id,
+        amount_minor: 10_000,
+        source_system: "notion",
+      })
+    ).rejects.toMatchObject({
+      name: "ValidationError",
+      code: "provenance_pair_required",
+    } satisfies Partial<ValidationError>);
+
+    // Malformed checksum
+    await expect(
+      repo.createTransaction(user.id, {
+        local_date: "2026-05-01",
+        type: "expense",
+        status: "draft",
+        account_id: acc.id,
+        amount_minor: 10_000,
+        source_system: "notion",
+        source_external_id: "p1",
+        source_checksum: "bad",
+      })
+    ).rejects.toMatchObject({
+      name: "ValidationError",
+      code: "provenance_invalid_source_checksum",
+    } satisfies Partial<ValidationError>);
+  });
+
+  it("5-6. accepts full provenance and deduplicates repeat imports with identical checksum without mutating balances", async () => {
     const repo = createRepo("idempotent-import");
     const user = await repo.registerUser!("import@example.com", "Pass1234!", "Importer");
     const acc = await repo.createAccount(user.id, {
@@ -111,7 +206,7 @@ describe("transaction import provenance and idempotency (LocalLedgerRepository)"
     expect(computeAccountBalance(acc, txs)).toBe(880_000);
   });
 
-  it("raises ConflictError when repeat import has a different source_checksum", async () => {
+  it("7. raises ConflictError when existing checksum A differs from incoming checksum B", async () => {
     const repo = createRepo("checksum-conflict");
     const user = await repo.registerUser!("drift@example.com", "Pass1234!", "Drift");
     const acc = await repo.createAccount(user.id, {
@@ -153,7 +248,100 @@ describe("transaction import provenance and idempotency (LocalLedgerRepository)"
     expect(stored?.source_checksum).toBe(CHECKSUM_A);
   });
 
-  it("scopes uniqueness strictly per owner", async () => {
+  it("8. raises ConflictError when legacy/corrupt stored row has NULL checksum and incoming has checksum A", async () => {
+    const storeDir = path.join(tmpRoot, "legacy-null-checksum");
+    const storeFile = path.join(storeDir, "store.json");
+    const repo = new LocalLedgerRepository(storeDir);
+    const user = await repo.registerUser!("legacy@example.com", "Pass1234!", "Legacy");
+    const acc = await repo.createAccount(user.id, {
+      name: "BCA",
+      type: "bank",
+      opening_balance_minor: 500_000,
+    });
+
+    const created = await repo.createTransaction(user.id, {
+      local_date: "2026-02-05",
+      type: "expense",
+      status: "posted",
+      account_id: acc.id,
+      amount_minor: 40_000,
+      source_system: "notion",
+      source_external_id: "legacy-page-null-chk",
+      source_checksum: CHECKSUM_A,
+    });
+
+    // Simulate a legacy/corrupt stored row with source_checksum = null at the storage layer
+    const rawStore = JSON.parse(fs.readFileSync(storeFile, "utf8")) as {
+      transactions: Array<Record<string, unknown>>;
+    };
+    const row = rawStore.transactions.find((t) => t.id === created.transaction.id);
+    expect(row).toBeDefined();
+    row!.source_checksum = null;
+    fs.writeFileSync(storeFile, JSON.stringify(rawStore, null, 2));
+
+    await expect(
+      repo.createTransaction(user.id, {
+        local_date: "2026-02-05",
+        type: "expense",
+        status: "posted",
+        account_id: acc.id,
+        amount_minor: 40_000,
+        source_system: "notion",
+        source_external_id: "legacy-page-null-chk",
+        source_checksum: CHECKSUM_A,
+      })
+    ).rejects.toMatchObject({
+      name: "ConflictError",
+      statusCode: 409,
+      code: "provenance_checksum_mismatch",
+    } satisfies Partial<ConflictError>);
+
+    // Verify existing row was not silently backfilled
+    const after = await repo.getTransaction(user.id, created.transaction.id);
+    expect(after?.source_checksum).toBeNull();
+  });
+
+  it("9. rejects incoming NULL checksum against existing checksum A without mutating stored row", async () => {
+    const repo = createRepo("incoming-null-checksum");
+    const user = await repo.registerUser!("innull@example.com", "Pass1234!", "InNull");
+    const acc = await repo.createAccount(user.id, {
+      name: "BRI",
+      type: "bank",
+      opening_balance_minor: 300_000,
+    });
+
+    const created = await repo.createTransaction(user.id, {
+      local_date: "2026-02-06",
+      type: "expense",
+      status: "posted",
+      account_id: acc.id,
+      amount_minor: 30_000,
+      source_system: "notion",
+      source_external_id: "notion-page-in-null",
+      source_checksum: CHECKSUM_A,
+    });
+
+    await expect(
+      repo.createTransaction(user.id, {
+        local_date: "2026-02-06",
+        type: "expense",
+        status: "posted",
+        account_id: acc.id,
+        amount_minor: 30_000,
+        source_system: "notion",
+        source_external_id: "notion-page-in-null",
+        source_checksum: null,
+      })
+    ).rejects.toMatchObject({
+      name: "ValidationError",
+      code: "provenance_checksum_required",
+    } satisfies Partial<ValidationError>);
+
+    const stored = await repo.getTransaction(user.id, created.transaction.id);
+    expect(stored?.source_checksum).toBe(CHECKSUM_A);
+  });
+
+  it("10. scopes uniqueness strictly per owner", async () => {
     const repo = createRepo("owner-isolation");
     const userA = await repo.registerUser!("a@example.com", "Pass1234!", "User A");
     const userB = await repo.registerUser!("b@example.com", "Pass1234!", "User B");
@@ -192,7 +380,7 @@ describe("transaction import provenance and idempotency (LocalLedgerRepository)"
     );
   });
 
-  it("clears provenance on reversal transactions when voiding an imported posted transaction", async () => {
+  it("11. clears provenance on reversal transactions when voiding an imported posted transaction", async () => {
     const repo = createRepo("void-provenance");
     const user = await repo.registerUser!("void@example.com", "Pass1234!", "Void");
     const acc = await repo.createAccount(user.id, {
@@ -221,36 +409,6 @@ describe("transaction import provenance and idempotency (LocalLedgerRepository)"
 
     const txs = await repo.listTransactions(user.id);
     expect(computeAccountBalance(acc, txs)).toBe(300_000);
-  });
-
-  it("rejects partial or malformed provenance inputs", async () => {
-    const repo = createRepo("invalid-provenance");
-    const user = await repo.registerUser!("invalid@example.com", "Pass1234!", "Invalid");
-    const acc = await repo.createAccount(user.id, { name: "Cash", type: "cash" });
-
-    await expect(
-      repo.createTransaction(user.id, {
-        local_date: "2026-05-01",
-        type: "expense",
-        status: "draft",
-        account_id: acc.id,
-        amount_minor: 10_000,
-        source_system: "notion",
-      })
-    ).rejects.toThrow(ValidationError);
-
-    await expect(
-      repo.createTransaction(user.id, {
-        local_date: "2026-05-01",
-        type: "expense",
-        status: "draft",
-        account_id: acc.id,
-        amount_minor: 10_000,
-        source_system: "notion",
-        source_external_id: "p1",
-        source_checksum: "bad",
-      })
-    ).rejects.toThrow(ValidationError);
   });
 });
 
@@ -345,8 +503,8 @@ describe("SupabaseLedgerRepository provenance forwarding and error mapping", () 
     expect(res.transaction.source_checksum).toBe(CHECKSUM_A);
   });
 
-  it("maps PROVENANCE_CHECKSUM_MISMATCH RPC errors to ConflictError", async () => {
-    const client = {
+  it("maps PROVENANCE_CHECKSUM_MISMATCH to ConflictError and PROVENANCE_CHECKSUM_REQUIRED to ValidationError", async () => {
+    const mismatchClient = {
       rpc: vi.fn().mockResolvedValue({
         data: null,
         error: {
@@ -356,22 +514,159 @@ describe("SupabaseLedgerRepository provenance forwarding and error mapping", () 
       }),
     } as unknown as SupabaseClient;
 
-    const repo = new SupabaseLedgerRepository(client);
     await expect(
-      repo.createTransaction("22222222-2222-4222-8222-222222222222", {
-        local_date: "2026-06-01",
-        type: "expense",
-        status: "posted",
-        account_id: "33333333-3333-4333-8333-333333333333",
-        amount_minor: 45_000,
-        source_system: "notion",
-        source_external_id: "page-123",
-        source_checksum: CHECKSUM_B,
-      })
+      new SupabaseLedgerRepository(mismatchClient).createTransaction(
+        "22222222-2222-4222-8222-222222222222",
+        {
+          local_date: "2026-06-01",
+          type: "expense",
+          status: "posted",
+          account_id: "33333333-3333-4333-8333-333333333333",
+          amount_minor: 45_000,
+          source_system: "notion",
+          source_external_id: "page-123",
+          source_checksum: CHECKSUM_B,
+        }
+      )
     ).rejects.toMatchObject({
       name: "ConflictError",
       statusCode: 409,
       code: "provenance_checksum_mismatch",
     } satisfies Partial<ConflictError>);
+
+    const requiredClient = {
+      rpc: vi.fn().mockResolvedValue({
+        data: null,
+        error: {
+          message:
+            "PROVENANCE_CHECKSUM_REQUIRED: source_checksum is required whenever source_system and source_external_id are provided",
+        },
+      }),
+    } as unknown as SupabaseClient;
+
+    await expect(
+      new SupabaseLedgerRepository(requiredClient).createTransaction(
+        "22222222-2222-4222-8222-222222222222",
+        {
+          local_date: "2026-06-01",
+          type: "expense",
+          status: "posted",
+          account_id: "33333333-3333-4333-8333-333333333333",
+          amount_minor: 45_000,
+          source_system: "notion",
+          source_external_id: "page-123",
+          source_checksum: CHECKSUM_A,
+        }
+      )
+    ).rejects.toMatchObject({
+      name: "ValidationError",
+      statusCode: 400,
+      code: "provenance_invalid",
+    } satisfies Partial<ValidationError>);
+  });
+});
+
+describe("public API provenance trust boundary", () => {
+  const apiStoreDir = path.join(tmpRoot, "api-boundary-store");
+  let userId = "";
+  let accountId = "";
+
+  beforeEach(async () => {
+    cookieJar.clear();
+    fs.rmSync(apiStoreDir, { recursive: true, force: true });
+    process.env.APP_ENV = "test";
+    process.env.DATA_PROVIDER = "local";
+    process.env.SESSION_SECRET = "test-session-secret-for-provenance-boundary";
+    process.env.LOCAL_DATA_DIR = apiStoreDir;
+    resetLocalRepositoryCacheForTest();
+
+    const repo = new LocalLedgerRepository(apiStoreDir);
+    const user = await repo.registerUser!("api@example.com", "Pass1234!", "ApiUser");
+    userId = user.id;
+    const acc = await repo.createAccount(userId, { name: "Cash", type: "cash" });
+    accountId = acc.id;
+
+    cookieJar.set(LOCAL_SESSION_COOKIE, signSessionToken({ userId, email: user.email }));
+  });
+
+  it("rejects caller-supplied provenance fields on POST /api/transactions with HTTP 400", async () => {
+    const req = new NextRequest("http://localhost/api/transactions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        local_date: "2026-12-21",
+        type: "expense",
+        status: "posted",
+        account_id: accountId,
+        amount_minor: 50_000,
+        description: "Spoof attempt",
+        source_system: "notion",
+        source_external_id: "spoofed-page-id",
+        migration_batch_id: "spoofed-batch",
+        source_checksum: CHECKSUM_A,
+      }),
+    });
+
+    const res = await createTxRoute(req);
+    expect(res.status).toBe(400);
+
+    const repo = new LocalLedgerRepository(apiStoreDir);
+    expect(await repo.listTransactions(userId)).toHaveLength(0);
+  });
+
+  it("allows normal POST /api/transactions with null provenance and rejects provenance on PATCH /api/transactions/[id]", async () => {
+    const createReq = new NextRequest("http://localhost/api/transactions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        local_date: "2026-12-21",
+        type: "expense",
+        status: "draft",
+        account_id: accountId,
+        amount_minor: 20_000,
+        description: "Manual draft",
+      }),
+    });
+
+    const createRes = await createTxRoute(createReq);
+    expect(createRes.status).toBe(201);
+    const createdJson = (await createRes.json()) as {
+      transaction: {
+        id: string;
+        source_system: string | null;
+        source_external_id: string | null;
+        migration_batch_id: string | null;
+        source_checksum: string | null;
+      };
+    };
+    expect(createdJson.transaction.source_system).toBeNull();
+    expect(createdJson.transaction.source_external_id).toBeNull();
+    expect(createdJson.transaction.migration_batch_id).toBeNull();
+    expect(createdJson.transaction.source_checksum).toBeNull();
+
+    const patchReq = new NextRequest(
+      `http://localhost/api/transactions/${createdJson.transaction.id}`,
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          source_system: "notion",
+          source_external_id: "spoofed-patch",
+          source_checksum: CHECKSUM_A,
+        }),
+      }
+    );
+
+    const patchRes = await patchTxRoute(patchReq, {
+      params: Promise.resolve({ id: createdJson.transaction.id }),
+    });
+    expect(patchRes.status).toBe(400);
+
+    const repo = new LocalLedgerRepository(apiStoreDir);
+    const persisted = await repo.getTransaction(userId, createdJson.transaction.id);
+    expect(persisted?.source_system).toBeNull();
+    expect(persisted?.source_external_id).toBeNull();
+    expect(persisted?.migration_batch_id).toBeNull();
+    expect(persisted?.source_checksum).toBeNull();
   });
 });

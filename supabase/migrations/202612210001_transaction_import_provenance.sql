@@ -47,11 +47,19 @@ ALTER TABLE public.transactions
     );
 
 ALTER TABLE public.transactions
+  DROP CONSTRAINT IF EXISTS chk_transactions_provenance_checksum_required,
+  ADD CONSTRAINT chk_transactions_provenance_checksum_required
+    CHECK (
+      (source_system IS NULL AND source_external_id IS NULL AND source_checksum IS NULL)
+      OR (source_system IS NOT NULL AND source_external_id IS NOT NULL AND source_checksum IS NOT NULL)
+    );
+
+ALTER TABLE public.transactions
   DROP CONSTRAINT IF EXISTS chk_transactions_provenance_metadata_requires_source,
   ADD CONSTRAINT chk_transactions_provenance_metadata_requires_source
     CHECK (
-      (migration_batch_id IS NULL AND source_checksum IS NULL)
-      OR (source_system IS NOT NULL AND source_external_id IS NOT NULL)
+      migration_batch_id IS NULL
+      OR (source_system IS NOT NULL AND source_external_id IS NOT NULL AND source_checksum IS NOT NULL)
     );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_transactions_owner_source_provenance
@@ -233,6 +241,15 @@ BEGIN
     RAISE EXCEPTION 'PROVENANCE_REQUIRED: migration_batch_id and source_checksum require source_system and source_external_id';
   END IF;
 
+  IF (v_source_system IS NOT NULL OR v_source_external_id IS NOT NULL)
+    AND v_source_checksum IS NULL THEN
+    RAISE EXCEPTION 'PROVENANCE_CHECKSUM_REQUIRED: source_checksum is required whenever source_system and source_external_id are provided';
+  END IF;
+
+  IF v_source_checksum IS NOT NULL AND v_source_checksum !~ '^[0-9a-f]{64}$' THEN
+    RAISE EXCEPTION 'PROVENANCE_CHECKSUM_INVALID: source_checksum must be a 64-character lowercase SHA-256 hex digest';
+  END IF;
+
   IF v_type = 'transfer' THEN
     IF v_dest_id IS NULL OR v_dest_id = v_account_id THEN
       RAISE EXCEPTION 'Transfer requires a distinct destination_account_id';
@@ -267,9 +284,7 @@ BEGIN
     LIMIT 1;
 
     IF v_tx_id IS NOT NULL THEN
-      IF v_source_checksum IS NOT NULL
-        AND v_existing_checksum IS NOT NULL
-        AND v_existing_checksum <> v_source_checksum THEN
+      IF v_existing_checksum IS DISTINCT FROM v_source_checksum THEN
         RAISE EXCEPTION 'PROVENANCE_CHECKSUM_MISMATCH: Existing imported transaction has a different source_checksum';
       END IF;
       RETURN jsonb_build_object('transaction_id', v_tx_id, 'deduplicated', true);
@@ -360,9 +375,7 @@ BEGIN
         AND deleted_at IS NULL
       LIMIT 1;
       IF v_tx_id IS NOT NULL THEN
-        IF v_source_checksum IS NOT NULL
-          AND v_existing_checksum IS NOT NULL
-          AND v_existing_checksum <> v_source_checksum THEN
+        IF v_existing_checksum IS DISTINCT FROM v_source_checksum THEN
           RAISE EXCEPTION 'PROVENANCE_CHECKSUM_MISMATCH: Existing imported transaction has a different source_checksum';
         END IF;
         RETURN jsonb_build_object('transaction_id', v_tx_id, 'deduplicated', true);

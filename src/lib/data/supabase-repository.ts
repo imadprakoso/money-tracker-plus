@@ -646,7 +646,9 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       }
       if (
         error.message.includes("PROVENANCE_PAIR_REQUIRED") ||
-        error.message.includes("PROVENANCE_REQUIRED")
+        error.message.includes("PROVENANCE_REQUIRED") ||
+        error.message.includes("PROVENANCE_CHECKSUM_REQUIRED") ||
+        error.message.includes("PROVENANCE_CHECKSUM_INVALID")
       ) {
         throw new ValidationError(error.message, "provenance_invalid");
       }
