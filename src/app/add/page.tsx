@@ -975,7 +975,6 @@ export default function AddTransactionPage() {
                             ? "image/jpeg,image/png,image/webp"
                             : "image/jpeg,image/png,image/webp,application/pdf"
                         }
-                        capture="environment"
                         onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
                         className="w-full text-xs file:mr-3 file:rounded-full file:border file:bg-muted file:px-4 file:py-2 file:font-medium file:text-foreground"
                       />
