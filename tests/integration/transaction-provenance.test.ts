@@ -26,7 +26,7 @@ vi.mock("next/headers", () => ({
 
 import { POST as createTxRoute } from "@/app/api/transactions/route";
 import { PATCH as patchTxRoute } from "@/app/api/transactions/[id]/route";
-import { ConflictError, ValidationError } from "@/domain/errors";
+import { ConflictError, ForbiddenError, ValidationError } from "@/domain/errors";
 import { computeAccountBalance } from "@/domain/ledger";
 import { LOCAL_SESSION_COOKIE } from "@/lib/auth";
 import { resetLocalRepositoryCacheForTest } from "@/lib/data";
@@ -563,6 +563,37 @@ describe("SupabaseLedgerRepository provenance forwarding and error mapping", () 
       statusCode: 400,
       code: "provenance_invalid",
     } satisfies Partial<ValidationError>);
+
+    const forbiddenClient = {
+      rpc: vi.fn().mockResolvedValue({
+        data: null,
+        error: {
+          message:
+            "PROVENANCE_WRITE_FORBIDDEN: import provenance is restricted to trusted server workers",
+        },
+      }),
+    } as unknown as SupabaseClient;
+
+    await expect(
+      new SupabaseLedgerRepository(forbiddenClient).createTransaction(
+        "22222222-2222-4222-8222-222222222222",
+        {
+          local_date: "2026-06-01",
+          type: "expense",
+          status: "posted",
+          account_id: "33333333-3333-4333-8333-333333333333",
+          amount_minor: 45_000,
+          source_system: "notion",
+          source_external_id: "page-123",
+          source_checksum: CHECKSUM_A,
+        }
+      )
+    ).rejects.toMatchObject({
+      name: "ForbiddenError",
+      statusCode: 403,
+      code: "provenance_write_forbidden",
+      message: "Metadata provenance impor hanya dapat ditulis melalui jalur migrasi server.",
+    } satisfies Partial<ForbiddenError>);
   });
 });
 

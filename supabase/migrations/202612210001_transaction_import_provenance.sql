@@ -81,6 +81,13 @@ SET search_path = public, auth
 AS $$
 DECLARE
   v_in_void boolean := (COALESCE(current_setting('app.void_in_progress', true), '') = '1');
+  v_jwt_role text := COALESCE(auth.jwt() ->> 'role', '');
+  v_db_role text := COALESCE(current_setting('role', true), '');
+  v_is_end_user_context boolean := (
+    (auth.uid() IS NOT NULL AND v_jwt_role <> 'service_role')
+    OR (v_jwt_role <> '' AND v_jwt_role <> 'service_role')
+    OR v_db_role IN ('authenticated', 'anon')
+  );
 BEGIN
   -- Allow teardown only when the owning Auth user has been deleted
   IF TG_OP IN ('UPDATE', 'DELETE') AND NOT EXISTS (SELECT 1 FROM auth.users u WHERE u.id = OLD.owner_id) THEN
@@ -88,6 +95,15 @@ BEGIN
   END IF;
 
   IF TG_OP = 'INSERT' THEN
+    IF v_is_end_user_context AND (
+      NEW.source_system IS NOT NULL
+      OR NEW.source_external_id IS NOT NULL
+      OR NEW.migration_batch_id IS NOT NULL
+      OR NEW.source_checksum IS NOT NULL
+    ) THEN
+      RAISE EXCEPTION 'PROVENANCE_WRITE_FORBIDDEN: import provenance is restricted to trusted server workers';
+    END IF;
+
     IF NEW.voided_at IS NOT NULL
       OR NEW.voided_by IS NOT NULL
       OR NEW.void_reason IS NOT NULL
@@ -123,6 +139,15 @@ BEGIN
   -- TG_OP = 'UPDATE'
   IF OLD.reverses_transaction_id IS NOT NULL THEN
     RAISE EXCEPTION 'REVERSAL_IMMUTABLE: Reversal transactions are strictly immutable';
+  END IF;
+
+  IF v_is_end_user_context AND (
+    NEW.source_system IS DISTINCT FROM OLD.source_system
+    OR NEW.source_external_id IS DISTINCT FROM OLD.source_external_id
+    OR NEW.migration_batch_id IS DISTINCT FROM OLD.migration_batch_id
+    OR NEW.source_checksum IS DISTINCT FROM OLD.source_checksum
+  ) THEN
+    RAISE EXCEPTION 'PROVENANCE_WRITE_FORBIDDEN: import provenance is restricted to trusted server workers';
   END IF;
 
   IF OLD.status = 'draft' THEN
@@ -211,11 +236,24 @@ SET search_path = public, auth
 AS $$
 DECLARE
   v_owner_id uuid := COALESCE((p_payload ->> 'owner_id')::uuid, auth.uid());
+  v_jwt_role text := COALESCE(auth.jwt() ->> 'role', '');
+  v_db_role text := COALESCE(current_setting('role', true), '');
+  v_is_end_user_context boolean := (
+    (auth.uid() IS NOT NULL AND v_jwt_role <> 'service_role')
+    OR (v_jwt_role <> '' AND v_jwt_role <> 'service_role')
+    OR v_db_role IN ('authenticated', 'anon')
+  );
   v_idem_key text := NULLIF(trim(COALESCE(p_payload ->> 'idempotency_key', '')), '');
   v_source_system text := NULLIF(trim(COALESCE(p_payload ->> 'source_system', '')), '');
   v_source_external_id text := NULLIF(trim(COALESCE(p_payload ->> 'source_external_id', '')), '');
   v_migration_batch_id text := NULLIF(trim(COALESCE(p_payload ->> 'migration_batch_id', '')), '');
   v_source_checksum text := NULLIF(lower(trim(COALESCE(p_payload ->> 'source_checksum', ''))), '');
+  v_has_provenance boolean := (
+    v_source_system IS NOT NULL
+    OR v_source_external_id IS NOT NULL
+    OR v_migration_batch_id IS NOT NULL
+    OR v_source_checksum IS NOT NULL
+  );
   v_type text := p_payload ->> 'type';
   v_amount bigint := (p_payload ->> 'amount_minor')::bigint;
   v_account_id uuid := (p_payload ->> 'account_id')::uuid;
@@ -230,6 +268,10 @@ DECLARE
 BEGIN
   IF v_owner_id IS NULL THEN
     RAISE EXCEPTION 'Unauthorized transaction owner';
+  END IF;
+
+  IF v_has_provenance AND v_is_end_user_context THEN
+    RAISE EXCEPTION 'PROVENANCE_WRITE_FORBIDDEN: import provenance is restricted to trusted server workers';
   END IF;
 
   IF (v_source_system IS NULL) <> (v_source_external_id IS NULL) THEN
@@ -412,3 +454,8 @@ BEGIN
   RETURN jsonb_build_object('transaction_id', v_tx_id, 'deduplicated', false);
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.create_transaction_atomic(jsonb, jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.create_transaction_atomic(jsonb, jsonb) FROM anon;
+GRANT EXECUTE ON FUNCTION public.create_transaction_atomic(jsonb, jsonb) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.create_transaction_atomic(jsonb, jsonb) TO service_role;

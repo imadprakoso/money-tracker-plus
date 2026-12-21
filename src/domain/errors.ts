@@ -23,6 +23,12 @@ export class ValidationError extends DomainError {
   }
 }
 
+export class ForbiddenError extends DomainError {
+  constructor(message: string, code = "forbidden", details?: Record<string, unknown>) {
+    super(message, 403, code, details);
+  }
+}
+
 export class NotFoundError extends DomainError {
   constructor(message: string, code = "not_found", details?: Record<string, unknown>) {
     super(message, 404, code, details);

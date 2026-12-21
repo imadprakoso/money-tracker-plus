@@ -18,7 +18,13 @@ import type {
   Transaction,
 } from "@/domain/types";
 import { localDateToJakartaNoonIso } from "@/domain/dates";
-import { assertValidUuid, ConflictError, NotFoundError, ValidationError } from "@/domain/errors";
+import {
+  assertValidUuid,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from "@/domain/errors";
 import {
   assertCanDeleteSavingsGoal,
   assertCanDeleteTransaction,
@@ -638,6 +644,12 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     });
 
     if (error) {
+      if (error.message.includes("PROVENANCE_WRITE_FORBIDDEN")) {
+        throw new ForbiddenError(
+          "Metadata provenance impor hanya dapat ditulis melalui jalur migrasi server.",
+          "provenance_write_forbidden"
+        );
+      }
       if (error.message.includes("PROVENANCE_CHECKSUM_MISMATCH")) {
         throw new ConflictError(
           "Transaksi impor untuk sumber ini sudah ada dengan checksum berbeda.",

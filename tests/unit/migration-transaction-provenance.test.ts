@@ -81,6 +81,59 @@ describe("migration 202612210001_transaction_import_provenance contract", () => 
     expect(nullSafeMatches).toHaveLength(2);
   });
 
+  it("enforces database-layer provenance trust boundary in RPC, trigger INSERT/UPDATE, and explicit RPC privileges", () => {
+    const sql = readFileSync(MIGRATION_PATH, "utf8");
+
+    const triggerStart = sql.indexOf("CREATE OR REPLACE FUNCTION public.guard_posted_transaction_mutation()");
+    const rpcStart = sql.indexOf("CREATE OR REPLACE FUNCTION public.create_transaction_atomic(");
+    expect(triggerStart).toBeGreaterThan(-1);
+    expect(rpcStart).toBeGreaterThan(triggerStart);
+
+    const triggerSql = sql.slice(triggerStart, rpcStart);
+    const rpcSql = sql.slice(rpcStart);
+
+    // End-user JWT/role predicate present in both trigger and RPC
+    expect(triggerSql).toMatch(/auth\.jwt\(\)\s*->>\s*'role'/i);
+    expect(triggerSql).toMatch(/auth\.uid\(\)\s+IS NOT NULL/i);
+    expect(triggerSql).toMatch(/service_role/i);
+    expect(rpcSql).toMatch(/auth\.jwt\(\)\s*->>\s*'role'/i);
+    expect(rpcSql).toMatch(/auth\.uid\(\)\s+IS NOT NULL/i);
+    expect(rpcSql).toMatch(/service_role/i);
+
+    // Trigger INSERT blocks any non-NULL provenance field under end-user context
+    expect(triggerSql).toMatch(
+      /IF TG_OP = 'INSERT' THEN[\s\S]*?IF v_is_end_user_context AND \([\s\S]*?NEW\.source_system IS NOT NULL[\s\S]*?NEW\.source_external_id IS NOT NULL[\s\S]*?NEW\.migration_batch_id IS NOT NULL[\s\S]*?NEW\.source_checksum IS NOT NULL[\s\S]*?RAISE EXCEPTION 'PROVENANCE_WRITE_FORBIDDEN:/i
+    );
+
+    // Trigger UPDATE blocks setting/changing/clearing any provenance field under end-user context
+    expect(triggerSql).toMatch(
+      /IF v_is_end_user_context AND \([\s\S]*?NEW\.source_system IS DISTINCT FROM OLD\.source_system[\s\S]*?NEW\.source_external_id IS DISTINCT FROM OLD\.source_external_id[\s\S]*?NEW\.migration_batch_id IS DISTINCT FROM OLD\.migration_batch_id[\s\S]*?NEW\.source_checksum IS DISTINCT FROM OLD\.source_checksum[\s\S]*?RAISE EXCEPTION 'PROVENANCE_WRITE_FORBIDDEN:/i
+    );
+
+    // RPC blocks end-user provenance BEFORE provenance lookup or INSERT
+    const rpcAuthPos = rpcSql.indexOf("IF v_has_provenance AND v_is_end_user_context THEN");
+    const rpcLookupPos = rpcSql.indexOf("SELECT id, source_checksum INTO v_tx_id");
+    const rpcInsertPos = rpcSql.indexOf("INSERT INTO public.transactions");
+    expect(rpcAuthPos).toBeGreaterThan(-1);
+    expect(rpcAuthPos).toBeLessThan(rpcLookupPos);
+    expect(rpcAuthPos).toBeLessThan(rpcInsertPos);
+    expect(rpcSql).toMatch(/PROVENANCE_WRITE_FORBIDDEN:/);
+
+    // Explicit rerun-safe RPC privileges for exact function signature
+    expect(sql).toMatch(
+      /REVOKE ALL ON FUNCTION public\.create_transaction_atomic\(jsonb,\s*jsonb\) FROM PUBLIC;/i
+    );
+    expect(sql).toMatch(
+      /REVOKE ALL ON FUNCTION public\.create_transaction_atomic\(jsonb,\s*jsonb\) FROM anon;/i
+    );
+    expect(sql).toMatch(
+      /GRANT EXECUTE ON FUNCTION public\.create_transaction_atomic\(jsonb,\s*jsonb\) TO authenticated;/i
+    );
+    expect(sql).toMatch(
+      /GRANT EXECUTE ON FUNCTION public\.create_transaction_atomic\(jsonb,\s*jsonb\) TO service_role;/i
+    );
+  });
+
   it("contains no destructive operations, RLS weakening, or broad grants", () => {
     const sql = readFileSync(MIGRATION_PATH, "utf8");
 
