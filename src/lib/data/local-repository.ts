@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type {
   Account,
+  AccountReconciliation,
+  AccountReconciliationWithWarning,
   AiExtractionJob,
   AuditLog,
   Budget,
@@ -13,11 +15,22 @@ import type {
   ReceiptExtractionPayload,
   ReceiptRetentionPolicy,
   ReceiptUpload,
+  ReconciliationPreview,
+  ReconciliationReasonCode,
   RecurringRule,
   SavingsGoal,
   SavingsGoalStatus,
   Transaction,
 } from "@/domain/types";
+import {
+  assertCanPostReconciliation,
+  assertCanReverseReconciliation,
+  buildReconciliationPreview,
+  computeAccountCutoffState,
+  DEFAULT_BUSINESS_TIMEZONE,
+  detectBackdatedReconciliationWarning,
+  parseBusinessCutoffToIso,
+} from "@/domain/reconciliation";
 import { localDateToJakartaNoonIso, toLocalDate } from "@/domain/dates";
 import { ConflictError, NotFoundError, ValidationError } from "@/domain/errors";
 import {
@@ -72,6 +85,7 @@ interface LocalStoreData {
   ai_provider_configs?: AiProviderConfigRecord[];
   import_jobs: ImportJob[];
   personal_api_tokens: PersonalApiToken[];
+  account_reconciliations?: AccountReconciliation[];
   audit_logs: AuditLog[];
   rate_limits: Record<string, { windowStartMs: number; count: number }>;
 }
@@ -97,6 +111,7 @@ function emptyStore(): LocalStoreData {
     ai_provider_configs: [],
     import_jobs: [],
     personal_api_tokens: [],
+    account_reconciliations: [],
     audit_logs: [],
     rate_limits: {},
   };
@@ -2387,6 +2402,348 @@ export class LocalLedgerRepository implements LedgerRepository {
         }
       );
       this.writeStore(store);
+    });
+  }
+
+  async listReconciliations(
+    ownerId: string,
+    accountId?: string
+  ): Promise<AccountReconciliationWithWarning[]> {
+    const store = this.readStore();
+    const allRecs = (store.account_reconciliations ?? []).filter(
+      (r) => r.owner_id === ownerId
+    );
+    const filtered = allRecs
+      .filter((r) => !accountId || r.account_id === accountId)
+      .sort((a, b) => {
+        const diff = Date.parse(b.cutoff_at) - Date.parse(a.cutoff_at);
+        if (diff !== 0) return diff;
+        return Date.parse(b.created_at) - Date.parse(a.created_at);
+      });
+    const accountsById = new Map(
+      store.accounts.filter((a) => a.owner_id === ownerId).map((a) => [a.id, a])
+    );
+    const ownerTxs = store.transactions.filter((t) => t.owner_id === ownerId);
+
+    return filtered.map((rec) => {
+      const acc = accountsById.get(rec.account_id);
+      const warning =
+        acc && rec.status === "posted" && !rec.reversal_of
+          ? detectBackdatedReconciliationWarning({
+              reconciliation: rec,
+              account: acc,
+              transactions: ownerTxs,
+              reconciliations: allRecs,
+            })
+          : null;
+      return {
+        ...rec,
+        backdated_warning: warning?.is_stale ? warning : null,
+      };
+    });
+  }
+
+  async getReconciliation(
+    ownerId: string,
+    reconciliationId: string
+  ): Promise<AccountReconciliation | null> {
+    const store = this.readStore();
+    const row = (store.account_reconciliations ?? []).find(
+      (r) => r.owner_id === ownerId && r.id === reconciliationId
+    );
+    return row ?? null;
+  }
+
+  async previewReconciliation(
+    ownerId: string,
+    input: {
+      account_id: string;
+      cutoff_at: string;
+      business_timezone?: string;
+      real_balance_minor: number;
+    }
+  ): Promise<ReconciliationPreview> {
+    const store = this.readStore();
+    const acc = store.accounts.find(
+      (a) => a.owner_id === ownerId && a.id === input.account_id
+    );
+    if (!acc) {
+      throw new NotFoundError("Akun tidak ditemukan.", "account_not_found");
+    }
+    const ownerTxs = store.transactions.filter((t) => t.owner_id === ownerId);
+    const ownerRecs = (store.account_reconciliations ?? []).filter(
+      (r) => r.owner_id === ownerId
+    );
+    return buildReconciliationPreview({
+      account: acc,
+      transactions: ownerTxs,
+      reconciliations: ownerRecs,
+      cutoffInput: input.cutoff_at,
+      businessTimezone: input.business_timezone ?? DEFAULT_BUSINESS_TIMEZONE,
+      realBalanceMinor: input.real_balance_minor,
+    });
+  }
+
+  async createReconciliationDraft(
+    ownerId: string,
+    input: {
+      account_id: string;
+      cutoff_at: string;
+      business_timezone?: string;
+      real_balance_minor: number;
+      reason_code: Exclude<ReconciliationReasonCode, "reversal">;
+      note?: string;
+    },
+    actor?: string
+  ): Promise<AccountReconciliation> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      store.account_reconciliations ??= [];
+      const acc = store.accounts.find(
+        (a) => a.owner_id === ownerId && a.id === input.account_id
+      );
+      if (!acc) {
+        throw new NotFoundError("Akun tidak ditemukan.", "account_not_found");
+      }
+      const tz = input.business_timezone ?? DEFAULT_BUSINESS_TIMEZONE;
+      const cutoffIso = parseBusinessCutoffToIso(input.cutoff_at, tz);
+      const validReal = assertIntegerMinor(input.real_balance_minor, "real_balance_minor");
+      const ownerTxs = store.transactions.filter((t) => t.owner_id === ownerId);
+      const ownerRecs = store.account_reconciliations.filter((r) => r.owner_id === ownerId);
+      const state = computeAccountCutoffState({
+        account: acc,
+        transactions: ownerTxs,
+        reconciliations: ownerRecs,
+        cutoffAtIso: cutoffIso,
+        businessTimezone: tz,
+      });
+      const ts = nowIso();
+      const draft: AccountReconciliation = {
+        id: crypto.randomUUID(),
+        owner_id: ownerId,
+        account_id: acc.id,
+        cutoff_at: state.cutoff_at,
+        business_timezone: tz,
+        ledger_balance_minor: state.ledger_balance_minor,
+        real_balance_minor: validReal,
+        difference_minor: validReal - state.ledger_balance_minor,
+        ledger_transaction_count: state.ledger_transaction_count,
+        ledger_fingerprint: state.ledger_fingerprint,
+        status: "draft",
+        reason_code: input.reason_code,
+        note: (input.note ?? "").trim(),
+        version: 1,
+        created_at: ts,
+        updated_at: ts,
+        posted_at: null,
+        reversed_at: null,
+        reversal_of: null,
+        reversed_by_id: null,
+        created_by: actor ?? ownerId,
+        posted_by: null,
+        reversed_by: null,
+      };
+      store.account_reconciliations.push(draft);
+      this.appendAudit(
+        store,
+        ownerId,
+        "account_reconciliations",
+        draft.id,
+        "create",
+        actor ?? ownerId,
+        { account_id: draft.account_id, cutoff_at: draft.cutoff_at, difference_minor: draft.difference_minor },
+        null,
+        draft as unknown as Record<string, unknown>,
+        draft.note || draft.reason_code
+      );
+      this.writeStore(store);
+      return draft;
+    });
+  }
+
+  async postReconciliation(
+    ownerId: string,
+    reconciliationId: string,
+    input: {
+      expected_ledger_balance_minor: number;
+      expected_real_balance_minor: number;
+      expected_version: number;
+      expected_fingerprint: string;
+    },
+    actor?: string
+  ): Promise<AccountReconciliation> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      store.account_reconciliations ??= [];
+      const idx = store.account_reconciliations.findIndex(
+        (r) => r.owner_id === ownerId && r.id === reconciliationId
+      );
+      if (idx < 0) {
+        throw new NotFoundError("Rekonsiliasi tidak ditemukan.", "reconciliation_not_found");
+      }
+      const draft = store.account_reconciliations[idx];
+      assertCanPostReconciliation(draft);
+
+      if (draft.version !== input.expected_version) {
+        throw new ConflictError("Versi draft rekonsiliasi sudah berubah.", "reconciliation_stale_preview");
+      }
+      if (draft.real_balance_minor !== input.expected_real_balance_minor) {
+        throw new ConflictError("Saldo real berbeda dari preview yang ditinjau.", "reconciliation_stale_preview");
+      }
+
+      const duplicateCutoff = store.account_reconciliations.some(
+        (r) =>
+          r.owner_id === ownerId &&
+          r.account_id === draft.account_id &&
+          r.cutoff_at === draft.cutoff_at &&
+          r.status === "posted" &&
+          !r.reversal_of
+      );
+      if (duplicateCutoff) {
+        throw new ConflictError(
+          "Sudah ada rekonsiliasi posted aktif untuk akun dan cutoff yang sama.",
+          "reconciliation_duplicate_cutoff"
+        );
+      }
+
+      const acc = store.accounts.find(
+        (a) => a.owner_id === ownerId && a.id === draft.account_id
+      );
+      if (!acc) {
+        throw new NotFoundError("Akun tidak ditemukan.", "account_not_found");
+      }
+      const ownerTxs = store.transactions.filter((t) => t.owner_id === ownerId);
+      const ownerRecs = store.account_reconciliations.filter((r) => r.owner_id === ownerId);
+      const liveState = computeAccountCutoffState({
+        account: acc,
+        transactions: ownerTxs,
+        reconciliations: ownerRecs,
+        cutoffAtIso: draft.cutoff_at,
+        businessTimezone: draft.business_timezone,
+        excludeReconciliationId: draft.id,
+      });
+
+      if (
+        liveState.ledger_balance_minor !== input.expected_ledger_balance_minor ||
+        liveState.ledger_balance_minor !== draft.ledger_balance_minor ||
+        liveState.ledger_transaction_count !== draft.ledger_transaction_count ||
+        liveState.ledger_fingerprint !== input.expected_fingerprint ||
+        liveState.ledger_fingerprint !== draft.ledger_fingerprint
+      ) {
+        throw new ConflictError(
+          "Saldo buku berubah sejak preview. Muat ulang preview sebelum memposting.",
+          "reconciliation_stale_preview"
+        );
+      }
+
+      const ts = nowIso();
+      const posted: AccountReconciliation = {
+        ...draft,
+        status: "posted",
+        posted_at: ts,
+        posted_by: actor ?? ownerId,
+        version: draft.version + 1,
+        updated_at: ts,
+      };
+      store.account_reconciliations[idx] = posted;
+      this.appendAudit(
+        store,
+        ownerId,
+        "account_reconciliations",
+        posted.id,
+        "post",
+        actor ?? ownerId,
+        { account_id: posted.account_id, cutoff_at: posted.cutoff_at, difference_minor: posted.difference_minor },
+        draft as unknown as Record<string, unknown>,
+        posted as unknown as Record<string, unknown>,
+        posted.note || posted.reason_code
+      );
+      this.writeStore(store);
+      return posted;
+    });
+  }
+
+  async reverseReconciliation(
+    ownerId: string,
+    reconciliationId: string,
+    reason: string,
+    actor?: string
+  ): Promise<{ original: AccountReconciliation; reversal: AccountReconciliation }> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      store.account_reconciliations ??= [];
+      const idx = store.account_reconciliations.findIndex(
+        (r) => r.owner_id === ownerId && r.id === reconciliationId
+      );
+      if (idx < 0) {
+        throw new NotFoundError("Rekonsiliasi tidak ditemukan.", "reconciliation_not_found");
+      }
+      const orig = store.account_reconciliations[idx];
+      const cleanReason = assertCanReverseReconciliation(orig, reason);
+      const ts = nowIso();
+
+      const reversal: AccountReconciliation = {
+        id: crypto.randomUUID(),
+        owner_id: ownerId,
+        account_id: orig.account_id,
+        cutoff_at: orig.cutoff_at,
+        business_timezone: orig.business_timezone,
+        ledger_balance_minor: orig.real_balance_minor,
+        real_balance_minor: orig.ledger_balance_minor,
+        difference_minor: -orig.difference_minor,
+        ledger_transaction_count: orig.ledger_transaction_count,
+        ledger_fingerprint: orig.ledger_fingerprint,
+        status: "posted",
+        reason_code: "reversal",
+        note: cleanReason,
+        version: 1,
+        created_at: ts,
+        updated_at: ts,
+        posted_at: ts,
+        reversed_at: null,
+        reversal_of: orig.id,
+        reversed_by_id: null,
+        created_by: actor ?? ownerId,
+        posted_by: actor ?? ownerId,
+        reversed_by: null,
+      };
+      const updatedOrig: AccountReconciliation = {
+        ...orig,
+        status: "reversed",
+        reversed_at: ts,
+        reversed_by_id: reversal.id,
+        reversed_by: actor ?? ownerId,
+        version: orig.version + 1,
+        updated_at: ts,
+      };
+      store.account_reconciliations[idx] = updatedOrig;
+      store.account_reconciliations.push(reversal);
+      this.appendAudit(
+        store,
+        ownerId,
+        "account_reconciliations",
+        reversal.id,
+        "post",
+        actor ?? ownerId,
+        { reversal_of: orig.id, difference_minor: reversal.difference_minor },
+        null,
+        reversal as unknown as Record<string, unknown>,
+        cleanReason
+      );
+      this.appendAudit(
+        store,
+        ownerId,
+        "account_reconciliations",
+        orig.id,
+        "void",
+        actor ?? ownerId,
+        { reversed_by_id: reversal.id },
+        orig as unknown as Record<string, unknown>,
+        updatedOrig as unknown as Record<string, unknown>,
+        cleanReason
+      );
+      this.writeStore(store);
+      return { original: updatedOrig, reversal };
     });
   }
 }

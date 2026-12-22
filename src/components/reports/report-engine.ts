@@ -1,11 +1,13 @@
 import type {
   Account,
+  AccountReconciliation,
   Budget,
   Category,
   SavingsGoal,
   Transaction,
   TransactionType,
 } from "@/domain/types";
+import { toLocalDate } from "@/domain/dates";
 import { getAccountDeltaMinor } from "@/domain/ledger";
 import type { CurrencyBook, Language } from "@/components/i18n/translations";
 import { escapeCsvCell } from "@/components/ui/formatters";
@@ -222,6 +224,7 @@ export function computeCanonicalReport(params: {
   savingsGoals: SavingsGoal[];
   filter: ReportFilter;
   currency: CurrencyBook;
+  reconciliations?: AccountReconciliation[];
 }): ComputedReport {
   const {
     accounts,
@@ -231,6 +234,7 @@ export function computeCanonicalReport(params: {
     savingsGoals,
     filter,
     currency,
+    reconciliations = [],
   } = params;
 
   const catsById = new Map(categories.map((c) => [c.id, c]));
@@ -351,8 +355,28 @@ export function computeCanonicalReport(params: {
       (tx) => tx.local_date < filter.start && touchesAccount(tx, acc.id)
     );
     const hasNarrowTypeOrCat = Boolean(filter.categoryId || filter.type);
+    const activeRecs = reconciliations.filter(
+      (r) =>
+        r.account_id === acc.id &&
+        (r.status === "posted" || r.status === "reversed")
+    );
+    const priorRecAdj = hasNarrowTypeOrCat
+      ? 0
+      : activeRecs.reduce((sum, r) => {
+          const recLocalDate = toLocalDate(r.cutoff_at, r.business_timezone || "Asia/Jakarta");
+          return recLocalDate < filter.start ? sum + r.difference_minor : sum;
+        }, 0);
+    const periodRecAdj = hasNarrowTypeOrCat
+      ? 0
+      : activeRecs.reduce((sum, r) => {
+          const recLocalDate = toLocalDate(r.cutoff_at, r.business_timezone || "Asia/Jakarta");
+          return recLocalDate >= filter.start && recLocalDate <= filter.end
+            ? sum + r.difference_minor
+            : sum;
+        }, 0);
     const openingMinor =
       (hasNarrowTypeOrCat ? 0 : acc.opening_balance_minor) +
+      priorRecAdj +
       priorTxs.reduce((sum, tx) => {
         if (
           filter.categoryId &&
@@ -370,7 +394,7 @@ export function computeCanonicalReport(params: {
     let accExpenses = 0;
     let accTransferIn = 0;
     let accTransferOut = 0;
-    let accAdjustment = 0;
+    let accAdjustment = periodRecAdj;
 
     for (const tx of rows) {
       if (!touchesAccount(tx, acc.id)) continue;

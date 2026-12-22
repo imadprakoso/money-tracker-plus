@@ -33,14 +33,15 @@ export async function GET(
     if (!account) {
       throw new NotFoundError("Account not found");
     }
-    const [transactions, usageCount] = await Promise.all([
+    const [transactions, usageCount, reconciliations] = await Promise.all([
       repo.listTransactions(auth.user.id),
       repo.getAccountUsageCount(auth.user.id, validId),
+      repo.listReconciliations(auth.user.id, validId),
     ]);
     return NextResponse.json({
       account: {
         ...account,
-        current_balance_minor: computeAccountBalance(account, transactions),
+        current_balance_minor: computeAccountBalance(account, transactions, reconciliations),
         usage_count: usageCount,
       },
     });

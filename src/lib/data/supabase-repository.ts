@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
   Account,
+  AccountReconciliation,
+  AccountReconciliationWithWarning,
   AiExtractionJob,
   AuditLog,
   Budget,
@@ -12,11 +14,19 @@ import type {
   ReceiptExtractionPayload,
   ReceiptRetentionPolicy,
   ReceiptUpload,
+  ReconciliationPreview,
+  ReconciliationReasonCode,
   RecurringRule,
   SavingsGoal,
   SavingsGoalStatus,
   Transaction,
 } from "@/domain/types";
+import {
+  buildReconciliationPreview,
+  DEFAULT_BUSINESS_TIMEZONE,
+  detectBackdatedReconciliationWarning,
+  parseBusinessCutoffToIso,
+} from "@/domain/reconciliation";
 import { localDateToJakartaNoonIso } from "@/domain/dates";
 import {
   assertValidUuid,
@@ -1563,5 +1573,231 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     if (filters?.entityId) q = q.eq("entity_id", filters.entityId);
     const { data } = await q.order("created_at", { ascending: false }).limit(limit);
     return (data ?? []) as AuditLog[];
+  }
+
+  private mapReconciliationRow(row: Record<string, unknown>): AccountReconciliation {
+    return {
+      id: String(row.id),
+      owner_id: String(row.owner_id),
+      account_id: String(row.account_id),
+      cutoff_at: new Date(String(row.cutoff_at)).toISOString(),
+      business_timezone: String(row.business_timezone ?? DEFAULT_BUSINESS_TIMEZONE),
+      ledger_balance_minor: toSafeInt(row.ledger_balance_minor, "ledger_balance_minor"),
+      real_balance_minor: toSafeInt(row.real_balance_minor, "real_balance_minor"),
+      difference_minor: toSafeInt(row.difference_minor, "difference_minor"),
+      ledger_transaction_count: Number(row.ledger_transaction_count ?? 0),
+      ledger_fingerprint: String(row.ledger_fingerprint ?? ""),
+      status: String(row.status) as AccountReconciliation["status"],
+      reason_code: String(row.reason_code) as ReconciliationReasonCode,
+      note: String(row.note ?? ""),
+      version: Number(row.version ?? 1),
+      created_at: String(row.created_at),
+      updated_at: String(row.updated_at),
+      posted_at: row.posted_at ? String(row.posted_at) : null,
+      reversed_at: row.reversed_at ? String(row.reversed_at) : null,
+      reversal_of: row.reversal_of ? String(row.reversal_of) : null,
+      reversed_by_id: row.reversed_by_id ? String(row.reversed_by_id) : null,
+      created_by: row.created_by ? String(row.created_by) : null,
+      posted_by: row.posted_by ? String(row.posted_by) : null,
+      reversed_by: row.reversed_by ? String(row.reversed_by) : null,
+    };
+  }
+
+  private mapReconciliationRpcError(message: string): Error {
+    if (message.includes("RECONCILIATION_UNAUTHENTICATED")) {
+      return new ForbiddenError("Sesi tidak valid.");
+    }
+    if (message.includes("RECONCILIATION_FORBIDDEN")) {
+      return new ForbiddenError("Akses ke akun rekonsiliasi ditolak.");
+    }
+    if (
+      message.includes("RECONCILIATION_NOT_FOUND") ||
+      message.includes("RECONCILIATION_ACCOUNT_NOT_FOUND")
+    ) {
+      return new NotFoundError("Rekonsiliasi atau akun tidak ditemukan.");
+    }
+    if (
+      message.includes("RECONCILIATION_REASON_REQUIRED") ||
+      message.includes("RECONCILIATION_INVALID_REASON") ||
+      message.includes("RECONCILIATION_INVALID_CUTOFF") ||
+      message.includes("RECONCILIATION_UNSUPPORTED_TIMEZONE")
+    ) {
+      return new ValidationError(message);
+    }
+    if (
+      message.includes("RECONCILIATION_STALE_PREVIEW") ||
+      message.includes("RECONCILIATION_DUPLICATE_CUTOFF") ||
+      message.includes("RECONCILIATION_ALREADY_REVERSED") ||
+      message.includes("RECONCILIATION_NOT_DRAFT") ||
+      message.includes("RECONCILIATION_NOT_POSTED") ||
+      message.includes("RECONCILIATION_CANNOT_REVERSE_REVERSAL")
+    ) {
+      return new ConflictError(message);
+    }
+    return new Error(message);
+  }
+
+  async listReconciliations(
+    ownerId: string,
+    accountId?: string
+  ): Promise<AccountReconciliationWithWarning[]> {
+    let q = this.client
+      .from("account_reconciliations")
+      .select("*")
+      .eq("owner_id", ownerId);
+    if (accountId) q = q.eq("account_id", accountId);
+    const [{ data, error }, accounts, transactions] = await Promise.all([
+      q.order("cutoff_at", { ascending: false }).order("created_at", { ascending: false }),
+      this.listAccounts(ownerId, true),
+      this.listTransactions(ownerId),
+    ]);
+    if (error) throw new Error(error.message);
+    const allRecs = (data ?? []).map((row) =>
+      this.mapReconciliationRow(row as Record<string, unknown>)
+    );
+    const accountsById = new Map(accounts.map((a) => [a.id, a]));
+    return allRecs.map((rec) => {
+      const acc = accountsById.get(rec.account_id);
+      const warning =
+        acc && rec.status === "posted" && !rec.reversal_of
+          ? detectBackdatedReconciliationWarning({
+              reconciliation: rec,
+              account: acc,
+              transactions,
+              reconciliations: allRecs,
+            })
+          : null;
+      return {
+        ...rec,
+        backdated_warning: warning?.is_stale ? warning : null,
+      };
+    });
+  }
+
+  async getReconciliation(
+    ownerId: string,
+    reconciliationId: string
+  ): Promise<AccountReconciliation | null> {
+    assertValidUuid(reconciliationId, "reconciliation_id");
+    const { data, error } = await this.client
+      .from("account_reconciliations")
+      .select("*")
+      .eq("owner_id", ownerId)
+      .eq("id", reconciliationId)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return data ? this.mapReconciliationRow(data as Record<string, unknown>) : null;
+  }
+
+  async previewReconciliation(
+    ownerId: string,
+    input: {
+      account_id: string;
+      cutoff_at: string;
+      business_timezone?: string;
+      real_balance_minor: number;
+    }
+  ): Promise<ReconciliationPreview> {
+    const accountId = assertValidUuid(input.account_id, "account_id");
+    const [account, transactions, recs] = await Promise.all([
+      this.getAccount(ownerId, accountId),
+      this.listTransactions(ownerId),
+      this.client
+        .from("account_reconciliations")
+        .select("*")
+        .eq("owner_id", ownerId)
+        .eq("account_id", accountId),
+    ]);
+    if (!account) {
+      throw new NotFoundError("Akun tidak ditemukan.", "account_not_found");
+    }
+    if (recs.error) throw new Error(recs.error.message);
+    const mappedRecs = (recs.data ?? []).map((row) =>
+      this.mapReconciliationRow(row as Record<string, unknown>)
+    );
+    return buildReconciliationPreview({
+      account,
+      transactions,
+      reconciliations: mappedRecs,
+      cutoffInput: input.cutoff_at,
+      businessTimezone: input.business_timezone ?? DEFAULT_BUSINESS_TIMEZONE,
+      realBalanceMinor: input.real_balance_minor,
+    });
+  }
+
+  async createReconciliationDraft(
+    _ownerId: string,
+    input: {
+      account_id: string;
+      cutoff_at: string;
+      business_timezone?: string;
+      real_balance_minor: number;
+      reason_code: Exclude<ReconciliationReasonCode, "reversal">;
+      note?: string;
+    }
+  ): Promise<AccountReconciliation> {
+    const tz = input.business_timezone ?? DEFAULT_BUSINESS_TIMEZONE;
+    const cutoffIso = parseBusinessCutoffToIso(input.cutoff_at, tz);
+    const validReal = assertIntegerMinor(input.real_balance_minor, "real_balance_minor");
+    const { data, error } = await this.client.rpc("create_reconciliation_draft_atomic", {
+      p_account_id: assertValidUuid(input.account_id, "account_id"),
+      p_cutoff_at: cutoffIso,
+      p_business_timezone: tz,
+      p_real_balance_minor: validReal,
+      p_reason_code: input.reason_code,
+      p_note: input.note ?? "",
+    });
+    if (error || !data) {
+      throw this.mapReconciliationRpcError(error?.message ?? "Gagal membuat draft rekonsiliasi");
+    }
+    return this.mapReconciliationRow(data as Record<string, unknown>);
+  }
+
+  async postReconciliation(
+    _ownerId: string,
+    reconciliationId: string,
+    input: {
+      expected_ledger_balance_minor: number;
+      expected_real_balance_minor: number;
+      expected_version: number;
+      expected_fingerprint: string;
+    }
+  ): Promise<AccountReconciliation> {
+    const { data, error } = await this.client.rpc("post_reconciliation_atomic", {
+      p_reconciliation_id: assertValidUuid(reconciliationId, "reconciliation_id"),
+      p_expected_ledger_balance_minor: assertIntegerMinor(
+        input.expected_ledger_balance_minor,
+        "expected_ledger_balance_minor"
+      ),
+      p_expected_real_balance_minor: assertIntegerMinor(
+        input.expected_real_balance_minor,
+        "expected_real_balance_minor"
+      ),
+      p_expected_version: input.expected_version,
+      p_expected_fingerprint: input.expected_fingerprint,
+    });
+    if (error || !data) {
+      throw this.mapReconciliationRpcError(error?.message ?? "Gagal memposting rekonsiliasi");
+    }
+    return this.mapReconciliationRow(data as Record<string, unknown>);
+  }
+
+  async reverseReconciliation(
+    _ownerId: string,
+    reconciliationId: string,
+    reason: string
+  ): Promise<{ original: AccountReconciliation; reversal: AccountReconciliation }> {
+    const { data, error } = await this.client.rpc("reverse_reconciliation_atomic", {
+      p_reconciliation_id: assertValidUuid(reconciliationId, "reconciliation_id"),
+      p_reason: reason,
+    });
+    if (error || !data) {
+      throw this.mapReconciliationRpcError(error?.message ?? "Gagal membalik rekonsiliasi");
+    }
+    const obj = data as { original: Record<string, unknown>; reversal: Record<string, unknown> };
+    return {
+      original: this.mapReconciliationRow(obj.original),
+      reversal: this.mapReconciliationRow(obj.reversal),
+    };
   }
 }

@@ -1,5 +1,7 @@
 import type {
   Account,
+  AccountReconciliation,
+  AccountReconciliationWithWarning,
   AccountType,
   AiExtractionJob,
   AuditLog,
@@ -14,6 +16,8 @@ import type {
   ReceiptExtractionPayload,
   ReceiptRetentionPolicy,
   ReceiptUpload,
+  ReconciliationPreview,
+  ReconciliationReasonCode,
   RecurringRule,
   SavingsGoal,
   SavingsGoalStatus,
@@ -339,4 +343,52 @@ export interface LedgerRepository {
     limit?: number,
     filters?: { entityType?: string; entityId?: string }
   ): Promise<AuditLog[]>;
+
+  // Account Reconciliations
+  listReconciliations(
+    ownerId: string,
+    accountId?: string
+  ): Promise<AccountReconciliationWithWarning[]>;
+  getReconciliation(
+    ownerId: string,
+    reconciliationId: string
+  ): Promise<AccountReconciliation | null>;
+  previewReconciliation(
+    ownerId: string,
+    input: {
+      account_id: string;
+      cutoff_at: string;
+      business_timezone?: string;
+      real_balance_minor: number;
+    }
+  ): Promise<ReconciliationPreview>;
+  createReconciliationDraft(
+    ownerId: string,
+    input: {
+      account_id: string;
+      cutoff_at: string;
+      business_timezone?: string;
+      real_balance_minor: number;
+      reason_code: Exclude<ReconciliationReasonCode, "reversal">;
+      note?: string;
+    },
+    actor?: string
+  ): Promise<AccountReconciliation>;
+  postReconciliation(
+    ownerId: string,
+    reconciliationId: string,
+    input: {
+      expected_ledger_balance_minor: number;
+      expected_real_balance_minor: number;
+      expected_version: number;
+      expected_fingerprint: string;
+    },
+    actor?: string
+  ): Promise<AccountReconciliation>;
+  reverseReconciliation(
+    ownerId: string,
+    reconciliationId: string,
+    reason: string,
+    actor?: string
+  ): Promise<{ original: AccountReconciliation; reversal: AccountReconciliation }>;
 }
