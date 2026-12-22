@@ -193,4 +193,75 @@ test.describe("Account Reconciliation — Desktop & Mobile E2E", () => {
     await page.close();
     await context.close();
   });
+
+  test("shows controlled not-ready state when reconciliation endpoints return 503 RECONCILIATION_SCHEMA_NOT_READY", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    const email = `reconcil-notready-${Date.now()}@example.com`;
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    const regRes = await page.request.post("/api/auth/register", {
+      data: { email, password: "Password123!", display_name: "Schema Guard Tester" },
+    });
+    expect(regRes.status()).toBe(201);
+
+    const bankRes = await page.request.post("/api/accounts", {
+      data: { name: "BCA Preview", type: "bank", currency: "IDR", opening_balance_minor: 500_000 },
+    });
+    expect(bankRes.status()).toBe(201);
+
+    let reconciliationRequests = 0;
+    await page.route("**/api/reconciliations**", async (route) => {
+      reconciliationRequests += 1;
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        headers: { "Cache-Control": "private, no-store, max-age=0" },
+        body: JSON.stringify({
+          error: "Fitur rekonsiliasi belum siap pada database ini.",
+          code: "RECONCILIATION_SCHEMA_NOT_READY",
+        }),
+      });
+    });
+
+    // 1. Dashboard (Ringkasan) remains healthy and does NOT show error banner
+    await page.goto("/");
+    await expect(page.locator("body")).not.toContainText("Data belum dapat ditampilkan");
+    await expect(page.locator("body")).toContainText(/Ringkasan|Saldo/i);
+
+    // 2. Accounts page loads normally with balances visible
+    await page.goto("/accounts");
+    await expect(page.locator("body")).toContainText("BCA Preview");
+
+    // 3. Reconciliation tab shows controlled Indonesian not-ready state with disabled buttons and no leak
+    await page.getByRole("button", { name: "Rekonsiliasi Saldo" }).first().click();
+    const panel = page.getByTestId("account-reconciliation-panel");
+    const banner = panel.getByTestId("reconcil-schema-not-ready");
+    await expect(banner).toBeVisible();
+    await expect(banner).toContainText("Fitur rekonsiliasi belum siap pada database ini.");
+    await expect(panel).not.toContainText(/account_reconciliations|PGRST|42P01|SQL/i);
+
+    await panel.getByLabel("Saldo real pada cutoff").fill("500000");
+    await expect(panel.getByRole("button", { name: "Hitung Preview" })).toBeDisabled();
+    await expect(panel.getByRole("button", { name: "Simpan & Posting Rekonsiliasi" })).toBeDisabled();
+
+    // Verify no retry loop occurs
+    const countAfterRender = reconciliationRequests;
+    await page.waitForTimeout(1000);
+    expect(reconciliationRequests).toBe(countAfterRender);
+    expect(countAfterRender).toBeLessThanOrEqual(2);
+
+    // Allow only the intentional 503 emitted by the mocked reconciliation endpoint
+    const unexpectedErrors = consoleErrors.filter(
+      (msg) => !msg.includes("503 (Service Unavailable)")
+    );
+    expect(unexpectedErrors).toEqual([]);
+    await page.close();
+    await context.close();
+  });
 });

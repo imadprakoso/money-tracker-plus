@@ -33,6 +33,7 @@ import {
   ConflictError,
   ForbiddenError,
   NotFoundError,
+  ReconciliationSchemaNotReadyError,
   ValidationError,
 } from "@/domain/errors";
 import {
@@ -46,6 +47,7 @@ import {
 import { assertIntegerMinor } from "@/domain/money";
 import { normalizeTransactionProvenance } from "@/domain/provenance";
 import { MAX_SIGNED_URL_TTL_SECONDS } from "@/lib/security";
+import { isReconciliationSchemaMissingError } from "./reconciliation-schema";
 import {
   DEFAULT_TARGET_COLOR,
   DEFAULT_TARGET_ICON,
@@ -1603,7 +1605,23 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     };
   }
 
-  private mapReconciliationRpcError(message: string): Error {
+  private mapReconciliationRpcError(
+    error:
+      | { code?: string; message?: string; details?: string | null; hint?: string | null }
+      | string
+      | null
+      | undefined,
+    fallbackMessage = "Operasi rekonsiliasi gagal."
+  ): Error {
+    if (isReconciliationSchemaMissingError(error)) {
+      return new ReconciliationSchemaNotReadyError();
+    }
+    const message =
+      typeof error === "string"
+        ? error
+        : typeof error?.message === "string" && error.message.length > 0
+          ? error.message
+          : fallbackMessage;
     if (message.includes("RECONCILIATION_UNAUTHENTICATED")) {
       return new ForbiddenError("Sesi tidak valid.");
     }
@@ -1651,7 +1669,12 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       this.listAccounts(ownerId, true),
       this.listTransactions(ownerId),
     ]);
-    if (error) throw new Error(error.message);
+    if (error) {
+      if (isReconciliationSchemaMissingError(error)) {
+        throw new ReconciliationSchemaNotReadyError();
+      }
+      throw new Error(error.message);
+    }
     const allRecs = (data ?? []).map((row) =>
       this.mapReconciliationRow(row as Record<string, unknown>)
     );
@@ -1685,7 +1708,12 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       .eq("owner_id", ownerId)
       .eq("id", reconciliationId)
       .maybeSingle();
-    if (error) throw new Error(error.message);
+    if (error) {
+      if (isReconciliationSchemaMissingError(error)) {
+        throw new ReconciliationSchemaNotReadyError();
+      }
+      throw new Error(error.message);
+    }
     return data ? this.mapReconciliationRow(data as Record<string, unknown>) : null;
   }
 
@@ -1711,7 +1739,12 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     if (!account) {
       throw new NotFoundError("Akun tidak ditemukan.", "account_not_found");
     }
-    if (recs.error) throw new Error(recs.error.message);
+    if (recs.error) {
+      if (isReconciliationSchemaMissingError(recs.error)) {
+        throw new ReconciliationSchemaNotReadyError();
+      }
+      throw new Error(recs.error.message);
+    }
     const mappedRecs = (recs.data ?? []).map((row) =>
       this.mapReconciliationRow(row as Record<string, unknown>)
     );
@@ -1748,7 +1781,7 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       p_note: input.note ?? "",
     });
     if (error || !data) {
-      throw this.mapReconciliationRpcError(error?.message ?? "Gagal membuat draft rekonsiliasi");
+      throw this.mapReconciliationRpcError(error, "Gagal membuat draft rekonsiliasi");
     }
     return this.mapReconciliationRow(data as Record<string, unknown>);
   }
@@ -1777,7 +1810,7 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       p_expected_fingerprint: input.expected_fingerprint,
     });
     if (error || !data) {
-      throw this.mapReconciliationRpcError(error?.message ?? "Gagal memposting rekonsiliasi");
+      throw this.mapReconciliationRpcError(error, "Gagal memposting rekonsiliasi");
     }
     return this.mapReconciliationRow(data as Record<string, unknown>);
   }
@@ -1792,7 +1825,7 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       p_reason: reason,
     });
     if (error || !data) {
-      throw this.mapReconciliationRpcError(error?.message ?? "Gagal membalik rekonsiliasi");
+      throw this.mapReconciliationRpcError(error, "Gagal membalik rekonsiliasi");
     }
     const obj = data as { original: Record<string, unknown>; reversal: Record<string, unknown> };
     return {

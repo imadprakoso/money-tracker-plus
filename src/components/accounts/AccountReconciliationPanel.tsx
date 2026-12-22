@@ -83,6 +83,8 @@ export function AccountReconciliationPanel({
 
   const [history, setHistory] = useState<AccountReconciliationWithWarning[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [schemaNotReady, setSchemaNotReady] = useState(false);
+  const [schemaNotReadyMessage, setSchemaNotReadyMessage] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -123,18 +125,46 @@ export function AccountReconciliationPanel({
   const currentFormKey = `${accountId}|${cutoffInput}|${parsedRealMinor ?? ""}`;
   const hasFreshPreview = preview !== null && previewKey === currentFormKey;
 
+  const isSchemaNotReadyResponse = useCallback(
+    (res: Response, json: Record<string, unknown>) =>
+      res.status === 503 || json.code === "RECONCILIATION_SCHEMA_NOT_READY",
+    []
+  );
+
+  const activateSchemaNotReady = useCallback((json: Record<string, unknown>) => {
+    const message =
+      typeof json.error === "string" && json.error.trim()
+        ? json.error
+        : "Fitur rekonsiliasi belum siap pada database ini.";
+    setSchemaNotReady(true);
+    setSchemaNotReadyMessage(message);
+    setPreview(null);
+    setPreviewKey(null);
+    setConfirmOpen(false);
+    setReversingRec(null);
+    setErr(null);
+    setMsg(null);
+  }, []);
+
   const loadHistory = useCallback(async () => {
     setHistoryLoading(true);
     try {
       const res = await fetch("/api/reconciliations", { cache: "no-store" });
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (isSchemaNotReadyResponse(res, data)) {
+        activateSchemaNotReady(data);
+        setHistory([]);
+        return;
+      }
       if (res.ok) {
-        const data = await res.json();
-        setHistory(data.reconciliations ?? []);
+        setSchemaNotReady(false);
+        setSchemaNotReadyMessage(null);
+        setHistory((data.reconciliations as AccountReconciliationWithWarning[]) ?? []);
       }
     } finally {
       setHistoryLoading(false);
     }
-  }, []);
+  }, [activateSchemaNotReady, isSchemaNotReadyResponse]);
 
   useEffect(() => {
     void loadHistory();
@@ -146,6 +176,9 @@ export function AccountReconciliationPanel({
   };
 
   const calculatePreview = async () => {
+    if (schemaNotReady) {
+      return;
+    }
     setErr(null);
     setMsg(null);
     if (!selectedAccount) {
@@ -173,7 +206,11 @@ export function AccountReconciliationPanel({
           real_balance_minor: parsedRealMinor,
         }),
       });
-      const json = await res.json().catch(() => ({}));
+      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (isSchemaNotReadyResponse(res, json)) {
+        activateSchemaNotReady(json);
+        return;
+      }
       if (!res.ok) {
         setErr(
           typeof json.error === "string"
@@ -194,6 +231,7 @@ export function AccountReconciliationPanel({
   };
 
   const canPost =
+    !schemaNotReady &&
     hasFreshPreview &&
     Boolean(reasonCode) &&
     (!positiveOnLiability || liabilityConfirmed) &&
@@ -201,6 +239,9 @@ export function AccountReconciliationPanel({
 
   const confirmAndPost = async () => {
     if (!preview || !reasonCode || !selectedAccount) return;
+    if (schemaNotReady) {
+      return;
+    }
     setErr(null);
     setMsg(null);
     setPosting(true);
@@ -218,7 +259,11 @@ export function AccountReconciliationPanel({
           note: note.trim(),
         }),
       });
-      const draftJson = await draftRes.json().catch(() => ({}));
+      const draftJson = (await draftRes.json().catch(() => ({}))) as Record<string, unknown>;
+      if (isSchemaNotReadyResponse(draftRes, draftJson)) {
+        activateSchemaNotReady(draftJson);
+        return;
+      }
       if (!draftRes.ok || !draftJson.reconciliation) {
         setConfirmOpen(false);
         setErr(
@@ -228,7 +273,7 @@ export function AccountReconciliationPanel({
         );
         return;
       }
-      const draft = draftJson.reconciliation;
+      const draft = draftJson.reconciliation as AccountReconciliationWithWarning;
 
       // Step 2: Guarded atomic post verified against reviewed preview snapshot
       const postRes = await fetch(`/api/reconciliations/${draft.id}/post`, {
@@ -241,7 +286,11 @@ export function AccountReconciliationPanel({
           expected_fingerprint: preview.ledger_fingerprint,
         }),
       });
-      const postJson = await postRes.json().catch(() => ({}));
+      const postJson = (await postRes.json().catch(() => ({}))) as Record<string, unknown>;
+      if (isSchemaNotReadyResponse(postRes, postJson)) {
+        activateSchemaNotReady(postJson);
+        return;
+      }
       setConfirmOpen(false);
       if (!postRes.ok) {
         const message =
@@ -272,6 +321,9 @@ export function AccountReconciliationPanel({
       setErr("Alasan pembalikan rekonsiliasi wajib diisi.");
       return;
     }
+    if (schemaNotReady) {
+      return;
+    }
     setErr(null);
     setMsg(null);
     setReversing(true);
@@ -281,7 +333,11 @@ export function AccountReconciliationPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reason: reverseReason.trim() }),
       });
-      const json = await res.json().catch(() => ({}));
+      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (isSchemaNotReadyResponse(res, json)) {
+        activateSchemaNotReady(json);
+        return;
+      }
       if (!res.ok) {
         setErr(
           typeof json.error === "string"
@@ -323,6 +379,27 @@ export function AccountReconciliationPanel({
           </div>
         </div>
 
+        {schemaNotReady && (
+          <div
+            data-testid="reconcil-schema-not-ready"
+            role="status"
+            className="flex items-start gap-2 rounded-xl border border-[var(--warning)] bg-muted p-3 text-sm text-foreground"
+          >
+            <AlertTriangle
+              size={18}
+              className="mt-0.5 shrink-0 text-[var(--warning)]"
+              aria-hidden="true"
+            />
+            <div className="space-y-1">
+              <p className="font-medium">
+                {schemaNotReadyMessage ?? "Fitur rekonsiliasi belum siap pada database ini."}
+              </p>
+              <p className="text-xs text-secondary">
+                Halaman Ringkasan, Akun, dan pencatatan transaksi tetap berjalan normal tanpa gangguan.
+              </p>
+            </div>
+          </div>
+        )}
         {err && <InlineFeedback kind="error">{err}</InlineFeedback>}
         {msg && <InlineFeedback kind="success">{msg}</InlineFeedback>}
 
@@ -447,7 +524,9 @@ export function AccountReconciliationPanel({
           <button
             type="button"
             className="quiet min-h-11"
-            disabled={previewLoading || !selectedAccount || parsedRealMinor === null}
+            disabled={
+              schemaNotReady || previewLoading || !selectedAccount || parsedRealMinor === null
+            }
             onClick={() => void calculatePreview()}
           >
             <RefreshCw size={16} aria-hidden="true" />
@@ -517,6 +596,10 @@ export function AccountReconciliationPanel({
         <h3 className="text-base font-semibold">Riwayat Rekonsiliasi</h3>
         {historyLoading ? (
           <div className="skeleton h-24 rounded-lg" />
+        ) : schemaNotReady ? (
+          <p className="text-sm text-secondary">
+            {schemaNotReadyMessage ?? "Fitur rekonsiliasi belum siap pada database ini."}
+          </p>
         ) : history.length === 0 ? (
           <p className="text-sm text-secondary">
             Belum ada rekonsiliasi akun. Pilih akun dan hitung preview untuk memulai.

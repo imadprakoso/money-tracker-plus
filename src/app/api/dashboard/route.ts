@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
+import { listReconciliationsForSharedRead } from "@/lib/data/reconciliation-schema";
 import { noStoreJson } from "@/lib/http";
 import { computeMonthlyReport, filterTransactions } from "@/domain/ledger";
 import { getCurrentJakartaMonthKey } from "@/domain/dates";
@@ -20,7 +21,7 @@ export async function GET(req: NextRequest) {
       repo.listTransactions(auth.user.id),
       repo.listBudgets(auth.user.id, monthKey),
       repo.listSavingsGoals(auth.user.id, false),
-      repo.listReconciliations(auth.user.id),
+      listReconciliationsForSharedRead(repo, auth.user.id),
     ]);
 
   const filters = {

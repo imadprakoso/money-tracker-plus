@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
+import { listReconciliationsForSharedRead } from "@/lib/data/reconciliation-schema";
 import { computeAllAccountBalances } from "@/domain/ledger";
 import { toErrorResponse } from "@/lib/http";
 
@@ -25,7 +26,7 @@ export async function GET(req: NextRequest) {
   const [accounts, transactions, reconciliations] = await Promise.all([
     repo.listAccounts(auth.user.id, includeArchived),
     repo.listTransactions(auth.user.id),
-    repo.listReconciliations(auth.user.id),
+    listReconciliationsForSharedRead(repo, auth.user.id),
   ]);
   return NextResponse.json({
     accounts: computeAllAccountBalances(accounts, transactions, reconciliations),

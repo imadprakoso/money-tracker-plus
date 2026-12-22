@@ -41,6 +41,15 @@ export class ConflictError extends DomainError {
   }
 }
 
+export class ReconciliationSchemaNotReadyError extends DomainError {
+  constructor(
+    message = "Fitur rekonsiliasi belum siap pada database ini.",
+    details?: Record<string, unknown>
+  ) {
+    super(message, 503, "RECONCILIATION_SCHEMA_NOT_READY", details);
+  }
+}
+
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 

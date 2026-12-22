@@ -4,6 +4,7 @@ import { assertValidUuid, NotFoundError } from "@/domain/errors";
 import { computeAccountBalance } from "@/domain/ledger";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
+import { listReconciliationsForSharedRead } from "@/lib/data/reconciliation-schema";
 import { toErrorResponse } from "@/lib/http";
 
 const PatchAccountSchema = z.object({
@@ -36,7 +37,7 @@ export async function GET(
     const [transactions, usageCount, reconciliations] = await Promise.all([
       repo.listTransactions(auth.user.id),
       repo.getAccountUsageCount(auth.user.id, validId),
-      repo.listReconciliations(auth.user.id, validId),
+      listReconciliationsForSharedRead(repo, auth.user.id, validId),
     ]);
     return NextResponse.json({
       account: {
