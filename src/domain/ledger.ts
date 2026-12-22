@@ -492,17 +492,10 @@ export function computeMonthlyReport(params: {
       };
     });
 
-  const accBalanceMap = new Map(
-    accountBalances.map((a) => [a.id, a.current_balance_minor])
-  );
-
   const savingsProgress: SavingsGoalProgressItem[] = savingsGoals
     .filter((g) => !g.is_archived && (g.status ?? "active") === "active")
     .map((g) => {
-      const linkedBalance = g.linked_account_id
-        ? accBalanceMap.get(g.linked_account_id) ?? 0
-        : 0;
-      const effectiveSaved = Math.max(g.current_saved_minor, linkedBalance);
+      const effectiveSaved = g.current_saved_minor;
       return {
         ...g,
         effective_saved_minor: effectiveSaved,
