@@ -173,6 +173,15 @@ export default function AccountsPage() {
 
   useEffect(() => {
     const q = sp.get("tab");
+    const accParam = sp.get("accountId") || undefined;
+    if (q === "reconciliation") {
+      setTab("accounts");
+      setReconciliationOpen(true);
+      if (accParam) {
+        setReconciliationAccountId(accParam);
+      }
+      return;
+    }
     if (q === "categories" || q === "budgets" || q === "goals" || q === "accounts") {
       setTab(q);
     }
@@ -870,8 +879,14 @@ export default function AccountsPage() {
                     type="button"
                     className="quiet min-h-11"
                     onClick={() => {
-                      setReconciliationAccountId(visibleAccounts[0]?.id);
-                      setReconciliationOpen((prev) => !prev);
+                      setReconciliationOpen((prev) => {
+                        const next = !prev;
+                        if (next) {
+                          const firstActive = bookAccounts.find((a) => !a.is_archived)?.id;
+                          setReconciliationAccountId(firstActive);
+                        }
+                        return next;
+                      });
                     }}
                   >
                     <Scale size={16} aria-hidden="true" />

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -26,6 +26,12 @@ import { Modal } from "@/components/ui/Modal";
 import { InlineFeedback } from "@/components/ui/Feedback";
 import { PrivateMoney } from "@/components/ui/VisibilityButton";
 import { parseAmountInputToMinor } from "@/components/ui/formatters";
+import {
+  createRequestGuard,
+  formatAccountTypeLabel,
+  isSchemaNotReadyError,
+  resolveNextSelectedAccountId,
+} from "./reconciliation-ui-helpers";
 
 const REASON_LABELS: Record<ReconciliationReasonCode, string> = {
   statement_sync: "Sinkronisasi mutasi bank / dompet",
@@ -52,6 +58,10 @@ interface AccountReconciliationPanelProps {
   onChanged: () => Promise<void>;
 }
 
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === "AbortError";
+}
+
 export function AccountReconciliationPanel({
   accounts,
   initialAccountId,
@@ -63,8 +73,19 @@ export function AccountReconciliationPanel({
     [accounts]
   );
 
-  const [accountId, setAccountId] = useState<string>(
-    () => initialAccountId || activeAccounts[0]?.id || ""
+  const prevInitialAccountIdRef = useRef<string | undefined>(undefined);
+  const historyGuardRef = useRef(createRequestGuard());
+  const previewGuardRef = useRef(createRequestGuard());
+  const postGuardRef = useRef(createRequestGuard());
+  const reverseGuardRef = useRef(createRequestGuard());
+
+  const [accountId, setAccountId] = useState<string>(() =>
+    resolveNextSelectedAccountId({
+      activeAccounts,
+      currentAccountId: "",
+      initialAccountId,
+      previousInitialAccountId: undefined,
+    })
   );
   const [cutoffInput, setCutoffInput] = useState<string>(() =>
     formatCutoffForBusinessInput(new Date().toISOString(), DEFAULT_BUSINESS_TIMEZONE)
@@ -83,6 +104,7 @@ export function AccountReconciliationPanel({
 
   const [history, setHistory] = useState<AccountReconciliationWithWarning[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [schemaNotReady, setSchemaNotReady] = useState(false);
   const [schemaNotReadyMessage, setSchemaNotReadyMessage] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -95,14 +117,30 @@ export function AccountReconciliationPanel({
   const [reversing, setReversing] = useState(false);
 
   useEffect(() => {
-    if (initialAccountId && activeAccounts.some((a) => a.id === initialAccountId)) {
-      setAccountId(initialAccountId);
-    } else if (activeAccounts.length > 0) {
-      setAccountId((prev) =>
-        prev && activeAccounts.some((a) => a.id === prev) ? prev : activeAccounts[0].id
-      );
-    }
+    setAccountId((prev) => {
+      const next = resolveNextSelectedAccountId({
+        activeAccounts,
+        currentAccountId: prev,
+        initialAccountId,
+        previousInitialAccountId: prevInitialAccountIdRef.current,
+      });
+      prevInitialAccountIdRef.current = initialAccountId;
+      return next;
+    });
   }, [initialAccountId, activeAccounts]);
+
+  useEffect(() => {
+    const hGuard = historyGuardRef.current;
+    const pGuard = previewGuardRef.current;
+    const postGuard = postGuardRef.current;
+    const rGuard = reverseGuardRef.current;
+    return () => {
+      hGuard.invalidate();
+      pGuard.invalidate();
+      postGuard.invalidate();
+      rGuard.invalidate();
+    };
+  }, []);
 
   const selectedAccount = useMemo(
     () => activeAccounts.find((a) => a.id === accountId) ?? null,
@@ -125,60 +163,98 @@ export function AccountReconciliationPanel({
   const currentFormKey = `${accountId}|${cutoffInput}|${parsedRealMinor ?? ""}`;
   const hasFreshPreview = preview !== null && previewKey === currentFormKey;
 
-  const isSchemaNotReadyResponse = useCallback(
-    (res: Response, json: Record<string, unknown>) =>
-      res.status === 503 || json.code === "RECONCILIATION_SCHEMA_NOT_READY",
-    []
-  );
-
-  const activateSchemaNotReady = useCallback((json: Record<string, unknown>) => {
+  const activateSchemaNotReady = useCallback((json: Record<string, unknown> | null) => {
     const message =
-      typeof json.error === "string" && json.error.trim()
+      json && typeof json.error === "string" && json.error.trim()
         ? json.error
         : "Fitur rekonsiliasi belum siap pada database ini.";
+    previewGuardRef.current.invalidate();
     setSchemaNotReady(true);
     setSchemaNotReadyMessage(message);
+    setHistoryError(null);
+    setHistory([]);
     setPreview(null);
     setPreviewKey(null);
+    setPreviewLoading(false);
     setConfirmOpen(false);
     setReversingRec(null);
     setErr(null);
     setMsg(null);
   }, []);
 
+  const clearPreview = useCallback(() => {
+    previewGuardRef.current.invalidate();
+    setPreview(null);
+    setPreviewKey(null);
+    setPreviewLoading(false);
+  }, []);
+
   const loadHistory = useCallback(async () => {
+    const req = historyGuardRef.current.begin();
     setHistoryLoading(true);
+    setHistoryError(null);
     try {
-      const res = await fetch("/api/reconciliations", { cache: "no-store" });
-      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      if (isSchemaNotReadyResponse(res, data)) {
+      const res = await fetch("/api/reconciliations", {
+        cache: "no-store",
+        signal: req.signal,
+      });
+      if (!historyGuardRef.current.isCurrent(req.id)) return;
+      const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!historyGuardRef.current.isCurrent(req.id)) return;
+
+      if (isSchemaNotReadyError(res.status, data)) {
         activateSchemaNotReady(data);
-        setHistory([]);
         return;
       }
-      if (res.ok) {
+      if (!res.ok) {
+        const message =
+          data && typeof data.error === "string" && data.error.trim()
+            ? data.error
+            : "Gagal memuat riwayat rekonsiliasi.";
         setSchemaNotReady(false);
         setSchemaNotReadyMessage(null);
-        setHistory((data.reconciliations as AccountReconciliationWithWarning[]) ?? []);
+        setHistoryError(message);
+        return;
       }
+      setSchemaNotReady(false);
+      setSchemaNotReadyMessage(null);
+      setHistoryError(null);
+      setHistory(
+        Array.isArray(data?.reconciliations)
+          ? (data.reconciliations as AccountReconciliationWithWarning[])
+          : []
+      );
+    } catch (fetchErr) {
+      if (isAbortError(fetchErr) || !historyGuardRef.current.isCurrent(req.id)) {
+        return;
+      }
+      setHistoryError("Koneksi bermasalah saat memuat riwayat rekonsiliasi. Coba lagi.");
     } finally {
-      setHistoryLoading(false);
+      if (historyGuardRef.current.isCurrent(req.id)) {
+        setHistoryLoading(false);
+      }
     }
-  }, [activateSchemaNotReady, isSchemaNotReadyResponse]);
+  }, [activateSchemaNotReady]);
 
   useEffect(() => {
     void loadHistory();
   }, [loadHistory]);
 
-  const clearPreview = () => {
-    setPreview(null);
-    setPreviewKey(null);
+  const resetForm = () => {
+    clearPreview();
+    setCutoffInput(
+      formatCutoffForBusinessInput(new Date().toISOString(), DEFAULT_BUSINESS_TIMEZONE)
+    );
+    setRealInput("");
+    setReasonCode("");
+    setNote("");
+    setLiabilityConfirmed(false);
+    setErr(null);
+    setMsg(null);
   };
 
   const calculatePreview = async () => {
-    if (schemaNotReady) {
-      return;
-    }
+    if (schemaNotReady) return;
     setErr(null);
     setMsg(null);
     if (!selectedAccount) {
@@ -194,11 +270,14 @@ export function AccountReconciliationPanel({
       return;
     }
 
+    const reqKey = currentFormKey;
+    const req = previewGuardRef.current.begin();
     setPreviewLoading(true);
     try {
       const res = await fetch("/api/reconciliations/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: req.signal,
         body: JSON.stringify({
           account_id: selectedAccount.id,
           cutoff_at: cutoffInput,
@@ -206,27 +285,38 @@ export function AccountReconciliationPanel({
           real_balance_minor: parsedRealMinor,
         }),
       });
-      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      if (isSchemaNotReadyResponse(res, json)) {
+      if (!previewGuardRef.current.isCurrent(req.id)) return;
+      const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!previewGuardRef.current.isCurrent(req.id)) return;
+
+      if (isSchemaNotReadyError(res.status, json)) {
         activateSchemaNotReady(json);
         return;
       }
-      if (!res.ok) {
+      if (!res.ok || !json?.preview) {
         setErr(
-          typeof json.error === "string"
+          json && typeof json.error === "string" && json.error.trim()
             ? json.error
             : "Gagal menghitung preview rekonsiliasi."
         );
-        clearPreview();
+        setPreview(null);
+        setPreviewKey(null);
         return;
       }
       setPreview(json.preview as ReconciliationPreview);
-      setPreviewKey(currentFormKey);
-      if (positiveOnLiability) {
+      setPreviewKey(reqKey);
+      if (isLiability && parsedRealMinor > 0) {
         setLiabilityConfirmed(false);
       }
+    } catch (fetchErr) {
+      if (isAbortError(fetchErr) || !previewGuardRef.current.isCurrent(req.id)) {
+        return;
+      }
+      setErr("Koneksi bermasalah saat menghitung preview. Silakan coba lagi.");
     } finally {
-      setPreviewLoading(false);
+      if (previewGuardRef.current.isCurrent(req.id)) {
+        setPreviewLoading(false);
+      }
     }
   };
 
@@ -238,18 +328,16 @@ export function AccountReconciliationPanel({
     !posting;
 
   const confirmAndPost = async () => {
-    if (!preview || !reasonCode || !selectedAccount) return;
-    if (schemaNotReady) {
-      return;
-    }
+    if (!preview || !reasonCode || !selectedAccount || schemaNotReady) return;
+    const req = postGuardRef.current.begin();
     setErr(null);
     setMsg(null);
     setPosting(true);
     try {
-      // Step 1: Create draft from reviewed cutoff & real balance
       const draftRes = await fetch("/api/reconciliations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: req.signal,
         body: JSON.stringify({
           account_id: selectedAccount.id,
           cutoff_at: preview.cutoff_at,
@@ -259,26 +347,29 @@ export function AccountReconciliationPanel({
           note: note.trim(),
         }),
       });
-      const draftJson = (await draftRes.json().catch(() => ({}))) as Record<string, unknown>;
-      if (isSchemaNotReadyResponse(draftRes, draftJson)) {
+      if (!postGuardRef.current.isCurrent(req.id)) return;
+      const draftJson = (await draftRes.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!postGuardRef.current.isCurrent(req.id)) return;
+
+      if (isSchemaNotReadyError(draftRes.status, draftJson)) {
         activateSchemaNotReady(draftJson);
         return;
       }
-      if (!draftRes.ok || !draftJson.reconciliation) {
+      if (!draftRes.ok || !draftJson?.reconciliation) {
         setConfirmOpen(false);
         setErr(
-          typeof draftJson.error === "string"
+          draftJson && typeof draftJson.error === "string" && draftJson.error.trim()
             ? draftJson.error
-            : "Gagal membuat draft rekonsiliasi."
+            : "Gagal membuat draf rekonsiliasi."
         );
         return;
       }
       const draft = draftJson.reconciliation as AccountReconciliationWithWarning;
 
-      // Step 2: Guarded atomic post verified against reviewed preview snapshot
       const postRes = await fetch(`/api/reconciliations/${draft.id}/post`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: req.signal,
         body: JSON.stringify({
           expected_ledger_balance_minor: preview.ledger_balance_minor,
           expected_real_balance_minor: preview.real_balance_minor,
@@ -286,15 +377,18 @@ export function AccountReconciliationPanel({
           expected_fingerprint: preview.ledger_fingerprint,
         }),
       });
-      const postJson = (await postRes.json().catch(() => ({}))) as Record<string, unknown>;
-      if (isSchemaNotReadyResponse(postRes, postJson)) {
+      if (!postGuardRef.current.isCurrent(req.id)) return;
+      const postJson = (await postRes.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!postGuardRef.current.isCurrent(req.id)) return;
+
+      if (isSchemaNotReadyError(postRes.status, postJson)) {
         activateSchemaNotReady(postJson);
         return;
       }
       setConfirmOpen(false);
       if (!postRes.ok) {
         const message =
-          typeof postJson.error === "string"
+          postJson && typeof postJson.error === "string" && postJson.error.trim()
             ? postJson.error
             : "Saldo buku berubah sejak preview. Muat ulang preview sebelum memposting.";
         clearPreview();
@@ -303,27 +397,33 @@ export function AccountReconciliationPanel({
         return;
       }
 
-      setMsg("Rekonsiliasi berhasil diposting. Saldo akun telah diperbarui tanpa mengubah laporan Pemasukan/Pengeluaran.");
+      setMsg("Rekonsiliasi berhasil diposting. Laporan Pemasukan/Pengeluaran tidak berubah.");
       clearPreview();
       setNote("");
       setRealInput("");
       setLiabilityConfirmed(false);
       await Promise.all([loadHistory(), onChanged()]);
+    } catch (fetchErr) {
+      if (isAbortError(fetchErr) || !postGuardRef.current.isCurrent(req.id)) {
+        return;
+      }
+      setConfirmOpen(false);
+      setErr("Koneksi bermasalah saat memposting rekonsiliasi. Periksa riwayat sebelum mengulang.");
     } finally {
-      setPosting(false);
+      if (postGuardRef.current.isCurrent(req.id)) {
+        setPosting(false);
+      }
     }
   };
 
   const confirmAndReverse = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!reversingRec) return;
+    if (!reversingRec || schemaNotReady) return;
     if (!reverseReason.trim()) {
       setErr("Alasan pembalikan rekonsiliasi wajib diisi.");
       return;
     }
-    if (schemaNotReady) {
-      return;
-    }
+    const req = reverseGuardRef.current.begin();
     setErr(null);
     setMsg(null);
     setReversing(true);
@@ -331,16 +431,21 @@ export function AccountReconciliationPanel({
       const res = await fetch(`/api/reconciliations/${reversingRec.id}/reverse`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: req.signal,
         body: JSON.stringify({ reason: reverseReason.trim() }),
       });
-      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      if (isSchemaNotReadyResponse(res, json)) {
+      if (!reverseGuardRef.current.isCurrent(req.id)) return;
+      const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!reverseGuardRef.current.isCurrent(req.id)) return;
+
+      if (isSchemaNotReadyError(res.status, json)) {
         activateSchemaNotReady(json);
         return;
       }
       if (!res.ok) {
+        setReversingRec(null);
         setErr(
-          typeof json.error === "string"
+          json && typeof json.error === "string" && json.error.trim()
             ? json.error
             : "Gagal membalik rekonsiliasi."
         );
@@ -348,10 +453,18 @@ export function AccountReconciliationPanel({
       }
       setReversingRec(null);
       setReverseReason("");
-      setMsg("Rekonsiliasi berhasil dibalik dengan entri pembalik baru. Saldo akun kembali sesuai.");
+      setMsg("Rekonsiliasi berhasil dibalik dengan entri pembalik baru.");
       await Promise.all([loadHistory(), onChanged()]);
+    } catch (fetchErr) {
+      if (isAbortError(fetchErr) || !reverseGuardRef.current.isCurrent(req.id)) {
+        return;
+      }
+      setReversingRec(null);
+      setErr("Koneksi bermasalah saat membalik rekonsiliasi. Silakan coba lagi.");
     } finally {
-      setReversing(false);
+      if (reverseGuardRef.current.isCurrent(req.id)) {
+        setReversing(false);
+      }
     }
   };
 
@@ -360,217 +473,271 @@ export function AccountReconciliationPanel({
     [accounts]
   );
 
-  return (
-    <section
-      data-testid="account-reconciliation-panel"
-      className="space-y-6"
-    >
-      <div className="panel space-y-5 p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1">
-            <h2 className="flex items-center gap-2 text-lg font-semibold">
-              <Scale size={20} aria-hidden="true" />
-              <span>{t("Rekonsiliasi Saldo")}</span>
-            </h2>
-            <p className="text-sm text-secondary">
-              Bandingkan saldo buku dari transaksi dengan saldo real pada waktu cutoff. Zona waktu bisnis:{" "}
-              <strong>{DEFAULT_BUSINESS_TIMEZONE}</strong> (WIB, UTC+7).
-            </p>
-          </div>
-        </div>
-
-        {schemaNotReady && (
-          <div
-            data-testid="reconcil-schema-not-ready"
-            role="status"
-            className="flex items-start gap-2 rounded-xl border border-[var(--warning)] bg-muted p-3 text-sm text-foreground"
-          >
+  // Compact single-surface not-ready state: hide unusable form, disabled buttons, and duplicate history.
+  if (schemaNotReady) {
+    return (
+      <section
+        data-testid="account-reconciliation-panel"
+        className="w-full"
+      >
+        <div
+          data-testid="reconcil-schema-not-ready"
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card px-5 py-4"
+        >
+          <div className="flex items-start gap-3">
             <AlertTriangle
               size={18}
               className="mt-0.5 shrink-0 text-[var(--warning)]"
               aria-hidden="true"
             />
-            <div className="space-y-1">
-              <p className="font-medium">
-                {schemaNotReadyMessage ?? "Fitur rekonsiliasi belum siap pada database ini."}
-              </p>
-              <p className="text-xs text-secondary">
-                Halaman Ringkasan, Akun, dan pencatatan transaksi tetap berjalan normal tanpa gangguan.
+            <div className="space-y-0.5">
+              <h2 className="text-[15px] font-medium text-foreground">
+                Rekonsiliasi belum tersedia
+              </h2>
+              <p className="text-[13px] leading-5 text-secondary">
+                {schemaNotReadyMessage ?? "Fitur rekonsiliasi belum siap pada database ini."}{" "}
+                Ringkasan, Akun, dan pencatatan transaksi tetap berjalan normal.
               </p>
             </div>
           </div>
-        )}
+          <button
+            type="button"
+            className="quiet min-h-11 shrink-0 rounded-lg px-3 text-[13px]"
+            onClick={() => void loadHistory()}
+            disabled={historyLoading}
+          >
+            <RefreshCw size={14} aria-hidden="true" />
+            <span>{historyLoading ? "Memeriksa…" : "Coba lagi"}</span>
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section
+      data-testid="account-reconciliation-panel"
+      className="space-y-6"
+    >
+      {/* Single primary surface */}
+      <div className="space-y-6 rounded-xl border bg-card p-5 sm:p-6">
+        <header className="flex flex-wrap items-baseline justify-between gap-2 border-b pb-4">
+          <div className="space-y-1">
+            <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+              <Scale size={18} className="text-secondary" aria-hidden="true" />
+              <span>{t("Rekonsiliasi Saldo")}</span>
+            </h2>
+            <p className="text-[13px] text-secondary">
+              Cocokkan saldo buku dengan saldo real tanpa mengubah Pemasukan atau Pengeluaran.
+            </p>
+          </div>
+          <span className="text-xs text-secondary">{DEFAULT_BUSINESS_TIMEZONE} · WIB</span>
+        </header>
+
         {err && <InlineFeedback kind="error">{err}</InlineFeedback>}
         {msg && <InlineFeedback kind="success">{msg}</InlineFeedback>}
 
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="field">
-            <label htmlFor="rec-account">Akun</label>
-            <select
-              id="rec-account"
-              value={accountId}
-              onChange={(e) => {
-                setAccountId(e.target.value);
-                setLiabilityConfirmed(false);
-                clearPreview();
-                setErr(null);
-              }}
-              className="control min-h-11"
-            >
-              {activeAccounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {`${acc.name} (${acc.type})`}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="field">
-            <label htmlFor="rec-cutoff">Waktu cutoff (WIB)</label>
-            <input
-              id="rec-cutoff"
-              type="datetime-local"
-              value={cutoffInput}
-              onChange={(e) => {
-                setCutoffInput(e.target.value);
-                clearPreview();
-              }}
-              className="control min-h-11"
-            />
-          </div>
-        </div>
-
-        {selectedAccount && (
-          <div className="rounded-xl border bg-muted p-3 text-sm text-secondary">
-            <p className="font-medium text-foreground">
-              {isLiability ? "Konvensi Akun Kewajiban (Liabilitas)" : "Konvensi Akun Aset"}
-            </p>
-            <p className="mt-1">{getSignConventionNote(selectedAccount)}</p>
-          </div>
-        )}
-
-        <div className="grid gap-4 md:grid-cols-2">
-          <div>
+        <div className="space-y-4">
+          {/* Row 1: Account | Cutoff */}
+          <div className="grid gap-4 md:grid-cols-2">
             <div className="field">
-              <label htmlFor="rec-real">Saldo real pada cutoff</label>
-              <input
-                id="rec-real"
-                type="text"
-                inputMode="text"
-                placeholder={isLiability ? "contoh: -11282180" : "contoh: 13461240"}
-                value={realInput}
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="rec-account" className="text-[13px] font-medium">
+                  Akun
+                </label>
+                {selectedAccount && (
+                  <span className="text-xs text-secondary">
+                    {formatAccountTypeLabel(selectedAccount.type)}
+                  </span>
+                )}
+              </div>
+              <select
+                id="rec-account"
+                value={accountId}
                 onChange={(e) => {
-                  setRealInput(e.target.value);
+                  setAccountId(e.target.value);
                   setLiabilityConfirmed(false);
                   clearPreview();
+                  setErr(null);
+                  setMsg(null);
                 }}
-                className="control min-h-11"
+                className="control min-h-11 rounded-lg"
+              >
+                {activeAccounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="rec-cutoff" className="text-[13px] font-medium">
+                Waktu cutoff (WIB)
+              </label>
+              <input
+                id="rec-cutoff"
+                type="datetime-local"
+                value={cutoffInput}
+                onChange={(e) => {
+                  setCutoffInput(e.target.value);
+                  clearPreview();
+                }}
+                className="control min-h-11 rounded-lg"
               />
             </div>
-            {positiveOnLiability && (
-              <div className="mt-2 space-y-2 rounded-xl border border-[var(--warning)] bg-muted p-3 text-xs">
-                <p className="font-medium text-[var(--warning)]">
-                  Anda memasukkan angka positif pada akun kewajiban. Pada konvensi buku ini, utang/tagihan berjalan dicatat sebagai angka negatif (contoh: -11282180). Aplikasi tidak mengubah angka secara diam-diam.
-                </p>
-                <label className="flex min-h-11 cursor-pointer items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={liabilityConfirmed}
-                    onChange={(e) => setLiabilityConfirmed(e.target.checked)}
-                    className="h-4 w-4"
-                  />
-                  <span>Saya sengaja memasukkan saldo positif pada akun kewajiban ini.</span>
+          </div>
+
+          {/* Row 2: Real balance | Reason */}
+          <div className="grid gap-4 md:grid-cols-2 md:items-start">
+            <div className="space-y-1.5">
+              <div className="field">
+                <label htmlFor="rec-real" className="text-[13px] font-medium">
+                  Saldo real pada cutoff
                 </label>
+                <input
+                  id="rec-real"
+                  type="text"
+                  inputMode="text"
+                  aria-describedby={selectedAccount ? "rec-real-help" : undefined}
+                  placeholder={isLiability ? "contoh: -11282180" : "contoh: 13461240"}
+                  value={realInput}
+                  onChange={(e) => {
+                    setRealInput(e.target.value);
+                    setLiabilityConfirmed(false);
+                    clearPreview();
+                  }}
+                  className="control min-h-11 rounded-lg tabular-nums"
+                />
               </div>
-            )}
+              {selectedAccount && (
+                <p id="rec-real-help" className="text-xs leading-5 text-secondary">
+                  {isLiability
+                    ? "Utang dicatat negatif (contoh: -11282180). Jangan masukkan sisa limit."
+                    : getSignConventionNote(selectedAccount)}
+                </p>
+              )}
+              {positiveOnLiability && (
+                <div className="mt-2 space-y-1.5 rounded-lg border border-[var(--warning)] bg-muted px-3 py-2.5 text-xs">
+                  <p className="text-[var(--warning)]">
+                    Angka positif terdeteksi pada akun kewajiban. Utang biasanya negatif.
+                  </p>
+                  <label className="flex min-h-11 cursor-pointer items-center gap-2 text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={liabilityConfirmed}
+                      onChange={(e) => setLiabilityConfirmed(e.target.checked)}
+                      className="h-4 w-4"
+                    />
+                    <span>Saya sengaja memasukkan saldo positif pada akun kewajiban ini.</span>
+                  </label>
+                </div>
+              )}
+            </div>
+
+            <div className="field">
+              <label htmlFor="rec-reason" className="text-[13px] font-medium">
+                Alasan
+              </label>
+              <select
+                id="rec-reason"
+                value={reasonCode}
+                onChange={(e) =>
+                  setReasonCode(
+                    e.target.value as "" | Exclude<ReconciliationReasonCode, "reversal">
+                  )
+                }
+                className="control min-h-11 rounded-lg"
+              >
+                <option value="">Pilih alasan…</option>
+                {SELECTABLE_REASONS.map((code) => (
+                  <option key={code} value={code}>
+                    {REASON_LABELS[code]}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
+          {/* Full-width optional note */}
           <div className="field">
-            <label htmlFor="rec-reason">Alasan</label>
-            <select
-              id="rec-reason"
-              value={reasonCode}
-              onChange={(e) =>
-                setReasonCode(
-                  e.target.value as "" | Exclude<ReconciliationReasonCode, "reversal">
-                )
-              }
-              className="control min-h-11"
+            <label htmlFor="rec-note" className="text-[13px] font-medium">
+              Catatan / referensi bukti (opsional)
+            </label>
+            <input
+              id="rec-note"
+              type="text"
+              maxLength={500}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="contoh: e-statement Des 2026 hal. 1"
+              className="control min-h-11 rounded-lg"
+            />
+          </div>
+
+          {/* Action row: Reset neutral left, Hitung preview as sole primary CTA */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <button
+              type="button"
+              className="quiet min-h-11 rounded-lg px-4 text-[13px]"
+              onClick={resetForm}
+              disabled={previewLoading || posting}
             >
-              <option value="">Pilih alasan...</option>
-              {SELECTABLE_REASONS.map((code) => (
-                <option key={code} value={code}>
-                  {REASON_LABELS[code]}
-                </option>
-              ))}
-            </select>
+              Reset
+            </button>
+            <button
+              type="button"
+              className="cta min-h-11 rounded-lg px-5 text-[13px]"
+              disabled={previewLoading || !selectedAccount || parsedRealMinor === null}
+              onClick={() => void calculatePreview()}
+            >
+              <RefreshCw size={15} aria-hidden="true" />
+              <span>{previewLoading ? "Menghitung…" : "Hitung preview"}</span>
+            </button>
           </div>
         </div>
 
-        <div className="field">
-          <label htmlFor="rec-note">Catatan / referensi bukti (opsional)</label>
-          <input
-            id="rec-note"
-            type="text"
-            maxLength={500}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="contoh: e-statement BCA Des 2026 hal. 1"
-            className="control min-h-11"
-          />
-        </div>
-
-        <div className="flex flex-wrap gap-3">
-          <button
-            type="button"
-            className="quiet min-h-11"
-            disabled={
-              schemaNotReady || previewLoading || !selectedAccount || parsedRealMinor === null
-            }
-            onClick={() => void calculatePreview()}
-          >
-            <RefreshCw size={16} aria-hidden="true" />
-            <span>{previewLoading ? "Menghitung..." : "Hitung Preview"}</span>
-          </button>
-
-          <button
-            type="button"
-            className="cta min-h-11"
-            disabled={!canPost}
-            onClick={() => setConfirmOpen(true)}
-          >
-            <CheckCircle2 size={16} aria-hidden="true" />
-            <span>Simpan & Posting Rekonsiliasi</span>
-          </button>
-        </div>
-
+        {/* Distinct preview review section — Posting rekonsiliasi is ONLY exposed here */}
         {preview && (
           <div
             data-testid="reconcil-preview-summary"
-            className="space-y-3 rounded-xl border bg-muted p-4"
+            className="space-y-4 border-t pt-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-secondary">
               <span>
-                Cutoff: <strong>{formatCutoffDisplay(preview.cutoff_at, preview.business_timezone)}</strong>
+                Tinjauan cutoff:{" "}
+                <strong className="text-foreground">
+                  {formatCutoffDisplay(preview.cutoff_at, preview.business_timezone)}
+                </strong>
               </span>
-              <span>Transaksi dihitung: {preview.ledger_transaction_count}</span>
+              <span className="tabular-nums">
+                {preview.ledger_transaction_count} transaksi dihitung
+              </span>
             </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="rounded-lg border bg-card p-3">
-                <p className="text-xs text-secondary">Saldo Buku</p>
-                <p className="mt-1 text-base font-semibold tabular-nums">
-                  <PrivateMoney minor={preview.ledger_balance_minor} currency={preview.currency} />
+
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div className="space-y-0.5">
+                <p className="text-xs text-secondary">Saldo buku</p>
+                <p className="text-base font-semibold tabular-nums">
+                  <PrivateMoney
+                    minor={preview.ledger_balance_minor}
+                    currency={preview.currency}
+                  />
                 </p>
               </div>
-              <div className="rounded-lg border bg-card p-3">
-                <p className="text-xs text-secondary">Saldo Real</p>
-                <p className="mt-1 text-base font-semibold tabular-nums">
-                  <PrivateMoney minor={preview.real_balance_minor} currency={preview.currency} />
+              <div className="space-y-0.5">
+                <p className="text-xs text-secondary">Saldo real</p>
+                <p className="text-base font-semibold tabular-nums">
+                  <PrivateMoney
+                    minor={preview.real_balance_minor}
+                    currency={preview.currency}
+                  />
                 </p>
               </div>
-              <div className="rounded-lg border bg-card p-3">
-                <p className="text-xs text-secondary">Selisih (Real - Buku)</p>
-                <p className="mt-1 text-base font-semibold tabular-nums">
+              <div className="space-y-0.5">
+                <p className="text-xs text-secondary">Selisih (real − buku)</p>
+                <p className="text-base font-semibold tabular-nums">
                   {formatMoney(preview.difference_minor, {
                     signed: true,
                     currency: preview.currency,
@@ -578,115 +745,226 @@ export function AccountReconciliationPanel({
                 </p>
               </div>
             </div>
-            <p className="text-sm text-secondary">{preview.effect_summary}</p>
-            <p className="text-xs text-secondary">
-              Penyesuaian rekonsiliasi <strong>tidak</strong> dihitung sebagai Pemasukan, Pengeluaran, atau Transfer dan tidak mengubah kategori atau laporan P&amp;L.
-            </p>
-            {!hasFreshPreview && (
-              <p className="text-xs font-medium text-[var(--warning)]">
-                Input telah berubah — tekan &ldquo;Hitung Preview&rdquo; lagi sebelum memposting.
+
+            <p className="text-[13px] text-secondary">{preview.effect_summary}</p>
+
+            {preview.backdated_warning?.is_stale && (
+              <p className="flex items-start gap-2 text-xs text-[var(--warning)]">
+                <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                <span>
+                  Ada perubahan backdated pada rekonsiliasi sebelumnya (
+                  {formatMoney(preview.backdated_warning.stale_delta_minor, {
+                    signed: true,
+                    currency: preview.currency,
+                  })}
+                  ).
+                </span>
               </p>
             )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <span className="text-xs text-secondary">
+                {hasFreshPreview
+                  ? reasonCode
+                    ? "Preview siap diposting."
+                    : "Pilih alasan sebelum memposting."
+                  : "Input berubah — hitung preview ulang."}
+              </span>
+              <button
+                type="button"
+                className="cta min-h-11 rounded-lg px-5 text-[13px]"
+                disabled={!canPost}
+                onClick={() => setConfirmOpen(true)}
+              >
+                <CheckCircle2 size={15} aria-hidden="true" />
+                <span>Posting rekonsiliasi</span>
+              </button>
+            </div>
           </div>
         )}
       </div>
 
-      {/* History & Backdated Warnings */}
-      <div data-testid="reconcil-history" className="panel space-y-4 p-5">
-        <h3 className="text-base font-semibold">Riwayat Rekonsiliasi</h3>
+      {/* Compact History Section */}
+      <div data-testid="reconcil-history" className="space-y-3">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <h3 className="text-sm font-medium text-foreground">Riwayat Rekonsiliasi</h3>
+          <span className="text-xs text-secondary tabular-nums">
+            {history.length} entri
+          </span>
+        </div>
+
         {historyLoading ? (
-          <div className="skeleton h-24 rounded-lg" />
-        ) : schemaNotReady ? (
-          <p className="text-sm text-secondary">
-            {schemaNotReadyMessage ?? "Fitur rekonsiliasi belum siap pada database ini."}
-          </p>
+          <div className="skeleton h-16 rounded-xl" />
+        ) : historyError ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-[13px]">
+            <span className="text-expense">{historyError}</span>
+            <button
+              type="button"
+              className="quiet min-h-11 rounded-lg px-3 text-xs"
+              onClick={() => void loadHistory()}
+            >
+              <RefreshCw size={14} aria-hidden="true" />
+              <span>Coba lagi</span>
+            </button>
+          </div>
         ) : history.length === 0 ? (
-          <p className="text-sm text-secondary">
-            Belum ada rekonsiliasi akun. Pilih akun dan hitung preview untuk memulai.
+          <p className="rounded-xl border bg-card px-4 py-3 text-[13px] text-secondary">
+            Belum ada riwayat rekonsiliasi.
           </p>
         ) : (
-          <div className="divide-y">
-            {history.map((rec) => {
-              const acc = accountsById.get(rec.account_id);
-              const isReversed = rec.status === "reversed";
-              const isReversalRow = Boolean(rec.reversal_of);
-              const statusLabel = isReversed
-                ? "Dibalik"
-                : isReversalRow
-                  ? "Pembalik"
-                  : rec.status === "posted"
-                    ? "Tercatat"
-                    : "Draf";
-              return (
-                <div key={rec.id} className="space-y-2 py-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="space-y-0.5">
-                      <p className="font-medium">
-                        {acc?.name ?? rec.account_id}{" "}
-                        <span className="ml-1 inline-flex rounded-full border bg-muted px-2 py-0.5 text-xs font-medium">
+          <div className="overflow-hidden rounded-xl border bg-card">
+            {/* Desktop table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-[13px]">
+                <thead className="border-b text-xs text-secondary">
+                  <tr>
+                    <th className="px-4 py-2.5 font-medium">Cutoff</th>
+                    <th className="px-4 py-2.5 font-medium">Akun</th>
+                    <th className="px-4 py-2.5 font-medium">Alasan</th>
+                    <th className="px-4 py-2.5 text-right font-medium">Selisih</th>
+                    <th className="px-4 py-2.5 font-medium">Status</th>
+                    <th className="px-4 py-2.5 text-right font-medium">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {history.map((rec) => {
+                    const acc = accountsById.get(rec.account_id);
+                    const isReversed = rec.status === "reversed";
+                    const isReversalRow = Boolean(rec.reversal_of);
+                    const statusLabel = isReversed
+                      ? "Dibalik"
+                      : isReversalRow
+                        ? "Pembalik"
+                        : rec.status === "posted"
+                          ? "Tercatat"
+                          : "Draf";
+                    return (
+                      <tr key={rec.id}>
+                        <td className="whitespace-nowrap px-4 py-3 text-xs text-secondary">
+                          {formatCutoffDisplay(rec.cutoff_at, rec.business_timezone)}
+                        </td>
+                        <td className="px-4 py-3 font-medium">
+                          {acc?.name ?? rec.account_id}
+                        </td>
+                        <td className="max-w-[220px] px-4 py-3 text-secondary">
+                          <div className="truncate" title={rec.note || REASON_LABELS[rec.reason_code]}>
+                            {REASON_LABELS[rec.reason_code] ?? rec.reason_code}
+                          </div>
+                          {rec.note && (
+                            <p className="truncate text-xs text-secondary" title={rec.note}>
+                              {rec.note}
+                            </p>
+                          )}
+                          {rec.backdated_warning?.is_stale && (
+                            <p className="mt-1 text-xs text-[var(--warning)]">
+                              Backdated{" "}
+                              {formatMoney(rec.backdated_warning.stale_delta_minor, {
+                                signed: true,
+                                currency: acc?.currency ?? "IDR",
+                              })}
+                            </p>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-right font-medium tabular-nums">
+                          {formatMoney(rec.difference_minor, {
+                            signed: true,
+                            currency: acc?.currency ?? "IDR",
+                          })}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-xs text-secondary">
                           {statusLabel}
-                        </span>
-                      </p>
-                      <p className="text-xs text-secondary">
-                        {formatCutoffDisplay(rec.cutoff_at, rec.business_timezone)} ·{" "}
-                        {REASON_LABELS[rec.reason_code] ?? rec.reason_code}
-                      </p>
-                      {rec.note && (
-                        <p className="text-xs text-secondary">{rec.note}</p>
-                      )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2 text-right">
+                          {rec.status === "posted" && !rec.reversal_of && (
+                            <button
+                              type="button"
+                              className="quiet min-h-11 rounded-lg px-3 text-xs text-expense"
+                              onClick={() => {
+                                setReversingRec(rec);
+                                setReverseReason("");
+                                setErr(null);
+                              }}
+                            >
+                              <RotateCcw size={13} aria-hidden="true" />
+                              <span>Balik</span>
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile stacked rows */}
+            <div className="divide-y md:hidden">
+              {history.map((rec) => {
+                const acc = accountsById.get(rec.account_id);
+                const isReversed = rec.status === "reversed";
+                const isReversalRow = Boolean(rec.reversal_of);
+                const statusLabel = isReversed
+                  ? "Dibalik"
+                  : isReversalRow
+                    ? "Pembalik"
+                    : rec.status === "posted"
+                      ? "Tercatat"
+                      : "Draf";
+                return (
+                  <div key={rec.id} className="space-y-1.5 px-4 py-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-[13px] font-medium">
+                          {acc?.name ?? rec.account_id}
+                        </p>
+                        <p className="text-xs text-secondary">
+                          {formatCutoffDisplay(rec.cutoff_at, rec.business_timezone)}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="text-[13px] font-semibold tabular-nums">
+                          {formatMoney(rec.difference_minor, {
+                            signed: true,
+                            currency: acc?.currency ?? "IDR",
+                          })}
+                        </p>
+                        <p className="text-xs text-secondary">{statusLabel}</p>
+                      </div>
                     </div>
-                    <div className="text-right tabular-nums">
-                      <p className="font-semibold">
-                        {formatMoney(rec.difference_minor, {
+                    <p className="text-xs text-secondary break-words">
+                      {REASON_LABELS[rec.reason_code] ?? rec.reason_code}
+                      {rec.note ? ` · ${rec.note}` : ""}
+                    </p>
+                    {rec.backdated_warning?.is_stale && (
+                      <p className="text-xs text-[var(--warning)]">
+                        Backdated terdeteksi (
+                        {formatMoney(rec.backdated_warning.stale_delta_minor, {
                           signed: true,
                           currency: acc?.currency ?? "IDR",
                         })}
+                        ).
                       </p>
-                      <p className="text-xs text-secondary">
-                        Buku {formatMoney(rec.ledger_balance_minor, { currency: acc?.currency ?? "IDR" })} → Real{" "}
-                        {formatMoney(rec.real_balance_minor, { currency: acc?.currency ?? "IDR" })}
-                      </p>
-                    </div>
-                  </div>
-
-                  {rec.backdated_warning?.is_stale && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--warning)] bg-muted p-3 text-xs">
-                      <div className="flex items-start gap-2">
-                        <AlertTriangle size={16} className="mt-0.5 shrink-0 text-[var(--warning)]" aria-hidden="true" />
-                        <span>
-                          Transaksi backdated terdeteksi pada cutoff ini. Saldo buku saat cutoff berubah{" "}
-                          <strong>
-                            {formatMoney(rec.backdated_warning.stale_delta_minor, {
-                              signed: true,
-                              currency: acc?.currency ?? "IDR",
-                            })}
-                          </strong>{" "}
-                          ({rec.backdated_warning.stale_tx_count_delta >= 0 ? "+" : ""}
-                          {rec.backdated_warning.stale_tx_count_delta} transaksi), sehingga snapshot ini tidak lagi cocok. Riwayat tidak diubah otomatis; balik rekonsiliasi ini atau buat rekonsiliasi baru.
-                        </span>
+                    )}
+                    {rec.status === "posted" && !rec.reversal_of && (
+                      <div className="pt-1">
+                        <button
+                          type="button"
+                          className="quiet min-h-11 rounded-lg px-3 text-xs text-expense"
+                          onClick={() => {
+                            setReversingRec(rec);
+                            setReverseReason("");
+                            setErr(null);
+                          }}
+                        >
+                          <RotateCcw size={13} aria-hidden="true" />
+                          <span>Balik Rekonsiliasi</span>
+                        </button>
                       </div>
-                    </div>
-                  )}
-
-                  {rec.status === "posted" && !rec.reversal_of && (
-                    <div className="pt-1">
-                      <button
-                        type="button"
-                        className="quiet min-h-11 text-sm text-expense"
-                        onClick={() => {
-                          setReversingRec(rec);
-                          setReverseReason("");
-                          setErr(null);
-                        }}
-                      >
-                        <RotateCcw size={15} aria-hidden="true" />
-                        <span>Balik Rekonsiliasi</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>
@@ -696,34 +974,53 @@ export function AccountReconciliationPanel({
         <Modal
           title="Konfirmasi Posting Rekonsiliasi"
           close={() => setConfirmOpen(false)}
+          dismissDisabled={posting}
         >
           <div className="space-y-4 text-sm">
-            <p>
-              Anda akan memposting penyesuaian saldo non-P&amp;L untuk{" "}
-              <strong>{preview.account_name}</strong> pada cutoff{" "}
-              <strong>{formatCutoffDisplay(preview.cutoff_at, preview.business_timezone)}</strong>.
-            </p>
-            <div className="space-y-1 rounded-xl border bg-muted p-3 tabular-nums">
-              <div className="flex justify-between">
+            <div className="space-y-1.5 rounded-lg border bg-muted p-3 text-[13px] tabular-nums">
+              <div className="flex justify-between gap-2">
+                <span className="text-secondary">Akun</span>
+                <span className="font-medium">{preview.account_name}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-secondary">Cutoff</span>
+                <span>{formatCutoffDisplay(preview.cutoff_at, preview.business_timezone)}</span>
+              </div>
+              <div className="flex justify-between gap-2">
                 <span className="text-secondary">Saldo buku</span>
                 <span>{formatMoney(preview.ledger_balance_minor, { currency: preview.currency })}</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex justify-between gap-2">
                 <span className="text-secondary">Saldo real</span>
                 <span>{formatMoney(preview.real_balance_minor, { currency: preview.currency })}</span>
               </div>
-              <div className="flex justify-between border-t pt-1 font-semibold">
+              <div className="flex justify-between gap-2 border-t pt-1.5 font-semibold">
                 <span>Selisih diposting</span>
-                <span>{formatMoney(preview.difference_minor, { signed: true, currency: preview.currency })}</span>
+                <span>
+                  {formatMoney(preview.difference_minor, {
+                    signed: true,
+                    currency: preview.currency,
+                  })}
+                </span>
               </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-secondary">Alasan</span>
+                <span>{reasonCode ? REASON_LABELS[reasonCode] : "—"}</span>
+              </div>
+              {note.trim() && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-secondary">Catatan</span>
+                  <span className="max-w-[200px] break-words text-right">{note.trim()}</span>
+                </div>
+              )}
             </div>
             <p className="text-xs text-secondary">
-              Entri yang sudah diposting bersifat immutable dan tidak dapat dihapus. Jika ada kesalahan, Anda harus membaliknya melalui aksi Balik Rekonsiliasi.
+              Entri tercatat bersifat immutable. Koreksi dilakukan lewat entri pembalik baru.
             </p>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                className="quiet min-h-11"
+                className="quiet min-h-11 rounded-lg px-4"
                 onClick={() => setConfirmOpen(false)}
                 disabled={posting}
               >
@@ -731,11 +1028,11 @@ export function AccountReconciliationPanel({
               </button>
               <button
                 type="button"
-                className="cta min-h-11"
+                className="cta min-h-11 rounded-lg px-4"
                 disabled={posting}
                 onClick={() => void confirmAndPost()}
               >
-                {posting ? "Memposting..." : "Ya, Posting Rekonsiliasi"}
+                {posting ? "Memposting…" : "Ya, Posting Rekonsiliasi"}
               </button>
             </div>
           </div>
@@ -747,17 +1044,18 @@ export function AccountReconciliationPanel({
         <Modal
           title="Balik Rekonsiliasi"
           close={() => setReversingRec(null)}
+          dismissDisabled={reversing}
         >
           <form onSubmit={(e) => void confirmAndReverse(e)} className="space-y-4 text-sm">
-            <p>
-              Tindakan ini membuat entri pembalik baru sebesar{" "}
-              <strong>
+            <p className="text-[13px]">
+              Membuat entri pembalik sebesar{" "}
+              <strong className="tabular-nums">
                 {formatMoney(-reversingRec.difference_minor, {
                   signed: true,
                   currency: accountsById.get(reversingRec.account_id)?.currency ?? "IDR",
                 })}
               </strong>{" "}
-              dan menandai rekonsiliasi awal sebagai Dibalik. Riwayat awal tetap tersimpan untuk audit.
+              dan menandai entri awal sebagai Dibalik.
             </p>
             <div className="field">
               <label htmlFor="rec-reverse-reason">Alasan pembalikan</label>
@@ -769,13 +1067,13 @@ export function AccountReconciliationPanel({
                 value={reverseReason}
                 onChange={(e) => setReverseReason(e.target.value)}
                 placeholder="contoh: Ada transaksi lama yang baru tercatat"
-                className="control min-h-11"
+                className="control min-h-11 rounded-lg"
               />
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                className="quiet min-h-11"
+                className="quiet min-h-11 rounded-lg px-4"
                 onClick={() => setReversingRec(null)}
                 disabled={reversing}
               >
@@ -783,10 +1081,10 @@ export function AccountReconciliationPanel({
               </button>
               <button
                 type="submit"
-                className="cta min-h-11"
+                className="quiet min-h-11 rounded-lg border-expense px-4 text-expense"
                 disabled={reversing || !reverseReason.trim()}
               >
-                {reversing ? "Memproses..." : "Ya, Balik Rekonsiliasi"}
+                {reversing ? "Memproses…" : "Ya, Balik Rekonsiliasi"}
               </button>
             </div>
           </form>
