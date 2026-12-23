@@ -65,6 +65,7 @@ import type {
   LedgerRepository,
   LocalAuthUser,
   ReceiptWithLink,
+  ReconciliationReadContext,
   UpdateAccountInput,
   UpdateCategoryInput,
   UpdateTransactionInput,
@@ -2410,7 +2411,8 @@ export class LocalLedgerRepository implements LedgerRepository {
 
   async listReconciliations(
     ownerId: string,
-    accountId?: string
+    accountId?: string,
+    context?: ReconciliationReadContext
   ): Promise<AccountReconciliationWithWarning[]> {
     const store = this.readStore();
     const allRecs = (store.account_reconciliations ?? []).filter(
@@ -2423,10 +2425,30 @@ export class LocalLedgerRepository implements LedgerRepository {
         if (diff !== 0) return diff;
         return Date.parse(b.created_at) - Date.parse(a.created_at);
       });
-    const accountsById = new Map(
-      store.accounts.filter((a) => a.owner_id === ownerId).map((a) => [a.id, a])
+    if (filtered.length === 0) {
+      return [];
+    }
+    const needsWarningCheck = filtered.some(
+      (rec) => rec.status === "posted" && !rec.reversal_of
     );
-    const ownerTxs = store.transactions.filter((t) => t.owner_id === ownerId);
+    if (!needsWarningCheck) {
+      return filtered.map((rec) => ({
+        ...rec,
+        backdated_warning: null,
+      }));
+    }
+    const [accountsRaw, transactionsRaw] = await Promise.all([
+      context?.accounts
+        ? Promise.resolve(context.accounts)
+        : Promise.resolve(store.accounts.filter((a) => a.owner_id === ownerId)),
+      context?.transactions
+        ? Promise.resolve(context.transactions)
+        : Promise.resolve(store.transactions.filter((t) => t.owner_id === ownerId)),
+    ]);
+    const accountsById = new Map(
+      accountsRaw.filter((a) => a.owner_id === ownerId).map((a) => [a.id, a])
+    );
+    const ownerTxs = transactionsRaw.filter((t) => t.owner_id === ownerId);
 
     return filtered.map((rec) => {
       const acc = accountsById.get(rec.account_id);

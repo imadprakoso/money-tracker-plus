@@ -14,14 +14,19 @@ export async function GET(req: NextRequest) {
   const monthKey = sp.get("month") || getCurrentJakartaMonthKey();
   const repo = await getRepository();
 
+  const accountsPromise = repo.listAccounts(auth.user.id, true);
+  const transactionsPromise = repo.listTransactions(auth.user.id);
   const [accounts, categories, transactions, budgets, savingsGoals, reconciliations] =
     await Promise.all([
-      repo.listAccounts(auth.user.id, true),
+      accountsPromise,
       repo.listCategories(auth.user.id, true),
-      repo.listTransactions(auth.user.id),
+      transactionsPromise,
       repo.listBudgets(auth.user.id, monthKey),
-      repo.listSavingsGoals(auth.user.id, false),
-      listReconciliationsForSharedRead(repo, auth.user.id),
+      repo.listSavingsGoals(auth.user.id, true),
+      listReconciliationsForSharedRead(repo, auth.user.id, undefined, {
+        accounts: accountsPromise,
+        transactions: transactionsPromise,
+      }),
     ]);
 
   const filters = {
@@ -56,6 +61,9 @@ export async function GET(req: NextRequest) {
     recent_posted: recentPosted,
     categories,
     accounts,
+    account_balances: summary.account_balances,
+    budgets,
+    savings_goals: savingsGoals,
     transactions,
     reconciliations,
   });

@@ -147,6 +147,11 @@ export interface UpdateTransactionInput {
   }>;
 }
 
+export interface ReconciliationReadContext {
+  accounts?: Account[] | Promise<Account[]>;
+  transactions?: Transaction[] | Promise<Transaction[]>;
+}
+
 export interface LedgerRepository {
   readonly mode: "local" | "supabase";
 
@@ -347,7 +352,8 @@ export interface LedgerRepository {
   // Account Reconciliations
   listReconciliations(
     ownerId: string,
-    accountId?: string
+    accountId?: string,
+    context?: ReconciliationReadContext
   ): Promise<AccountReconciliationWithWarning[]>;
   getReconciliation(
     ownerId: string,

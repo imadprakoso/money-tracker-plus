@@ -63,6 +63,7 @@ import type {
   CreateTransactionInput,
   LedgerRepository,
   ReceiptWithLink,
+  ReconciliationReadContext,
   UpdateAccountInput,
   UpdateCategoryInput,
   UpdateTransactionInput,
@@ -1673,13 +1674,34 @@ export class SupabaseLedgerRepository implements LedgerRepository {
 
   async listReconciliations(
     ownerId: string,
-    accountId?: string
+    accountId?: string,
+    context?: ReconciliationReadContext
   ): Promise<AccountReconciliationWithWarning[]> {
-    const [allRecs, accounts, transactions] = await Promise.all([
-      this.fetchAllReconciliationRows(ownerId, accountId),
-      this.listAccounts(ownerId, true),
-      this.listTransactions(ownerId),
+    const allRecs = await this.fetchAllReconciliationRows(ownerId, accountId);
+    if (allRecs.length === 0) {
+      return [];
+    }
+    const needsWarningCheck = allRecs.some(
+      (rec) => rec.status === "posted" && !rec.reversal_of
+    );
+    if (!needsWarningCheck) {
+      return allRecs.map((rec) => ({
+        ...rec,
+        backdated_warning: null,
+      }));
+    }
+    const [accountsRaw, transactionsRaw] = await Promise.all([
+      context?.accounts ? Promise.resolve(context.accounts) : this.listAccounts(ownerId, true),
+      context?.transactions
+        ? Promise.resolve(context.transactions)
+        : this.listTransactions(ownerId),
     ]);
+    const accounts = context?.accounts
+      ? accountsRaw.filter((a) => a.owner_id === ownerId)
+      : accountsRaw;
+    const transactions = context?.transactions
+      ? transactionsRaw.filter((t) => t.owner_id === ownerId)
+      : transactionsRaw;
     const accountsById = new Map(accounts.map((a) => [a.id, a]));
     return allRecs.map((rec) => {
       const acc = accountsById.get(rec.account_id);

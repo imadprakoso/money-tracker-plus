@@ -23,10 +23,15 @@ export async function GET(req: NextRequest) {
   const includeArchived =
     req.nextUrl.searchParams.get("includeArchived") !== "false";
   const repo = await getRepository();
+  const accountsPromise = repo.listAccounts(auth.user.id, includeArchived);
+  const transactionsPromise = repo.listTransactions(auth.user.id);
   const [accounts, transactions, reconciliations] = await Promise.all([
-    repo.listAccounts(auth.user.id, includeArchived),
-    repo.listTransactions(auth.user.id),
-    listReconciliationsForSharedRead(repo, auth.user.id),
+    accountsPromise,
+    transactionsPromise,
+    listReconciliationsForSharedRead(repo, auth.user.id, undefined, {
+      accounts: accountsPromise,
+      transactions: transactionsPromise,
+    }),
   ]);
   return noStoreJson({
     accounts: computeAllAccountBalances(accounts, transactions, reconciliations),
