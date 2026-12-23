@@ -3,6 +3,7 @@ import type {
   AccountReconciliation,
   Budget,
   Category,
+  CurrencyCode,
   SavingsGoal,
   SavingsGoalStatus,
   Transaction,
@@ -10,6 +11,29 @@ import type {
 import { addDaysToLocalDate, getMonthDateBounds, getPreviousMonthKey } from "./dates";
 import { ConflictError, ValidationError } from "./errors";
 import { assertIntegerMinor } from "./money";
+
+export interface BalanceLedgerRow {
+  id: string;
+  owner_id: string;
+  local_date: string;
+  type: Transaction["type"];
+  status: Transaction["status"];
+  is_expected: boolean;
+  is_refund: boolean;
+  account_id: string;
+  destination_account_id: string | null;
+  amount_minor: number;
+  currency: CurrencyCode;
+  adjustment_direction: Transaction["adjustment_direction"];
+  reverses_transaction_id?: string | null;
+  category_id: string | null;
+  deleted_at: string | null;
+}
+
+export interface SplitCategoryRef {
+  transaction_id: string;
+  category_id: string | null;
+}
 
 export function isVoidedTransaction(tx: Pick<Transaction, "voided_at">): boolean {
   return Boolean(tx.voided_at);
@@ -124,7 +148,7 @@ export function buildReversalTransactionInput(original: Transaction, reason: str
  * while a transfer/payment into the credit card account increases (moves toward 0).
  * Both voided originals and reversals stay `posted` so original + reversal net to 0.
  */
-export function getAccountDeltaMinor(tx: Transaction, accountId: string): number {
+export function getAccountDeltaMinor(tx: BalanceLedgerRow, accountId: string): number {
   if (tx.deleted_at || tx.status !== "posted" || tx.is_expected) {
     return 0;
   }
@@ -168,7 +192,7 @@ export function getAccountDeltaMinor(tx: Transaction, accountId: string): number
  */
 export function computeAccountBalance(
   account: Account,
-  transactions: Transaction[],
+  transactions: ReadonlyArray<BalanceLedgerRow>,
   reconciliations: AccountReconciliation[] = []
 ): number {
   let balance = assertIntegerMinor(account.opening_balance_minor, "opening_balance_minor");
@@ -190,7 +214,7 @@ export interface AccountWithBalance extends Account {
 
 export function computeAllAccountBalances(
   accounts: Account[],
-  transactions: Transaction[],
+  transactions: ReadonlyArray<BalanceLedgerRow>,
   reconciliations: AccountReconciliation[] = []
 ): AccountWithBalance[] {
   return accounts.map((acc) => {
@@ -448,11 +472,54 @@ function summarizePeriodTotals(
   };
 }
 
-export function computeMonthlyReport(params: {
+export const SUPPORTED_CURRENCIES: readonly CurrencyCode[] = ["IDR", "USD", "SGD", "JPY"];
+
+export function computeTransactionMonths(
+  rows: ReadonlyArray<Pick<BalanceLedgerRow, "local_date" | "deleted_at">>
+): string[] {
+  const keys = new Set<string>();
+  for (const row of rows) {
+    if (!row.deleted_at && row.local_date.length >= 7) {
+      keys.add(row.local_date.slice(0, 7));
+    }
+  }
+  return Array.from(keys).sort().reverse();
+}
+
+export function computeCategoryUsageCounts(
+  rows: ReadonlyArray<Pick<BalanceLedgerRow, "id" | "type" | "category_id" | "deleted_at">>,
+  splitRefs: ReadonlyArray<SplitCategoryRef>
+): Record<string, number> {
+  const splitsByTx = new Map<string, Array<string | null>>();
+  for (const ref of splitRefs) {
+    const list = splitsByTx.get(ref.transaction_id) ?? [];
+    list.push(ref.category_id);
+    splitsByTx.set(ref.transaction_id, list);
+  }
+  const counts: Record<string, number> = {};
+  for (const row of rows) {
+    if (row.deleted_at || row.type === "transfer") continue;
+    const txSplits = splitsByTx.get(row.id);
+    if (txSplits && txSplits.length > 0) {
+      for (const catId of txSplits) {
+        if (catId) {
+          counts[catId] = (counts[catId] ?? 0) + 1;
+        }
+      }
+    } else if (row.category_id) {
+      counts[row.category_id] = (counts[row.category_id] ?? 0) + 1;
+    }
+  }
+  return counts;
+}
+
+export function computeScopedMonthlyReport(params: {
   monthKey: string;
   accounts: Account[];
   categories: Category[];
-  transactions: Transaction[];
+  balanceLedgerRows: ReadonlyArray<BalanceLedgerRow>;
+  periodTransactions: Transaction[];
+  draftCount: number;
   budgets: Budget[];
   savingsGoals: SavingsGoal[];
   filters?: TransactionFilters;
@@ -462,7 +529,9 @@ export function computeMonthlyReport(params: {
     monthKey,
     accounts,
     categories,
-    transactions,
+    balanceLedgerRows,
+    periodTransactions,
+    draftCount,
     budgets,
     savingsGoals,
     filters,
@@ -473,7 +542,7 @@ export function computeMonthlyReport(params: {
   const prevBounds = getMonthDateBounds(prevMonthKey);
 
   const categoriesById = new Map(categories.map((c) => [c.id, c]));
-  const accountBalances = computeAllAccountBalances(accounts, transactions, reconciliations);
+  const accountBalances = computeAllAccountBalances(accounts, balanceLedgerRows, reconciliations);
 
   // Total active balances exclude archived accounts, while net worth includes all
   const totalActiveBalance = accountBalances
@@ -482,23 +551,19 @@ export function computeMonthlyReport(params: {
   const totalNetWorth = accountBalances.reduce((acc, a) => acc + a.current_balance_minor, 0);
 
   const curr = summarizePeriodTotals(
-    transactions,
+    periodTransactions,
     bounds.startDate,
     bounds.endDate,
     categoriesById,
     filters
   );
   const prev = summarizePeriodTotals(
-    transactions,
+    periodTransactions,
     prevBounds.startDate,
     prevBounds.endDate,
     categoriesById,
     filters
   );
-
-  const draftCount = transactions.filter(
-    (tx) => !tx.deleted_at && tx.status === "draft"
-  ).length;
 
   const spendByCatId = new Map<string, number>();
   for (const item of curr.spendingByCategory) {
@@ -558,6 +623,86 @@ export function computeMonthlyReport(params: {
     savings_progress: savingsProgress,
     account_balances: accountBalances,
   };
+}
+
+export function computeMonthlySummariesByCurrency(params: {
+  monthKey: string;
+  accounts: Account[];
+  categories: Category[];
+  balanceLedgerRows: ReadonlyArray<BalanceLedgerRow>;
+  periodTransactions: Transaction[];
+  budgets: Budget[];
+  savingsGoals: SavingsGoal[];
+  filters?: TransactionFilters;
+  reconciliations?: AccountReconciliation[];
+}): Partial<Record<CurrencyCode, MonthlyReportSummary>> {
+  const {
+    monthKey,
+    accounts,
+    categories,
+    balanceLedgerRows,
+    periodTransactions,
+    budgets,
+    savingsGoals,
+    filters,
+    reconciliations = [],
+  } = params;
+  const present = new Set<CurrencyCode>();
+  const supported = new Set<string>(SUPPORTED_CURRENCIES);
+  const add = (cur: string | undefined | null) => {
+    if (cur && supported.has(cur)) present.add(cur as CurrencyCode);
+  };
+  for (const a of accounts) add(a.currency);
+  for (const t of periodTransactions) add(t.currency);
+  for (const b of budgets) add(b.currency ?? "IDR");
+  for (const g of savingsGoals) add(g.currency ?? "IDR");
+
+  const result: Partial<Record<CurrencyCode, MonthlyReportSummary>> = {};
+  for (const cur of SUPPORTED_CURRENCIES) {
+    if (!present.has(cur)) continue;
+    const curRows = balanceLedgerRows.filter((r) => r.currency === cur);
+    const curDraftCount = curRows.filter((r) => !r.deleted_at && r.status === "draft").length;
+    result[cur] = computeScopedMonthlyReport({
+      monthKey,
+      accounts: accounts.filter((a) => a.currency === cur),
+      categories,
+      balanceLedgerRows: curRows,
+      periodTransactions: periodTransactions.filter((t) => t.currency === cur),
+      draftCount: curDraftCount,
+      budgets: budgets.filter((b) => (b.currency ?? "IDR") === cur),
+      savingsGoals: savingsGoals.filter((g) => (g.currency ?? "IDR") === cur),
+      filters,
+      reconciliations,
+    });
+  }
+  return result;
+}
+
+export function computeMonthlyReport(params: {
+  monthKey: string;
+  accounts: Account[];
+  categories: Category[];
+  transactions: Transaction[];
+  budgets: Budget[];
+  savingsGoals: SavingsGoal[];
+  filters?: TransactionFilters;
+  reconciliations?: AccountReconciliation[];
+}): MonthlyReportSummary {
+  const draftCount = params.transactions.filter(
+    (tx) => !tx.deleted_at && tx.status === "draft"
+  ).length;
+  return computeScopedMonthlyReport({
+    monthKey: params.monthKey,
+    accounts: params.accounts,
+    categories: params.categories,
+    balanceLedgerRows: params.transactions,
+    periodTransactions: params.transactions,
+    draftCount,
+    budgets: params.budgets,
+    savingsGoals: params.savingsGoals,
+    filters: params.filters,
+    reconciliations: params.reconciliations,
+  });
 }
 
 /**

@@ -236,6 +236,9 @@ describe("Account Reconciliation API & Repository Integration", () => {
     expect(bcaBefore.current_balance_minor).toBe(800_000);
 
     const dashBefore = await (await dashboardRoute(new NextRequest("http://localhost/api/dashboard?month=2026-12"))).json();
+    const txCountBefore = (await repo.listTransactions(userA.id)).length;
+    expect(dashBefore.response_version).toBe(2);
+    expect("transactions" in dashBefore).toBe(false);
 
     // Tampered expected balance MUST be rejected (409)
     const tampered = await postReconciliationRoute(
@@ -287,6 +290,7 @@ describe("Account Reconciliation API & Repository Integration", () => {
     expect(freshDraft.difference_minor).toBe(200_000);
 
     const dashPrePost = await (await dashboardRoute(new NextRequest("http://localhost/api/dashboard?month=2026-12"))).json();
+    const txCountPrePost = (await repo.listTransactions(userA.id)).length;
 
     const postRes = await postReconciliationRoute(
       jsonReq(`http://localhost/api/reconciliations/${freshDraft.id}/post`, "POST", {
@@ -319,13 +323,16 @@ describe("Account Reconciliation API & Repository Integration", () => {
     expect(bcaAfter.current_balance_minor).toBe(950_000);
 
     const dashPost = await (await dashboardRoute(new NextRequest("http://localhost/api/dashboard?month=2026-12"))).json();
+    const txCountPost = (await repo.listTransactions(userA.id)).length;
+    expect(dashPost.response_version).toBe(2);
+    expect("transactions" in dashPost).toBe(false);
     expect(dashPost.summary.income_minor).toBe(dashPrePost.summary.income_minor);
     expect(dashPost.summary.expense_minor).toBe(dashPrePost.summary.expense_minor);
     expect(dashPost.summary.transfer_volume_minor).toBe(dashPrePost.summary.transfer_volume_minor);
     expect(dashPost.summary.spending_by_category).toEqual(dashPrePost.summary.spending_by_category);
-    expect(dashPost.transactions.length).toBe(dashPrePost.transactions.length);
+    expect(txCountPost).toBe(txCountPrePost);
     expect(dashPost.summary.total_active_balance_minor).toBe(dashPrePost.summary.total_active_balance_minor + 200_000);
-    expect(dashBefore.transactions.length).toBe(1);
+    expect(txCountBefore).toBe(1);
 
     // Same account + cutoff duplicate active post MUST fail (409)
     const dupCutoffDraft = await (

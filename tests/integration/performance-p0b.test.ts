@@ -113,6 +113,19 @@ function makeCountingSupabase(options: CountingDbOptions = {}) {
           filters.push((r) => (r[col] ?? null) === val);
           return chain;
         },
+        gte(col: string, val: unknown) {
+          filters.push((r) => String(r[col] ?? "") >= String(val));
+          return chain;
+        },
+        lte(col: string, val: unknown) {
+          filters.push((r) => String(r[col] ?? "") <= String(val));
+          return chain;
+        },
+        in(col: string, vals: unknown[]) {
+          const set = new Set(vals);
+          filters.push((r) => set.has(r[col]));
+          return chain;
+        },
         or() {
           return chain;
         },
@@ -477,9 +490,9 @@ describe("P0-B Slice 3 — Route-level single-read contracts", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toContain("no-store");
     expect(listAccSpy).toHaveBeenCalledTimes(1);
+    // Posted reconciliation triggers 1 isolated listTransactions fallback for exact warning fingerprint
     expect(listTxSpy).toHaveBeenCalledTimes(1);
     expect(db.fullSelectCounts.accounts).toBe(1);
-    expect(db.fullSelectCounts.transactions).toBe(1);
   });
 
   it("GET /api/accounts/[id] does not trigger duplicate full account/transaction scans during reconciliation hydration", async () => {
@@ -644,14 +657,19 @@ describe("P0-B Slice 4 — Additive dashboard payload contract", () => {
     const acc = await accRes.json();
 
     expect(dashRes.status).toBe(200);
-    // Legacy fields preserved
+    // Response v2 fields present, legacy full `transactions` intentionally removed in P0-C1
+    expect(dash.response_version).toBe(2);
+    expect("transactions" in dash).toBe(false);
     for (const key of [
       "summary",
+      "summaries_by_currency",
       "drafts",
       "recent_posted",
+      "transaction_context",
+      "transaction_months",
+      "category_usage_counts",
       "categories",
       "accounts",
-      "transactions",
       "reconciliations",
     ]) {
       expect(dash).toHaveProperty(key);

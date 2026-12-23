@@ -261,6 +261,7 @@ describe("Performance Phase 1 — Slice C: Dashboard API returns already-loaded 
   const mockListAccounts = vi.fn();
   const mockListCategories = vi.fn();
   const mockListTransactions = vi.fn();
+  const mockGetDashboardReadModel = vi.fn();
   const mockListBudgets = vi.fn();
   const mockListSavingsGoals = vi.fn();
   const mockListReconciliations = vi.fn();
@@ -272,6 +273,7 @@ describe("Performance Phase 1 — Slice C: Dashboard API returns already-loaded 
     listAccounts: mockListAccounts,
     listCategories: mockListCategories,
     listTransactions: mockListTransactions,
+    getDashboardReadModel: mockGetDashboardReadModel,
     listBudgets: mockListBudgets,
     listSavingsGoals: mockListSavingsGoals,
     listReconciliations: mockListReconciliations,
@@ -354,7 +356,14 @@ describe("Performance Phase 1 — Slice C: Dashboard API returns already-loaded 
 
     mockListAccounts.mockResolvedValueOnce([fakeAccount]);
     mockListCategories.mockResolvedValueOnce([fakeCategory]);
-    mockListTransactions.mockResolvedValueOnce([fakeTx]);
+    mockGetDashboardReadModel.mockResolvedValueOnce({
+      balance_ledger_rows: [fakeTx],
+      period_transactions: [fakeTx],
+      split_category_refs: [],
+      drafts: [],
+      recent_posted: [fakeTx],
+      transaction_context: [fakeTx],
+    });
     mockListBudgets.mockResolvedValueOnce([]);
     mockListSavingsGoals.mockResolvedValueOnce([]);
     mockListReconciliations.mockResolvedValueOnce([]);
@@ -365,17 +374,22 @@ describe("Performance Phase 1 — Slice C: Dashboard API returns already-loaded 
 
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toContain("no-store");
+    expect(json.response_version).toBe(2);
+    expect("transactions" in json).toBe(false);
     expect(json.accounts).toEqual([fakeAccount]);
-    expect(json.transactions).toEqual([fakeTx]);
+    expect(json.recent_posted).toEqual([fakeTx]);
+    expect(json.transaction_context).toEqual([fakeTx]);
+    expect(json.transaction_months).toEqual(["2026-12"]);
+    expect(json.category_usage_counts).toEqual({ [fakeCategory.id]: 1 });
     expect(json.categories).toEqual([fakeCategory]);
     expect(json.summary).toBeDefined();
     expect(mockListAccounts).toHaveBeenCalledTimes(1);
     expect(mockListCategories).toHaveBeenCalledTimes(1);
-    expect(mockListTransactions).toHaveBeenCalledTimes(1);
+    expect(mockGetDashboardReadModel).toHaveBeenCalledTimes(1);
+    expect(mockListTransactions).not.toHaveBeenCalled();
     expect(mockListBudgets).toHaveBeenCalledTimes(1);
     expect(mockListSavingsGoals).toHaveBeenCalledTimes(1);
     expect(mockListAccounts).toHaveBeenCalledWith(ownerId, true);
-    expect(mockListTransactions).toHaveBeenCalledWith(ownerId);
     expect(hoisted.mockEnsureDefaultUserData).not.toHaveBeenCalled();
   });
 });

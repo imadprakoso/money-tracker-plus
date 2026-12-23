@@ -25,12 +25,16 @@ import { TransactionDetailModal } from "@/components/transactions/TransactionDet
 import { getTransactionDisplayTitle } from "@/components/transactions/transaction-display";
 
 interface DashboardResponse {
+  response_version?: number;
   summary: MonthlyReportSummary;
+  summaries_by_currency?: Partial<Record<CurrencyCode, MonthlyReportSummary>>;
   drafts: Transaction[];
   recent_posted: Transaction[];
+  transaction_context?: Transaction[];
+  transaction_months?: string[];
+  category_usage_counts?: Record<string, number>;
   categories: Category[];
   accounts: Account[];
-  transactions: Transaction[];
 }
 
 export default function DashboardPage() {
@@ -43,7 +47,13 @@ export default function DashboardPage() {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [selectedTxId, setSelectedTxId] = useState<string | null>(null);
 
-  const allTransactions = useMemo(() => data?.transactions ?? [], [data]);
+  const transactionContext = useMemo(() => {
+    const map = new Map<string, Transaction>();
+    for (const tx of data?.transaction_context ?? []) map.set(tx.id, tx);
+    for (const tx of data?.drafts ?? []) if (!map.has(tx.id)) map.set(tx.id, tx);
+    for (const tx of data?.recent_posted ?? []) if (!map.has(tx.id)) map.set(tx.id, tx);
+    return Array.from(map.values());
+  }, [data]);
   const accountsList = useMemo(() => data?.accounts ?? [], [data]);
 
   const loadDashboard = useCallback(async (selectedMonth: string) => {
@@ -73,13 +83,11 @@ export default function DashboardPage() {
 
   const monthOptions = useMemo(() => {
     const keys = new Set<string>([month, getCurrentJakartaMonthKey()]);
-    for (const tx of allTransactions) {
-      if (!tx.deleted_at && tx.local_date.length >= 7) {
-        keys.add(tx.local_date.slice(0, 7));
-      }
+    for (const m of data?.transaction_months ?? []) {
+      if (m.length >= 7) keys.add(m.slice(0, 7));
     }
     return Array.from(keys).sort().reverse();
-  }, [allTransactions, month]);
+  }, [data?.transaction_months, month]);
 
   const confirmDraft = async (txId: string) => {
     setActionBusyId(txId);
@@ -114,87 +122,29 @@ export default function DashboardPage() {
   };
 
   const bookData = useMemo(() => {
-    const s = data?.summary;
-    if (!s || !data) return null;
-    const bookAccounts = s.account_balances.filter(
-      (a) => a.currency === currency
-    );
-    const activeBookAccounts = bookAccounts.filter((a) => !a.is_archived);
-    const totalActiveMinor = activeBookAccounts.reduce(
-      (sum, acc) => sum + acc.current_balance_minor,
-      0
-    );
+    if (!data) return null;
+    const bookCurrency = currency as CurrencyCode;
+    const hasCurrencyMap = Boolean(data.summaries_by_currency);
+    const curSummary = hasCurrencyMap
+      ? data.summaries_by_currency?.[bookCurrency]
+      : data.summary;
 
-    const monthStart = `${month}-01`;
-    const monthEnd = `${month}-31`;
-    const bookPostedMonth = allTransactions.filter(
-      (tx) =>
-        !tx.deleted_at &&
-        tx.status === "posted" &&
-        !tx.is_expected &&
-        tx.currency === currency &&
-        tx.local_date >= monthStart &&
-        tx.local_date <= monthEnd
-    );
+    const bookAccounts = curSummary
+      ? curSummary.account_balances
+      : [];
+    const totalActiveMinor = curSummary
+      ? curSummary.total_active_balance_minor
+      : 0;
+    const incomeMinor = curSummary ? curSummary.income_minor : 0;
+    const expenseMinor = curSummary ? curSummary.expense_minor : 0;
+    const spendingByCategory = curSummary ? curSummary.spending_by_category : [];
+    const bookBudgets = curSummary ? curSummary.budget_usage : [];
+    const bookGoals = curSummary ? curSummary.savings_progress : [];
 
-    // Recompute book-scoped totals consistently with src/domain/ledger.ts
-    let incomeMinor = 0;
-    let expenseMinor = 0;
-    const catMap = new Map<string, { category_id: string | null; category_name: string; amount_minor: number; transaction_count: number; color: string }>();
-    const catsById = new Map(data.categories.map((c) => [c.id, c]));
-
-    for (const tx of bookPostedMonth) {
-      const sign = tx.reverses_transaction_id ? -1 : 1;
-      if (tx.type === "income" && !tx.is_refund) {
-        incomeMinor += sign * tx.amount_minor;
-      } else if (tx.type === "expense" && !tx.is_refund) {
-        expenseMinor += sign * tx.amount_minor;
-        if (tx.splits.length > 0) {
-          for (const split of tx.splits) {
-            const cId = split.category_id;
-            const c = cId ? catsById.get(cId) : undefined;
-            const key = cId ?? "__uncat__";
-            const entry = catMap.get(key) ?? {
-              category_id: cId,
-              category_name: c?.name ?? split.category_name_snapshot ?? "Lainnya",
-              color: c?.color ?? "primary",
-              amount_minor: 0,
-              transaction_count: 0,
-            };
-            entry.amount_minor += sign * split.amount_minor;
-            entry.transaction_count += sign;
-            catMap.set(key, entry);
-          }
-        } else {
-          const cId = tx.category_id;
-          const c = cId ? catsById.get(cId) : undefined;
-          const key = cId ?? "__uncat__";
-          const entry = catMap.get(key) ?? {
-            category_id: cId,
-            category_name: c?.name ?? tx.category_name_snapshot ?? "Lainnya",
-            color: c?.color ?? "primary",
-            amount_minor: 0,
-            transaction_count: 0,
-          };
-          entry.amount_minor += sign * tx.amount_minor;
-          entry.transaction_count += sign;
-          catMap.set(key, entry);
-        }
-      }
-    }
-
-    const spendingByCategory = Array.from(catMap.values())
-      .filter((x) => x.amount_minor > 0 && x.transaction_count > 0)
-      .sort((a, b) => b.amount_minor - a.amount_minor);
-
-    const bookDrafts = data.drafts.filter((d) => d.currency === currency);
+    const bookDrafts = data.drafts.filter((d) => d.currency === bookCurrency);
     const bookRecent = data.recent_posted.filter(
-      (tx) => tx.currency === currency && !tx.reverses_transaction_id
+      (tx) => tx.currency === bookCurrency && !tx.reverses_transaction_id
     );
-    const bookBudgets = s.budget_usage.filter(
-      (b) => currency === "IDR" && Boolean(b.budget_id)
-    );
-    const bookGoals = s.savings_progress.filter((g) => g.currency === currency);
 
     return {
       bookAccounts,
@@ -207,7 +157,7 @@ export default function DashboardPage() {
       bookBudgets,
       bookGoals,
     };
-  }, [allTransactions, currency, data, month]);
+  }, [currency, data]);
 
   const catsById = useMemo(
     () => new Map((data?.categories ?? []).map((c) => [c.id, c])),
@@ -215,7 +165,7 @@ export default function DashboardPage() {
   );
 
   const selectedTx = selectedTxId
-    ? allTransactions.find((tx) => tx.id === selectedTxId) ?? null
+    ? transactionContext.find((tx) => tx.id === selectedTxId) ?? null
     : null;
 
   return (
@@ -410,7 +360,7 @@ export default function DashboardPage() {
         <TransactionDetailModal
           key={selectedTx.id}
           tx={selectedTx}
-          allTransactions={allTransactions}
+          allTransactions={transactionContext}
           accounts={accountsList}
           categories={data?.categories ?? []}
           onSelectTransaction={(id) => setSelectedTxId(id)}
