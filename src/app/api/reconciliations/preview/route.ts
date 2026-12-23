@@ -4,7 +4,7 @@ import { assertValidUuid } from "@/domain/errors";
 import { DEFAULT_BUSINESS_TIMEZONE } from "@/domain/reconciliation";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
-import { applyNoStoreHeaders, noStoreJson, toErrorResponse } from "@/lib/http";
+import { applyNoStoreHeaders, noStoreJson, toErrorResponse, verifySameOrigin } from "@/lib/http";
 
 const PreviewSchema = z.object({
   account_id: z.string().min(1),
@@ -15,7 +15,14 @@ const PreviewSchema = z.object({
 
 export async function POST(req: NextRequest) {
   const auth = await requireSessionUser();
-  if ("response" in auth) return auth.response;
+  if ("response" in auth) return applyNoStoreHeaders(auth.response);
+
+  if (!verifySameOrigin(req)) {
+    return noStoreJson(
+      { code: "forbidden_origin", error: "Asal permintaan tidak diizinkan." },
+      { status: 403 }
+    );
+  }
 
   try {
     const parsed = PreviewSchema.safeParse(await req.json().catch(() => null));
@@ -32,6 +39,6 @@ export async function POST(req: NextRequest) {
     });
     return noStoreJson({ preview });
   } catch (err) {
-    return applyNoStoreHeaders(toErrorResponse(err, 400));
+    return applyNoStoreHeaders(toErrorResponse(err, 500));
   }
 }

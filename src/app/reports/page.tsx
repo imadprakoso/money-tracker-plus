@@ -36,6 +36,7 @@ import { formatDateShort, formatDecimal } from "@/components/ui/formatters";
 import { TransactionDetailModal } from "@/components/transactions/TransactionDetailModal";
 import { getTransactionDisplayTitle } from "@/components/transactions/transaction-display";
 import { ReportKpiCard } from "@/components/reports/ReportKpiCard";
+import { resolveReconciliationsFetchResult } from "@/components/reports/reconciliation-fetch";
 import {
   CashFlowTrendChart,
   CategorySpendingChart,
@@ -150,20 +151,24 @@ export default function ReportsPage() {
         setErrorMsg("Laporan gagal dimuat");
         return;
       }
-      const [accJson, catJson, txJson, budJson, goalJson, recJson] = await Promise.all([
+      const [accJson, catJson, txJson, budJson, goalJson, recResult] = await Promise.all([
         accRes.json(),
         catRes.json(),
         txRes.json(),
         budRes.ok ? budRes.json() : Promise.resolve({ budgets: [] }),
         goalRes.ok ? goalRes.json() : Promise.resolve({ goals: [] }),
-        recRes && recRes.ok ? recRes.json() : Promise.resolve({ reconciliations: [] }),
+        resolveReconciliationsFetchResult(recRes),
       ]);
+      if (!recResult.ok) {
+        setErrorMsg("Laporan gagal dimuat");
+        return;
+      }
       setAccounts(accJson.accounts ?? []);
       setCategories(catJson.categories ?? []);
       setTransactions(txJson.transactions ?? []);
       setBudgets(budJson.budgets ?? []);
       setGoals(goalJson.goals ?? []);
-      setReconciliations(recJson.reconciliations ?? []);
+      setReconciliations(recResult.reconciliations);
     } catch {
       setErrorMsg("Laporan gagal dimuat");
     } finally {

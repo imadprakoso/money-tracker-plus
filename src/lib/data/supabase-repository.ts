@@ -22,20 +22,22 @@ import type {
   Transaction,
 } from "@/domain/types";
 import {
-  buildReconciliationPreview,
-  DEFAULT_BUSINESS_TIMEZONE,
-  detectBackdatedReconciliationWarning,
-  parseBusinessCutoffToIso,
-} from "@/domain/reconciliation";
-import { localDateToJakartaNoonIso } from "@/domain/dates";
-import {
   assertValidUuid,
   ConflictError,
   ForbiddenError,
+  InternalServerError,
   NotFoundError,
   ReconciliationSchemaNotReadyError,
   ValidationError,
 } from "@/domain/errors";
+import {
+  DEFAULT_BUSINESS_TIMEZONE,
+  describeReconciliationEffect,
+  detectBackdatedReconciliationWarning,
+  getSignConventionNote,
+  isLiabilityAccount,
+  parseBusinessCutoffToIso,
+} from "@/domain/reconciliation";
 import {
   assertCanDeleteSavingsGoal,
   assertCanDeleteTransaction,
@@ -46,8 +48,9 @@ import {
 } from "@/domain/ledger";
 import { assertIntegerMinor } from "@/domain/money";
 import { normalizeTransactionProvenance } from "@/domain/provenance";
+import { localDateToJakartaNoonIso } from "@/domain/dates";
 import { MAX_SIGNED_URL_TTL_SECONDS } from "@/lib/security";
-import { isReconciliationSchemaMissingError } from "./reconciliation-schema";
+import { isReconciliationSchemaMissingError, mapReconciliationError } from "./reconciliation-schema";
 import {
   DEFAULT_TARGET_COLOR,
   DEFAULT_TARGET_ICON,
@@ -220,7 +223,7 @@ export class SupabaseLedgerRepository implements LedgerRepository {
 
   async getAccountUsageCount(ownerId: string, accountId: string): Promise<number> {
     const validAccId = assertValidUuid(accountId, "account_id");
-    const [txRes, recRes, goalRes] = await Promise.all([
+    const [txRes, recRes, goalRes, reconcilRes] = await Promise.all([
       this.client
         .from("transactions")
         .select("id", { count: "exact", head: true })
@@ -236,11 +239,24 @@ export class SupabaseLedgerRepository implements LedgerRepository {
         .select("id", { count: "exact", head: true })
         .eq("owner_id", ownerId)
         .eq("linked_account_id", validAccId),
+      this.client
+        .from("account_reconciliations")
+        .select("id", { count: "exact", head: true })
+        .eq("owner_id", ownerId)
+        .eq("account_id", validAccId),
     ]);
     if (txRes.error || recRes.error || goalRes.error) {
-      throw new Error(txRes.error?.message || recRes.error?.message || goalRes.error?.message || "Usage query failed");
+      throw new InternalServerError("Gagal memeriksa pemakaian akun.", "account_usage_error");
     }
-    return (txRes.count ?? 0) + (recRes.count ?? 0) + (goalRes.count ?? 0);
+    let reconcilCount = 0;
+    if (reconcilRes.error) {
+      if (!isReconciliationSchemaMissingError(reconcilRes.error)) {
+        throw new InternalServerError("Gagal memeriksa riwayat rekonsiliasi akun.", "account_usage_error");
+      }
+    } else {
+      reconcilCount = reconcilRes.count ?? 0;
+    }
+    return (txRes.count ?? 0) + (recRes.count ?? 0) + (goalRes.count ?? 0) + reconcilCount;
   }
 
   async updateAccount(
@@ -346,7 +362,13 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       .eq("owner_id", ownerId)
       .eq("id", accountId);
     if (error) {
-      throw new ConflictError(error.message, "account_delete_blocked");
+      if (error.code === "23503") {
+        throw new ConflictError(
+          "Akun yang memiliki riwayat transaksi, aturan, target, atau rekonsiliasi tidak dapat dihapus permanen. Gunakan arsip.",
+          "account_in_use"
+        );
+      }
+      throw new InternalServerError("Gagal menghapus akun.", "account_delete_error");
     }
     return true;
   }
@@ -1611,73 +1633,53 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       | string
       | null
       | undefined,
-    fallbackMessage = "Operasi rekonsiliasi gagal."
+    fallbackContext = "reconciliation_rpc"
   ): Error {
-    if (isReconciliationSchemaMissingError(error)) {
-      return new ReconciliationSchemaNotReadyError();
+    return mapReconciliationError(error, fallbackContext);
+  }
+
+  private async fetchAllReconciliationRows(
+    ownerId: string,
+    accountId?: string
+  ): Promise<AccountReconciliation[]> {
+    const pageSize = 1000;
+    const rows: AccountReconciliation[] = [];
+    let from = 0;
+    while (true) {
+      let q = this.client
+        .from("account_reconciliations")
+        .select("*")
+        .eq("owner_id", ownerId);
+      if (accountId) q = q.eq("account_id", accountId);
+      const { data, error } = await q
+        .order("cutoff_at", { ascending: false })
+        .order("created_at", { ascending: false })
+        .range(from, from + pageSize - 1);
+      if (error) {
+        if (isReconciliationSchemaMissingError(error)) {
+          throw new ReconciliationSchemaNotReadyError();
+        }
+        throw mapReconciliationError(error, "list_reconciliations");
+      }
+      const batch = (data ?? []) as Array<Record<string, unknown>>;
+      for (const row of batch) {
+        rows.push(this.mapReconciliationRow(row));
+      }
+      if (batch.length < pageSize) break;
+      from += pageSize;
     }
-    const message =
-      typeof error === "string"
-        ? error
-        : typeof error?.message === "string" && error.message.length > 0
-          ? error.message
-          : fallbackMessage;
-    if (message.includes("RECONCILIATION_UNAUTHENTICATED")) {
-      return new ForbiddenError("Sesi tidak valid.");
-    }
-    if (message.includes("RECONCILIATION_FORBIDDEN")) {
-      return new ForbiddenError("Akses ke akun rekonsiliasi ditolak.");
-    }
-    if (
-      message.includes("RECONCILIATION_NOT_FOUND") ||
-      message.includes("RECONCILIATION_ACCOUNT_NOT_FOUND")
-    ) {
-      return new NotFoundError("Rekonsiliasi atau akun tidak ditemukan.");
-    }
-    if (
-      message.includes("RECONCILIATION_REASON_REQUIRED") ||
-      message.includes("RECONCILIATION_INVALID_REASON") ||
-      message.includes("RECONCILIATION_INVALID_CUTOFF") ||
-      message.includes("RECONCILIATION_UNSUPPORTED_TIMEZONE")
-    ) {
-      return new ValidationError(message);
-    }
-    if (
-      message.includes("RECONCILIATION_STALE_PREVIEW") ||
-      message.includes("RECONCILIATION_DUPLICATE_CUTOFF") ||
-      message.includes("RECONCILIATION_ALREADY_REVERSED") ||
-      message.includes("RECONCILIATION_NOT_DRAFT") ||
-      message.includes("RECONCILIATION_NOT_POSTED") ||
-      message.includes("RECONCILIATION_CANNOT_REVERSE_REVERSAL")
-    ) {
-      return new ConflictError(message);
-    }
-    return new Error(message);
+    return rows;
   }
 
   async listReconciliations(
     ownerId: string,
     accountId?: string
   ): Promise<AccountReconciliationWithWarning[]> {
-    let q = this.client
-      .from("account_reconciliations")
-      .select("*")
-      .eq("owner_id", ownerId);
-    if (accountId) q = q.eq("account_id", accountId);
-    const [{ data, error }, accounts, transactions] = await Promise.all([
-      q.order("cutoff_at", { ascending: false }).order("created_at", { ascending: false }),
+    const [allRecs, accounts, transactions] = await Promise.all([
+      this.fetchAllReconciliationRows(ownerId, accountId),
       this.listAccounts(ownerId, true),
       this.listTransactions(ownerId),
     ]);
-    if (error) {
-      if (isReconciliationSchemaMissingError(error)) {
-        throw new ReconciliationSchemaNotReadyError();
-      }
-      throw new Error(error.message);
-    }
-    const allRecs = (data ?? []).map((row) =>
-      this.mapReconciliationRow(row as Record<string, unknown>)
-    );
     const accountsById = new Map(accounts.map((a) => [a.id, a]));
     return allRecs.map((rec) => {
       const acc = accountsById.get(rec.account_id);
@@ -1709,10 +1711,7 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       .eq("id", reconciliationId)
       .maybeSingle();
     if (error) {
-      if (isReconciliationSchemaMissingError(error)) {
-        throw new ReconciliationSchemaNotReadyError();
-      }
-      throw new Error(error.message);
+      throw mapReconciliationError(error, "get_reconciliation");
     }
     return data ? this.mapReconciliationRow(data as Record<string, unknown>) : null;
   }
@@ -1727,35 +1726,76 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     }
   ): Promise<ReconciliationPreview> {
     const accountId = assertValidUuid(input.account_id, "account_id");
-    const [account, transactions, recs] = await Promise.all([
+    const tz = input.business_timezone ?? DEFAULT_BUSINESS_TIMEZONE;
+    const cutoffIso = parseBusinessCutoffToIso(input.cutoff_at, tz);
+    const validReal = assertIntegerMinor(input.real_balance_minor, "real_balance_minor");
+
+    // Authoritative cutoff state comes directly from the hardened SQL RPC so
+    // preview & post share exact precision/fingerprinting and fail closed (503)
+    // on partial migrations where the table exists but the RPC does not.
+    const { data: stateData, error: stateError } = await this.client.rpc(
+      "compute_account_cutoff_state",
+      {
+        p_account_id: accountId,
+        p_cutoff_at: cutoffIso,
+        p_business_timezone: tz,
+        p_before_posted_at: null,
+        p_exclude_reconciliation_id: null,
+      }
+    );
+    if (stateError || !stateData) {
+      throw mapReconciliationError(stateError, "preview_reconciliation_rpc");
+    }
+
+    const [account, transactions, mappedRecs] = await Promise.all([
       this.getAccount(ownerId, accountId),
       this.listTransactions(ownerId),
-      this.client
-        .from("account_reconciliations")
-        .select("*")
-        .eq("owner_id", ownerId)
-        .eq("account_id", accountId),
+      this.fetchAllReconciliationRows(ownerId, accountId),
     ]);
     if (!account) {
-      throw new NotFoundError("Akun tidak ditemukan.", "account_not_found");
+      throw new NotFoundError("Rekonsiliasi atau akun tidak ditemukan.", "reconciliation_not_found");
     }
-    if (recs.error) {
-      if (isReconciliationSchemaMissingError(recs.error)) {
-        throw new ReconciliationSchemaNotReadyError();
-      }
-      throw new Error(recs.error.message);
-    }
-    const mappedRecs = (recs.data ?? []).map((row) =>
-      this.mapReconciliationRow(row as Record<string, unknown>)
-    );
-    return buildReconciliationPreview({
-      account,
-      transactions,
-      reconciliations: mappedRecs,
-      cutoffInput: input.cutoff_at,
-      businessTimezone: input.business_timezone ?? DEFAULT_BUSINESS_TIMEZONE,
-      realBalanceMinor: input.real_balance_minor,
-    });
+
+    const s = stateData as Record<string, unknown>;
+    const ledgerMinor = toSafeInt(s.ledger_balance_minor, "ledger_balance_minor");
+    const openingMinor = toSafeInt(s.opening_balance_minor, "opening_balance_minor");
+    const recAdjMinor = toSafeInt(s.reconciliation_adjustment_minor ?? 0, "reconciliation_adjustment_minor");
+    const txCount = Number(s.ledger_transaction_count ?? 0);
+    const fingerprint = String(s.ledger_fingerprint ?? "");
+    const diffMinor = assertIntegerMinor(validReal - ledgerMinor, "difference_minor");
+
+    const latestPosted = [...mappedRecs]
+      .filter((r) => r.account_id === account.id && r.status === "posted" && !r.reversal_of)
+      .sort((a, b) => Date.parse(b.cutoff_at) - Date.parse(a.cutoff_at))[0];
+
+    const warning = latestPosted
+      ? detectBackdatedReconciliationWarning({
+          reconciliation: latestPosted,
+          account,
+          transactions,
+          reconciliations: mappedRecs,
+        })
+      : null;
+
+    return {
+      account_id: account.id,
+      account_name: account.name,
+      account_type: account.type,
+      currency: account.currency,
+      is_liability: isLiabilityAccount(account),
+      cutoff_at: new Date(String(s.cutoff_at ?? cutoffIso)).toISOString(),
+      business_timezone: tz,
+      opening_balance_minor: openingMinor,
+      ledger_balance_minor: ledgerMinor,
+      real_balance_minor: validReal,
+      difference_minor: diffMinor,
+      ledger_transaction_count: txCount,
+      reconciliation_adjustment_minor: recAdjMinor,
+      ledger_fingerprint: fingerprint,
+      effect_summary: describeReconciliationEffect(account, diffMinor),
+      sign_convention_note: getSignConventionNote(account),
+      backdated_warning: warning?.is_stale ? warning : null,
+    };
   }
 
   async createReconciliationDraft(

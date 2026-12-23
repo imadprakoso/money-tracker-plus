@@ -2,13 +2,13 @@ import { NextRequest } from "next/server";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
 import { listReconciliationsForSharedRead } from "@/lib/data/reconciliation-schema";
-import { noStoreJson } from "@/lib/http";
+import { applyNoStoreHeaders, noStoreJson } from "@/lib/http";
 import { computeMonthlyReport, filterTransactions } from "@/domain/ledger";
 import { getCurrentJakartaMonthKey } from "@/domain/dates";
 
 export async function GET(req: NextRequest) {
   const auth = await requireSessionUser();
-  if ("response" in auth) return auth.response;
+  if ("response" in auth) return applyNoStoreHeaders(auth.response);
 
   const sp = req.nextUrl.searchParams;
   const monthKey = sp.get("month") || getCurrentJakartaMonthKey();

@@ -128,7 +128,31 @@ export function parseBusinessCutoffToIso(
   }
 
   // Has explicit timezone offset or trailing Z
+  const isoOffsetMatch = trimmed.match(
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i
+  );
   if (/(?:Z|[+-]\d{2}:\d{2})$/i.test(trimmed)) {
+    if (!isoOffsetMatch) {
+      throw new ValidationError("Format waktu cutoff tidak valid.", "invalid_cutoff");
+    }
+    const [, yStr, moStr, dStr, hhStr, mmStr, ssStr = "00"] = isoOffsetMatch;
+    const y = Number(yStr);
+    const mo = Number(moStr);
+    const d = Number(dStr);
+    const hh = Number(hhStr);
+    const mm = Number(mmStr);
+    const ss = Number(ssStr);
+    if (mo < 1 || mo > 12 || hh > 23 || mm > 59 || ss > 59) {
+      throw new ValidationError("Tanggal/waktu cutoff tidak valid.", "invalid_cutoff");
+    }
+    const calCheck = new Date(Date.UTC(y, mo - 1, d));
+    if (
+      calCheck.getUTCFullYear() !== y ||
+      calCheck.getUTCMonth() !== mo - 1 ||
+      calCheck.getUTCDate() !== d
+    ) {
+      throw new ValidationError("Tanggal/waktu cutoff tidak valid.", "invalid_cutoff");
+    }
     const dt = new Date(trimmed);
     if (Number.isNaN(dt.getTime())) {
       throw new ValidationError("Format waktu cutoff tidak valid.", "invalid_cutoff");
@@ -287,13 +311,29 @@ export function computeAccountCutoffState(params: {
   const beforePostedMs = beforePostedAtIso ? Date.parse(beforePostedAtIso) : null;
   const opening = assertIntegerMinor(account.opening_balance_minor, "opening_balance_minor");
 
+  const txById = new Map<string, Transaction>();
+  for (const tx of transactions) {
+    if (!tx.deleted_at) txById.set(tx.id, tx);
+  }
+
   const txEntries: Array<{ id: string; delta: number }> = [];
   let txNet = 0;
   for (const tx of transactions) {
     if (tx.deleted_at || tx.status !== "posted" || tx.is_expected) continue;
     if (tx.account_id !== account.id && tx.destination_account_id !== account.id) continue;
     const txMs = Date.parse(tx.occurred_at);
-    if (!Number.isFinite(txMs) || txMs > cutoffMs) continue;
+    if (!Number.isFinite(txMs)) continue;
+    let effectiveMs = txMs;
+    if (tx.reverses_transaction_id) {
+      const orig = txById.get(tx.reverses_transaction_id);
+      if (orig) {
+        const origMs = Date.parse(orig.occurred_at);
+        if (Number.isFinite(origMs) && origMs < effectiveMs) {
+          effectiveMs = origMs;
+        }
+      }
+    }
+    if (effectiveMs > cutoffMs) continue;
     const delta = getAccountDeltaMinor(tx, account.id);
     txEntries.push({ id: tx.id, delta });
     txNet += delta;
@@ -303,7 +343,6 @@ export function computeAccountCutoffState(params: {
   let recNet = 0;
   for (const rec of reconciliations) {
     if (excludeReconciliationId && rec.id === excludeReconciliationId) continue;
-    if (rec.id === excludeReconciliationId) continue;
     if (rec.account_id !== account.id) continue;
     if (rec.status !== "posted" && rec.status !== "reversed") continue;
     const recCutoffMs = Date.parse(rec.cutoff_at);
@@ -379,7 +418,6 @@ export function detectBackdatedReconciliationWarning(params: {
     reconciliations,
     cutoffAtIso: reconciliation.cutoff_at,
     businessTimezone: reconciliation.business_timezone || DEFAULT_BUSINESS_TIMEZONE,
-    beforePostedAtIso: reconciliation.posted_at,
     excludeReconciliationId: reconciliation.id,
   });
 

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { assertValidUuid } from "@/domain/errors";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
-import { applyNoStoreHeaders, noStoreJson, toErrorResponse } from "@/lib/http";
+import { applyNoStoreHeaders, noStoreJson, toErrorResponse, verifySameOrigin } from "@/lib/http";
 
 const ReverseReconciliationSchema = z.object({
   reason: z.string().trim().min(1, "Alasan pembalikan rekonsiliasi wajib diisi.").max(300),
@@ -14,7 +14,14 @@ export async function POST(
   context: { params: Promise<{ id: string }> }
 ) {
   const auth = await requireSessionUser();
-  if ("response" in auth) return auth.response;
+  if ("response" in auth) return applyNoStoreHeaders(auth.response);
+
+  if (!verifySameOrigin(req)) {
+    return noStoreJson(
+      { code: "forbidden_origin", error: "Asal permintaan tidak diizinkan." },
+      { status: 403 }
+    );
+  }
 
   try {
     const { id } = await context.params;
@@ -36,6 +43,6 @@ export async function POST(
       { status: 201 }
     );
   } catch (err) {
-    return applyNoStoreHeaders(toErrorResponse(err, 400));
+    return applyNoStoreHeaders(toErrorResponse(err, 500));
   }
 }

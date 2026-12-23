@@ -450,4 +450,106 @@ describe("Account reconciliation domain — cutoff formula, drafts, reversals & 
     expect(afterCanon.rows).toEqual(beforeCanon.rows);
     expect(computeAllAccountBalances([account], txs, [rec])[0].current_balance_minor).toBe(1_750_000);
   });
+
+  it("rejects calendar-overflow offset-bearing ISO timestamps (e.g. 2026-02-31T10:00:00Z)", () => {
+    expect(() => parseBusinessCutoffToIso("2026-02-31T10:00:00Z")).toThrow(/tidak valid/i);
+    expect(() => parseBusinessCutoffToIso("2026-02-31T10:00:00+07:00")).toThrow(/tidak valid/i);
+  });
+
+  it("includes linked reversal of a pre-cutoff voided transaction so post-cutoff void never double-counts", () => {
+    const account = makeAccount({ id: "acc-void", opening_balance_minor: 1_000_000 });
+    const orig = makeTx({
+      id: "tx-orig",
+      account_id: "acc-void",
+      type: "expense",
+      amount_minor: 120_000,
+      occurred_at: "2026-12-19T08:00:00.000Z",
+      local_date: "2026-12-19",
+      voided_at: "2026-12-23T01:00:00.000Z",
+      reversal_transaction_id: "tx-rev",
+    });
+    const rev = makeTx({
+      id: "tx-rev",
+      account_id: "acc-void",
+      type: "expense",
+      amount_minor: 120_000,
+      occurred_at: "2026-12-23T01:00:00.000Z",
+      local_date: "2026-12-19",
+      reverses_transaction_id: "tx-orig",
+    });
+
+    const state = computeAccountCutoffState({
+      account,
+      transactions: [orig, rev],
+      reconciliations: [],
+      cutoffAtIso: "2026-12-22T10:00:00.000Z",
+    });
+    expect(state.ledger_balance_minor).toBe(1_000_000);
+    expect(state.ledger_transaction_count).toBe(2);
+  });
+
+  it("detects stale warning when an earlier reconciliation included at cutoff is later reversed", () => {
+    const account = makeAccount({ id: "acc-rev-chain", opening_balance_minor: 1_000_000 });
+    const r1 = {
+      id: "rec-1",
+      owner_id: "u1",
+      account_id: "acc-rev-chain",
+      cutoff_at: "2026-12-10T10:00:00.000Z",
+      business_timezone: "Asia/Jakarta",
+      ledger_balance_minor: 1_000_000,
+      real_balance_minor: 1_050_000,
+      difference_minor: 50_000,
+      ledger_transaction_count: 0,
+      ledger_fingerprint: "fp-1",
+      status: "reversed" as const,
+      reason_code: "statement_sync" as const,
+      note: "",
+      version: 2,
+      created_at: "2026-12-10T10:00:00.000Z",
+      updated_at: "2026-12-21T10:00:00.000Z",
+      posted_at: "2026-12-10T10:05:00.000Z",
+      reversed_at: "2026-12-21T10:00:00.000Z",
+      reversal_of: null,
+      reversed_by_id: "rec-1-rev",
+      created_by: "u1",
+      posted_by: "u1",
+      reversed_by: "u1",
+    };
+    const r1Rev = {
+      ...r1,
+      id: "rec-1-rev",
+      ledger_balance_minor: 1_050_000,
+      real_balance_minor: 1_000_000,
+      difference_minor: -50_000,
+      status: "posted" as const,
+      reason_code: "reversal" as const,
+      posted_at: "2026-12-21T10:00:00.000Z",
+      reversed_at: null,
+      reversal_of: "rec-1",
+      reversed_by_id: null,
+      reversed_by: null,
+    };
+    // R2 was posted on Dec 20 when R1 (+50k) was active (so snapshot ledger was 1,050,000)
+    const r2 = {
+      ...r1,
+      id: "rec-2",
+      cutoff_at: "2026-12-20T10:00:00.000Z",
+      ledger_balance_minor: 1_050_000,
+      real_balance_minor: 1_050_000,
+      difference_minor: 0,
+      status: "posted" as const,
+      posted_at: "2026-12-20T10:05:00.000Z",
+      reversed_at: null,
+      reversed_by_id: null,
+      reversed_by: null,
+    };
+    const warning = detectBackdatedReconciliationWarning({
+      reconciliation: r2,
+      account,
+      transactions: [],
+      reconciliations: [r1, r1Rev, r2],
+    });
+    expect(warning.is_stale).toBe(true);
+    expect(warning.stale_delta_minor).toBe(-50_000);
+  });
 });

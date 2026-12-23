@@ -210,6 +210,7 @@ describe("Reconciliation missing-schema compatibility", () => {
 
       const res = await listAccountsRoute(new NextRequest("http://localhost/api/accounts"));
       expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toBe("private, no-store, max-age=0");
       const body = await res.json();
       expect(body.accounts).toHaveLength(1);
       expect(body.accounts[0].current_balance_minor).toBe(800_000);
@@ -237,8 +238,8 @@ describe("Reconciliation missing-schema compatibility", () => {
     });
   });
 
-  describe("Non-schema errors are NEVER masked on shared reads", () => {
-    it("re-throws 42501 permission denied even when referencing account_reconciliations", async () => {
+  describe("Non-schema errors are NEVER masked on shared reads (and are sanitized)", () => {
+    it("re-throws sanitized InternalServerError on 42501 permission denied even when referencing account_reconciliations", async () => {
       mockRepo = new SupabaseLedgerRepository(
         makeFakeSupabase({
           tableErrors: {
@@ -252,20 +253,22 @@ describe("Reconciliation missing-schema compatibility", () => {
 
       await expect(
         dashboardRoute(new NextRequest("http://localhost/api/dashboard?month=2026-12"))
-      ).rejects.toThrow(/permission denied/i);
+      ).rejects.toMatchObject({ statusCode: 500, code: "reconciliation_internal_error" });
 
       await expect(
         listAccountsRoute(new NextRequest("http://localhost/api/accounts"))
-      ).rejects.toThrow(/permission denied/i);
+      ).rejects.toMatchObject({ statusCode: 500, code: "reconciliation_internal_error" });
 
       const accountRes = await getAccountRoute(
         new NextRequest(`http://localhost/api/accounts/${ACCOUNT_ID}`),
         { params: Promise.resolve({ id: ACCOUNT_ID }) }
       );
-      expect(accountRes.status).toBeGreaterThanOrEqual(400);
+      expect(accountRes.status).toBe(500);
+      expect(accountRes.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+      expect(JSON.stringify(await accountRes.json())).not.toMatch(/permission denied|account_reconciliations/i);
     });
 
-    it("re-throws unrelated 42P01 on another table and generic/network errors", async () => {
+    it("re-throws sanitized InternalServerError on unrelated 42P01 and re-throws network errors", async () => {
       mockRepo = new SupabaseLedgerRepository(
         makeFakeSupabase({
           tableErrors: {
@@ -278,7 +281,7 @@ describe("Reconciliation missing-schema compatibility", () => {
       );
       await expect(
         dashboardRoute(new NextRequest("http://localhost/api/dashboard?month=2026-12"))
-      ).rejects.toThrow(/accounts/);
+      ).rejects.toMatchObject({ statusCode: 500, code: "reconciliation_internal_error" });
 
       mockRepo = new SupabaseLedgerRepository(
         makeFakeSupabase({
@@ -314,9 +317,23 @@ describe("Reconciliation missing-schema compatibility", () => {
       expect(await res.json()).toEqual(EXPECTED_NOT_READY_BODY);
     });
 
-    it("POST /api/reconciliations/preview returns 503 on 42P01 missing table", async () => {
+    it("POST /api/reconciliations/preview returns 503 on missing table OR missing RPC", async () => {
       mockRepo = new SupabaseLedgerRepository(
         makeFakeSupabase({
+          rpcResponses: {
+            compute_account_cutoff_state: {
+              account_id: ACCOUNT_ID,
+              cutoff_at: "2026-12-22T10:00:00.000Z",
+              business_timezone: "Asia/Jakarta",
+              opening_balance_minor: 1_000_000,
+              transaction_net_minor: -200_000,
+              reconciliation_adjustment_minor: 0,
+              ledger_balance_minor: 800_000,
+              ledger_transaction_count: 1,
+              posted_reconciliation_count: 0,
+              ledger_fingerprint: "v1|fp",
+            },
+          },
           tableErrors: {
             account_reconciliations: {
               code: "42P01",
@@ -412,24 +429,89 @@ describe("Reconciliation missing-schema compatibility", () => {
       expect(await res.json()).toEqual(EXPECTED_NOT_READY_BODY);
     });
 
-    it("GET /api/reconciliations and POST /api/reconciliations/preview return 200 when schema exists", async () => {
+    it("GET /api/reconciliations returns 200 and POST /api/reconciliations/preview calls compute_account_cutoff_state RPC", async () => {
       const listRes = await listReconciliationsRoute(
         new NextRequest("http://localhost/api/reconciliations")
       );
       expect(listRes.status).toBe(200);
       expect(await listRes.json()).toEqual({ reconciliations: [] });
 
+      mockRepo = new SupabaseLedgerRepository(
+        makeFakeSupabase({
+          rpcResponses: {
+            compute_account_cutoff_state: {
+              account_id: ACCOUNT_ID,
+              cutoff_at: "2026-12-22T10:00:00.000Z",
+              business_timezone: "Asia/Jakarta",
+              opening_balance_minor: 1_000_000,
+              transaction_net_minor: -200_000,
+              reconciliation_adjustment_minor: 0,
+              ledger_balance_minor: 800_000,
+              ledger_transaction_count: 1,
+              posted_reconciliation_count: 0,
+              ledger_fingerprint: "v1|sql-authoritative",
+            },
+          },
+        })
+      );
+
       const previewRes = await previewReconciliationRoute(
+        jsonReq("http://localhost/api/reconciliations/preview", "POST", {
+          account_id: ACCOUNT_ID,
+          cutoff_at: "2026-12-22 17:00",
+          real_balance_minor: 950_000,
+        })
+      );
+      expect(previewRes.status).toBe(200);
+      const { preview } = await previewRes.json();
+      expect(preview.ledger_balance_minor).toBe(800_000);
+      expect(preview.difference_minor).toBe(150_000);
+      expect(preview.ledger_fingerprint).toBe("v1|sql-authoritative");
+    });
+
+    it("POST /api/reconciliations/preview returns 503 on partial migration (table exists, compute_account_cutoff_state RPC missing)", async () => {
+      mockRepo = new SupabaseLedgerRepository(
+        makeFakeSupabase({
+          rpcErrors: {
+            compute_account_cutoff_state: {
+              code: "PGRST202",
+              message: "Could not find the function public.compute_account_cutoff_state in the schema cache",
+            },
+          },
+        })
+      );
+
+      const res = await previewReconciliationRoute(
         jsonReq("http://localhost/api/reconciliations/preview", "POST", {
           account_id: ACCOUNT_ID,
           cutoff_at: "2026-12-22 17:00",
           real_balance_minor: 800_000,
         })
       );
-      expect(previewRes.status).toBe(200);
-      const { preview } = await previewRes.json();
-      expect(preview.ledger_balance_minor).toBe(800_000);
-      expect(preview.difference_minor).toBe(0);
+      expect(res.status).toBe(503);
+      expect(res.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+      expect(await res.json()).toEqual(EXPECTED_NOT_READY_BODY);
+    });
+
+    it("sanitizes unexpected raw DB errors as HTTP 500 without leaking relation/constraint names", async () => {
+      mockRepo = new SupabaseLedgerRepository(
+        makeFakeSupabase({
+          tableErrors: {
+            account_reconciliations: {
+              code: "42501",
+              message: "permission denied for relation account_reconciliations constraint account_reconciliations_pkey",
+            },
+          },
+        })
+      );
+
+      const res = await listReconciliationsRoute(
+        new NextRequest("http://localhost/api/reconciliations")
+      );
+      expect(res.status).toBe(500);
+      expect(res.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+      const body = await res.json();
+      expect(JSON.stringify(body)).not.toMatch(/account_reconciliations|permission denied|pkey|42501/i);
     });
   });
 
@@ -514,6 +596,12 @@ describe("Reconciliation missing-schema compatibility", () => {
       ).toBe(false);
       expect(
         isReconciliationSchemaMissingError(new Error("Request timeout while reading account_reconciliations"))
+      ).toBe(false);
+      // Codeless missing-column error (42703 stripped) MUST NOT be treated as missing table
+      expect(
+        isReconciliationSchemaMissingError(
+          new Error('column account_reconciliations.foo does not exist')
+        )
       ).toBe(false);
     });
 

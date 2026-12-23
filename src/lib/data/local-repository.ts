@@ -589,7 +589,10 @@ export class LocalLedgerRepository implements LedgerRepository {
     const goalRefs = store.savings_goals.filter(
       (g) => g.owner_id === ownerId && g.linked_account_id === accountId
     ).length;
-    return txRefs + recRefs + goalRefs;
+    const reconcilRefs = (store.account_reconciliations ?? []).filter(
+      (r) => r.owner_id === ownerId && r.account_id === accountId
+    ).length;
+    return txRefs + recRefs + goalRefs + reconcilRefs;
   }
 
   async updateAccount(
@@ -688,7 +691,7 @@ export class LocalLedgerRepository implements LedgerRepository {
 
       if (this.computeAccountUsage(store, ownerId, accountId) > 0) {
         throw new ConflictError(
-          "Akun yang pernah direferensikan transaksi/aturan/target tidak dapat dihapus permanen. Gunakan arsip.",
+          "Akun yang pernah direferensikan transaksi/aturan/target/rekonsiliasi tidak dapat dihapus permanen. Gunakan arsip.",
           "account_in_use"
         );
       }
@@ -2526,7 +2529,7 @@ export class LocalLedgerRepository implements LedgerRepository {
         business_timezone: tz,
         ledger_balance_minor: state.ledger_balance_minor,
         real_balance_minor: validReal,
-        difference_minor: validReal - state.ledger_balance_minor,
+        difference_minor: assertIntegerMinor(validReal - state.ledger_balance_minor, "difference_minor"),
         ledger_transaction_count: state.ledger_transaction_count,
         ledger_fingerprint: state.ledger_fingerprint,
         status: "draft",

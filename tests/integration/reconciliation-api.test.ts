@@ -105,6 +105,7 @@ describe("Account Reconciliation API & Repository Integration", () => {
   it("denies unauthenticated requests with 401 and no-store cache header", async () => {
     const r1 = await listReconciliationsRoute(new NextRequest("http://localhost/api/reconciliations"));
     expect(r1.status).toBe(401);
+    expect(r1.headers.get("cache-control")).toBe("private, no-store, max-age=0");
     const r2 = await previewReconciliationRoute(
       jsonReq("http://localhost/api/reconciliations/preview", "POST", {
         account_id: accAId,
@@ -113,6 +114,72 @@ describe("Account Reconciliation API & Repository Integration", () => {
       })
     );
     expect(r2.status).toBe(401);
+    expect(r2.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+  });
+
+  it("rejects cross-origin POST requests with 403 no-store on all 4 reconciliation endpoints", async () => {
+    loginAs(userA);
+    const crossHeaders = {
+      "Content-Type": "application/json",
+      origin: "https://evil.example",
+      host: "localhost",
+    };
+    const rPreview = await previewReconciliationRoute(
+      new NextRequest("http://localhost/api/reconciliations/preview", {
+        method: "POST",
+        headers: crossHeaders,
+        body: JSON.stringify({ account_id: accAId, cutoff_at: "2026-12-22 17:00", real_balance_minor: 800_000 }),
+      })
+    );
+    const rCreate = await createReconciliationRoute(
+      new NextRequest("http://localhost/api/reconciliations", {
+        method: "POST",
+        headers: crossHeaders,
+        body: JSON.stringify({ account_id: accAId, cutoff_at: "2026-12-22 17:00", real_balance_minor: 800_000, reason_code: "statement_sync" }),
+      })
+    );
+    const rPost = await postReconciliationRoute(
+      new NextRequest(`http://localhost/api/reconciliations/${accAId}/post`, {
+        method: "POST",
+        headers: crossHeaders,
+        body: JSON.stringify({ expected_ledger_balance_minor: 0, expected_real_balance_minor: 0, expected_version: 1, expected_fingerprint: "x" }),
+      }),
+      { params: Promise.resolve({ id: accAId }) }
+    );
+    const rRev = await reverseReconciliationRoute(
+      new NextRequest(`http://localhost/api/reconciliations/${accAId}/reverse`, {
+        method: "POST",
+        headers: crossHeaders,
+        body: JSON.stringify({ reason: "csrf" }),
+      }),
+      { params: Promise.resolve({ id: accAId }) }
+    );
+    for (const r of [rPreview, rCreate, rPost, rRev]) {
+      expect(r.status).toBe(403);
+      expect(r.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+    }
+  });
+
+  it("sets private no-store headers on /api/accounts and prevents deleting local account with reconciliation history", async () => {
+    loginAs(userA);
+    const accRes = await listAccountsRoute(new NextRequest("http://localhost/api/accounts"));
+    expect(accRes.status).toBe(200);
+    expect(accRes.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+
+    // Create a clean account with NO transactions, only a reconciliation draft
+    const cleanAcc = await repo.createAccount(userA.id, {
+      name: "Clean Rec Acc",
+      type: "bank",
+      currency: "IDR",
+      opening_balance_minor: 0,
+    });
+    await repo.createReconciliationDraft(userA.id, {
+      account_id: cleanAcc.id,
+      cutoff_at: "2026-12-22 17:00",
+      real_balance_minor: 0,
+      reason_code: "statement_sync",
+    });
+    await expect(repo.deleteAccount(userA.id, cleanAcc.id)).rejects.toThrow(/rekonsiliasi|dihapus|arsip/i);
   });
 
   it("computes server-authoritative preview ignoring spoofed fields and denies cross-user access", async () => {
