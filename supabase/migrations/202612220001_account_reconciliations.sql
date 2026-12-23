@@ -1,5 +1,6 @@
 -- Migration 202612220001: Account Reconciliation (Hardened Separate Immutable Snapshot/Event Model)
--- Strictly additive & backward-compatible. Does NOT alter existing tables, rows, or transaction/goal guard triggers.
+-- Additive & backward-compatible. Does NOT alter existing rows or transaction/goal lifecycle guards.
+-- Adds a transaction ledger-lock trigger so every ledger writer shares the reconciliation account mutex.
 -- Does NOT modify public.audit_row_change().
 --
 -- Global lock order across all reconciliation RPCs (deadlock prevention):
@@ -100,7 +101,70 @@ REVOKE ALL ON TABLE public.account_reconciliations FROM PUBLIC, anon, authentica
 GRANT SELECT ON TABLE public.account_reconciliations TO authenticated;
 GRANT ALL ON TABLE public.account_reconciliations TO service_role;
 
--- 3. Hardened immutability & lifecycle guard trigger (GUC NULL-safe)
+-- 3. Ledger-write serialization.
+-- Every transaction mutation locks all affected account rows before changing ledger-visible state.
+-- Reconciliation RPCs lock the same account rows before computing their authoritative cutoff state,
+-- so a concurrent writer is ordered wholly before or wholly after reconciliation posting.
+CREATE OR REPLACE FUNCTION public.lock_transaction_ledger_accounts()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, public
+AS $$
+DECLARE
+  v_owner_id uuid;
+  v_account_ids uuid[];
+  v_account_id uuid;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    v_owner_id := NEW.owner_id;
+    v_account_ids := ARRAY[NEW.account_id, NEW.destination_account_id];
+  ELSIF TG_OP = 'DELETE' THEN
+    v_owner_id := OLD.owner_id;
+    v_account_ids := ARRAY[OLD.account_id, OLD.destination_account_id];
+  ELSE
+    IF NEW.owner_id IS DISTINCT FROM OLD.owner_id THEN
+      RAISE EXCEPTION 'TX_OWNER_IMMUTABLE: Transaction owner cannot change';
+    END IF;
+    v_owner_id := NEW.owner_id;
+    v_account_ids := ARRAY[OLD.account_id, OLD.destination_account_id, NEW.account_id, NEW.destination_account_id];
+  END IF;
+
+  SELECT COALESCE(array_agg(account_id ORDER BY account_id), ARRAY[]::uuid[])
+  INTO v_account_ids
+  FROM (
+    SELECT DISTINCT account_id
+    FROM unnest(v_account_ids) AS affected(account_id)
+    WHERE account_id IS NOT NULL
+  ) AS deduplicated;
+
+  FOREACH v_account_id IN ARRAY v_account_ids
+  LOOP
+    PERFORM 1
+    FROM public.accounts
+    WHERE owner_id = v_owner_id AND id = v_account_id
+    ORDER BY id
+    FOR UPDATE;
+
+    -- Account/owner integrity is mandatory for INSERT/UPDATE. During an account or owner cascade,
+    -- the referenced account can already be disappearing; DELETE must remain cascade-safe.
+    IF NOT FOUND AND TG_OP <> 'DELETE' THEN
+      RAISE EXCEPTION 'TX_ACCOUNT_NOT_FOUND: Account not found for transaction owner';
+    END IF;
+  END LOOP;
+
+  RETURN COALESCE(NEW, OLD);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.lock_transaction_ledger_accounts() FROM PUBLIC, anon, authenticated, service_role;
+
+DROP TRIGGER IF EXISTS trg_transactions_ledger_lock ON public.transactions;
+CREATE TRIGGER trg_transactions_ledger_lock
+  BEFORE INSERT OR UPDATE OR DELETE ON public.transactions
+  FOR EACH ROW EXECUTE FUNCTION public.lock_transaction_ledger_accounts();
+
+-- 4. Hardened immutability & lifecycle guard trigger (GUC NULL-safe)
 CREATE OR REPLACE FUNCTION public.guard_account_reconciliation_mutation()
 RETURNS trigger
 LANGUAGE plpgsql

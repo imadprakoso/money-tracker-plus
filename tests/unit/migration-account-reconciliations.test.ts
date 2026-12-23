@@ -58,6 +58,22 @@ describe("Migration 202612220001_account_reconciliations.sql supplementary stati
     expect(sql).not.toContain("DROP TRIGGER IF EXISTS trg_savings_goals_lifecycle_guard");
   });
 
+  it("serializes every transaction ledger mutation with reconciliation through deterministic account row locks", () => {
+    const sql = fs.readFileSync(MIGRATION_PATH, "utf8");
+
+    expect(sql).toContain("CREATE OR REPLACE FUNCTION public.lock_transaction_ledger_accounts()");
+    expect(sql).toContain("BEFORE INSERT OR UPDATE OR DELETE ON public.transactions");
+    expect(sql).toContain("EXECUTE FUNCTION public.lock_transaction_ledger_accounts()");
+    expect(sql).toContain("ARRAY[NEW.account_id, NEW.destination_account_id]");
+    expect(sql).toContain(
+      "ARRAY[OLD.account_id, OLD.destination_account_id, NEW.account_id, NEW.destination_account_id]"
+    );
+    expect(sql).toMatch(/FROM public\.accounts[\s\S]*?ORDER BY id[\s\S]*?FOR UPDATE/i);
+    expect(sql).toContain(
+      "REVOKE ALL ON FUNCTION public.lock_transaction_ledger_accounts() FROM PUBLIC, anon, authenticated"
+    );
+  });
+
   it("does not reference hardcoded secrets or mutate production rows", () => {
     const sql = fs.readFileSync(MIGRATION_PATH, "utf8");
     expect(sql).not.toMatch(/INSERT INTO public\.transactions/i);
