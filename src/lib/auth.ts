@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { ConfigurationError, resolveDataProvider } from "@/lib/config";
+import { noStoreJson } from "@/lib/http";
 import { verifySessionToken } from "@/lib/security";
 
 export const LOCAL_SESSION_COOKIE = "mtp_local_session";
@@ -39,14 +40,14 @@ export async function requireSessionUser(): Promise<
     const user = await getSessionUser();
     if (!user) {
       return {
-        response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+        response: noStoreJson({ error: "Unauthorized" }, { status: 401 }),
       };
     }
     return { user };
   } catch (err) {
     if (err instanceof ConfigurationError) {
       return {
-        response: NextResponse.json(
+        response: noStoreJson(
           { code: err.code, error: err.message },
           { status: err.statusCode }
         ),

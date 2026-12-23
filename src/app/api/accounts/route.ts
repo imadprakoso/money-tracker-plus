@@ -1,9 +1,10 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
+import { listReconciliationsForSharedRead } from "@/lib/data/reconciliation-schema";
 import { computeAllAccountBalances } from "@/domain/ledger";
-import { toErrorResponse } from "@/lib/http";
+import { applyNoStoreHeaders, noStoreJson, toErrorResponse } from "@/lib/http";
 
 const CreateAccountSchema = z.object({
   name: z.string().min(1).max(80),
@@ -17,34 +18,35 @@ const CreateAccountSchema = z.object({
 
 export async function GET(req: NextRequest) {
   const auth = await requireSessionUser();
-  if ("response" in auth) return auth.response;
+  if ("response" in auth) return applyNoStoreHeaders(auth.response);
 
   const includeArchived =
     req.nextUrl.searchParams.get("includeArchived") !== "false";
   const repo = await getRepository();
-  const [accounts, transactions] = await Promise.all([
+  const [accounts, transactions, reconciliations] = await Promise.all([
     repo.listAccounts(auth.user.id, includeArchived),
     repo.listTransactions(auth.user.id),
+    listReconciliationsForSharedRead(repo, auth.user.id),
   ]);
-  return NextResponse.json({
-    accounts: computeAllAccountBalances(accounts, transactions),
+  return noStoreJson({
+    accounts: computeAllAccountBalances(accounts, transactions, reconciliations),
   });
 }
 
 export async function POST(req: NextRequest) {
   const auth = await requireSessionUser();
-  if ("response" in auth) return auth.response;
+  if ("response" in auth) return applyNoStoreHeaders(auth.response);
 
   try {
     const parsed = CreateAccountSchema.safeParse(await req.json().catch(() => null));
     if (!parsed.success) {
-      return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+      return noStoreJson({ error: parsed.error.flatten() }, { status: 400 });
     }
 
     const repo = await getRepository();
     const account = await repo.createAccount(auth.user.id, parsed.data);
-    return NextResponse.json({ account }, { status: 201 });
+    return noStoreJson({ account }, { status: 201 });
   } catch (err) {
-    return toErrorResponse(err, 400);
+    return applyNoStoreHeaders(toErrorResponse(err, 400));
   }
 }

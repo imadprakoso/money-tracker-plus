@@ -11,6 +11,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Scale,
   Settings2,
   Trash2,
   WalletCards,
@@ -40,6 +41,7 @@ import {
   parseAmountInputToMinor,
 } from "@/components/ui/formatters";
 import { WalletCard } from "@/components/dashboard/BalanceCards";
+import { AccountReconciliationPanel } from "@/components/accounts/AccountReconciliationPanel";
 import { CategoryPicker } from "@/components/categories/CategoryPicker";
 import { BudgetCategoryPreview } from "@/components/budgets/BudgetCategoryPreview";
 import {
@@ -69,6 +71,12 @@ export default function AccountsPage() {
   };
 
   const [tab, setTab] = useState<TabId>(initialTab);
+  const [reconciliationOpen, setReconciliationOpen] = useState<boolean>(
+    () => sp.get("tab") === "reconciliation"
+  );
+  const [reconciliationAccountId, setReconciliationAccountId] = useState<
+    string | undefined
+  >(() => sp.get("accountId") || undefined);
   const [accounts, setAccounts] = useState<AccountWithBalance[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
@@ -165,6 +173,15 @@ export default function AccountsPage() {
 
   useEffect(() => {
     const q = sp.get("tab");
+    const accParam = sp.get("accountId") || undefined;
+    if (q === "reconciliation") {
+      setTab("accounts");
+      setReconciliationOpen(true);
+      if (accParam) {
+        setReconciliationAccountId(accParam);
+      }
+      return;
+    }
     if (q === "categories" || q === "budgets" || q === "goals" || q === "accounts") {
       setTab(q);
     }
@@ -857,19 +874,46 @@ export default function AccountsPage() {
                 <span>
                   {t(showArchivedAccounts ? "Diarsipkan" : "Aktif")} · {visibleAccounts.length}
                 </span>
-                <button
-                  type="button"
-                  className="quiet"
-                  onClick={() => setShowArchivedAccounts((prev) => !prev)}
-                >
-                  {showArchivedAccounts ? (
-                    <RefreshCw size={16} aria-hidden="true" />
-                  ) : (
-                    <Archive size={16} aria-hidden="true" />
-                  )}
-                  <span>{t(showArchivedAccounts ? "Lihat aktif" : "Lihat arsip")}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className="quiet min-h-11"
+                    onClick={() => {
+                      setReconciliationOpen((prev) => {
+                        const next = !prev;
+                        if (next) {
+                          const firstActive = bookAccounts.find((a) => !a.is_archived)?.id;
+                          setReconciliationAccountId(firstActive);
+                        }
+                        return next;
+                      });
+                    }}
+                  >
+                    <Scale size={16} aria-hidden="true" />
+                    <span>{t("Rekonsiliasi Saldo")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="quiet min-h-11"
+                    onClick={() => setShowArchivedAccounts((prev) => !prev)}
+                  >
+                    {showArchivedAccounts ? (
+                      <RefreshCw size={16} aria-hidden="true" />
+                    ) : (
+                      <Archive size={16} aria-hidden="true" />
+                    )}
+                    <span>{t(showArchivedAccounts ? "Lihat aktif" : "Lihat arsip")}</span>
+                  </button>
+                </div>
               </div>
+
+              {reconciliationOpen && (
+                <AccountReconciliationPanel
+                  accounts={bookAccounts}
+                  initialAccountId={reconciliationAccountId}
+                  onChanged={loadAll}
+                />
+              )}
 
               {visibleAccounts.length === 0 ? (
                 <FeedbackPanel
@@ -1421,6 +1465,19 @@ export default function AccountsPage() {
               >
                 <Pencil size={18} aria-hidden="true" />
                 <span>{t("Edit akun")}</span>
+              </button>
+              <button
+                type="button"
+                className="flex min-h-12 w-full items-center gap-3 py-3 text-left hover:text-primary"
+                onClick={() => {
+                  const target = accountMenuAcc;
+                  setAccountMenuAcc(null);
+                  setReconciliationAccountId(target.id);
+                  setReconciliationOpen(true);
+                }}
+              >
+                <Scale size={18} aria-hidden="true" />
+                <span>{t("Rekonsiliasi Saldo")}</span>
               </button>
               <button
                 type="button"

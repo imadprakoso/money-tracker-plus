@@ -1,5 +1,6 @@
 import type {
   Account,
+  AccountReconciliation,
   Budget,
   Category,
   SavingsGoal,
@@ -161,31 +162,49 @@ export function getAccountDeltaMinor(tx: Transaction, accountId: string): number
 }
 
 /**
- * Derive an account's current balance strictly from opening_balance_minor + posted ledger activity.
+ * Derive an account's current balance strictly from opening_balance_minor
+ * + posted ledger activity + posted/reversed reconciliation adjustments.
+ * Draft reconciliations are never included.
  */
 export function computeAccountBalance(
   account: Account,
-  transactions: Transaction[]
+  transactions: Transaction[],
+  reconciliations: AccountReconciliation[] = []
 ): number {
   let balance = assertIntegerMinor(account.opening_balance_minor, "opening_balance_minor");
   for (const tx of transactions) {
     balance += getAccountDeltaMinor(tx, account.id);
+  }
+  for (const rec of reconciliations) {
+    if (rec.account_id !== account.id) continue;
+    if (rec.status !== "posted" && rec.status !== "reversed") continue;
+    balance += assertIntegerMinor(rec.difference_minor, "reconciliation.difference_minor");
   }
   return balance;
 }
 
 export interface AccountWithBalance extends Account {
   current_balance_minor: number;
+  reconciliation_adjustment_minor?: number;
 }
 
 export function computeAllAccountBalances(
   accounts: Account[],
-  transactions: Transaction[]
+  transactions: Transaction[],
+  reconciliations: AccountReconciliation[] = []
 ): AccountWithBalance[] {
-  return accounts.map((acc) => ({
-    ...acc,
-    current_balance_minor: computeAccountBalance(acc, transactions),
-  }));
+  return accounts.map((acc) => {
+    const recAdj = reconciliations.reduce((sum, rec) => {
+      if (rec.account_id !== acc.id) return sum;
+      if (rec.status !== "posted" && rec.status !== "reversed") return sum;
+      return sum + assertIntegerMinor(rec.difference_minor, "reconciliation.difference_minor");
+    }, 0);
+    return {
+      ...acc,
+      current_balance_minor: computeAccountBalance(acc, transactions, reconciliations),
+      reconciliation_adjustment_minor: recAdj,
+    };
+  });
 }
 
 export interface CategorySpendingItem {
@@ -437,14 +456,24 @@ export function computeMonthlyReport(params: {
   budgets: Budget[];
   savingsGoals: SavingsGoal[];
   filters?: TransactionFilters;
+  reconciliations?: AccountReconciliation[];
 }): MonthlyReportSummary {
-  const { monthKey, accounts, categories, transactions, budgets, savingsGoals, filters } = params;
+  const {
+    monthKey,
+    accounts,
+    categories,
+    transactions,
+    budgets,
+    savingsGoals,
+    filters,
+    reconciliations = [],
+  } = params;
   const bounds = getMonthDateBounds(monthKey);
   const prevMonthKey = getPreviousMonthKey(monthKey);
   const prevBounds = getMonthDateBounds(prevMonthKey);
 
   const categoriesById = new Map(categories.map((c) => [c.id, c]));
-  const accountBalances = computeAllAccountBalances(accounts, transactions);
+  const accountBalances = computeAllAccountBalances(accounts, transactions, reconciliations);
 
   // Total active balances exclude archived accounts, while net worth includes all
   const totalActiveBalance = accountBalances

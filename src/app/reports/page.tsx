@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type {
   Account,
+  AccountReconciliation,
   Budget,
   Category,
   CurrencyCode,
@@ -35,6 +36,7 @@ import { formatDateShort, formatDecimal } from "@/components/ui/formatters";
 import { TransactionDetailModal } from "@/components/transactions/TransactionDetailModal";
 import { getTransactionDisplayTitle } from "@/components/transactions/transaction-display";
 import { ReportKpiCard } from "@/components/reports/ReportKpiCard";
+import { resolveReconciliationsFetchResult } from "@/components/reports/reconciliation-fetch";
 import {
   CashFlowTrendChart,
   CategorySpendingChart,
@@ -115,6 +117,7 @@ export default function ReportsPage() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [goals, setGoals] = useState<SavingsGoal[]>([]);
+  const [reconciliations, setReconciliations] = useState<AccountReconciliation[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -136,29 +139,36 @@ export default function ReportsPage() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [accRes, catRes, txRes, budRes, goalRes] = await Promise.all([
+      const [accRes, catRes, txRes, budRes, goalRes, recRes] = await Promise.all([
         fetch("/api/accounts?includeArchived=true", { cache: "no-store" }),
         fetch("/api/categories?includeArchived=true", { cache: "no-store" }),
         fetch("/api/transactions", { cache: "no-store" }),
         fetch("/api/budgets", { cache: "no-store" }),
         fetch("/api/savings-goals?includeArchived=true", { cache: "no-store" }),
+        fetch("/api/reconciliations", { cache: "no-store" }).catch(() => null),
       ]);
       if (!accRes.ok || !catRes.ok || !txRes.ok) {
         setErrorMsg("Laporan gagal dimuat");
         return;
       }
-      const [accJson, catJson, txJson, budJson, goalJson] = await Promise.all([
+      const [accJson, catJson, txJson, budJson, goalJson, recResult] = await Promise.all([
         accRes.json(),
         catRes.json(),
         txRes.json(),
         budRes.ok ? budRes.json() : Promise.resolve({ budgets: [] }),
         goalRes.ok ? goalRes.json() : Promise.resolve({ goals: [] }),
+        resolveReconciliationsFetchResult(recRes),
       ]);
+      if (!recResult.ok) {
+        setErrorMsg("Laporan gagal dimuat");
+        return;
+      }
       setAccounts(accJson.accounts ?? []);
       setCategories(catJson.categories ?? []);
       setTransactions(txJson.transactions ?? []);
       setBudgets(budJson.budgets ?? []);
       setGoals(goalJson.goals ?? []);
+      setReconciliations(recResult.reconciliations);
     } catch {
       setErrorMsg("Laporan gagal dimuat");
     } finally {
@@ -206,8 +216,9 @@ export default function ReportsPage() {
         savingsGoals: goals,
         filter: safeFilter,
         currency,
+        reconciliations,
       }),
-    [accounts, categories, transactions, budgets, goals, safeFilter, currency]
+    [accounts, categories, transactions, budgets, goals, safeFilter, currency, reconciliations]
   );
 
   const prevInterval = useMemo(
@@ -225,8 +236,9 @@ export default function ReportsPage() {
         savingsGoals: goals,
         filter: { ...safeFilter, ...prevInterval },
         currency,
+        reconciliations,
       }),
-    [accounts, categories, transactions, budgets, goals, safeFilter, prevInterval, currency]
+    [accounts, categories, transactions, budgets, goals, safeFilter, prevInterval, currency, reconciliations]
   );
 
   const hasPreviousData = previousReport.postedCount > 0;

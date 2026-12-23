@@ -275,3 +275,93 @@ export interface AuditLog {
   metadata: Record<string, unknown> | null;
   created_at: string;
 }
+
+export type ReconciliationStatus = "draft" | "posted" | "reversed";
+
+export type ReconciliationReasonCode =
+  | "opening_gap"
+  | "missing_transactions"
+  | "bank_fee_or_interest"
+  | "statement_sync"
+  | "liability_statement_sync"
+  | "other"
+  | "reversal";
+
+export interface AccountReconciliation {
+  id: string;
+  owner_id: string;
+  account_id: string;
+  cutoff_at: string; // ISO-8601 UTC timestamp
+  business_timezone: string; // e.g. "Asia/Jakarta"
+  ledger_balance_minor: number;
+  real_balance_minor: number;
+  difference_minor: number; // real_balance_minor - ledger_balance_minor
+  ledger_transaction_count: number;
+  ledger_fingerprint: string;
+  status: ReconciliationStatus;
+  reason_code: ReconciliationReasonCode;
+  note: string;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  posted_at: string | null;
+  reversed_at: string | null;
+  reversal_of: string | null;
+  reversed_by_id: string | null;
+  created_by: string | null;
+  posted_by: string | null;
+  reversed_by: string | null;
+}
+
+export interface AccountCutoffState {
+  account_id: string;
+  cutoff_at: string;
+  business_timezone: string;
+  opening_balance_minor: number;
+  transaction_net_minor: number;
+  reconciliation_adjustment_minor: number;
+  ledger_balance_minor: number;
+  ledger_transaction_count: number;
+  posted_reconciliation_count: number;
+  ledger_fingerprint: string;
+}
+
+export interface ReconciliationBackdatedWarning {
+  reconciliation_id: string;
+  account_id: string;
+  cutoff_at: string;
+  business_timezone: string;
+  is_stale: boolean;
+  snapshot_ledger_balance_minor: number;
+  current_ledger_balance_minor: number;
+  stale_delta_minor: number;
+  snapshot_transaction_count: number;
+  current_transaction_count: number;
+  stale_tx_count_delta: number;
+  snapshot_fingerprint: string;
+  current_fingerprint: string;
+}
+
+export interface ReconciliationPreview {
+  account_id: string;
+  account_name: string;
+  account_type: AccountType;
+  currency: CurrencyCode;
+  is_liability: boolean;
+  cutoff_at: string;
+  business_timezone: string;
+  opening_balance_minor: number;
+  ledger_balance_minor: number;
+  real_balance_minor: number;
+  difference_minor: number;
+  ledger_transaction_count: number;
+  reconciliation_adjustment_minor: number;
+  ledger_fingerprint: string;
+  effect_summary: string;
+  sign_convention_note: string;
+  backdated_warning: ReconciliationBackdatedWarning | null;
+}
+
+export interface AccountReconciliationWithWarning extends AccountReconciliation {
+  backdated_warning: ReconciliationBackdatedWarning | null;
+}

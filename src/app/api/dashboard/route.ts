@@ -1,25 +1,27 @@
 import { NextRequest } from "next/server";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
-import { noStoreJson } from "@/lib/http";
+import { listReconciliationsForSharedRead } from "@/lib/data/reconciliation-schema";
+import { applyNoStoreHeaders, noStoreJson } from "@/lib/http";
 import { computeMonthlyReport, filterTransactions } from "@/domain/ledger";
 import { getCurrentJakartaMonthKey } from "@/domain/dates";
 
 export async function GET(req: NextRequest) {
   const auth = await requireSessionUser();
-  if ("response" in auth) return auth.response;
+  if ("response" in auth) return applyNoStoreHeaders(auth.response);
 
   const sp = req.nextUrl.searchParams;
   const monthKey = sp.get("month") || getCurrentJakartaMonthKey();
   const repo = await getRepository();
 
-  const [accounts, categories, transactions, budgets, savingsGoals] =
+  const [accounts, categories, transactions, budgets, savingsGoals, reconciliations] =
     await Promise.all([
       repo.listAccounts(auth.user.id, true),
       repo.listCategories(auth.user.id, true),
       repo.listTransactions(auth.user.id),
       repo.listBudgets(auth.user.id, monthKey),
       repo.listSavingsGoals(auth.user.id, false),
+      listReconciliationsForSharedRead(repo, auth.user.id),
     ]);
 
   const filters = {
@@ -39,6 +41,7 @@ export async function GET(req: NextRequest) {
     budgets,
     savingsGoals,
     filters,
+    reconciliations,
   });
 
   const drafts = filterTransactions(transactions, { status: "draft" });
@@ -54,5 +57,6 @@ export async function GET(req: NextRequest) {
     categories,
     accounts,
     transactions,
+    reconciliations,
   });
 }

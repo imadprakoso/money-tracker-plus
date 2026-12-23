@@ -59,6 +59,12 @@ export function toErrorResponse(err: unknown, fallbackStatus = 400): NextRespons
       { status: err.statusCode }
     );
   }
+  if (fallbackStatus >= 500) {
+    return NextResponse.json(
+      { error: "Terjadi kesalahan internal pada server.", code: "internal_error" },
+      { status: fallbackStatus }
+    );
+  }
   const message = err instanceof Error ? err.message : "Request failed";
   return NextResponse.json({ error: message }, { status: fallbackStatus });
 }

@@ -263,6 +263,7 @@ describe("Performance Phase 1 — Slice C: Dashboard API returns already-loaded 
   const mockListTransactions = vi.fn();
   const mockListBudgets = vi.fn();
   const mockListSavingsGoals = vi.fn();
+  const mockListReconciliations = vi.fn();
 
   const dashRepo = {
     mode: "supabase" as const,
@@ -273,6 +274,7 @@ describe("Performance Phase 1 — Slice C: Dashboard API returns already-loaded 
     listTransactions: mockListTransactions,
     listBudgets: mockListBudgets,
     listSavingsGoals: mockListSavingsGoals,
+    listReconciliations: mockListReconciliations,
   };
 
   beforeEach(() => {
@@ -355,6 +357,7 @@ describe("Performance Phase 1 — Slice C: Dashboard API returns already-loaded 
     mockListTransactions.mockResolvedValueOnce([fakeTx]);
     mockListBudgets.mockResolvedValueOnce([]);
     mockListSavingsGoals.mockResolvedValueOnce([]);
+    mockListReconciliations.mockResolvedValueOnce([]);
 
     const req = new NextRequest("http://127.0.0.1:3100/api/dashboard?month=2026-12");
     const res = await dashboardGetRoute(req);

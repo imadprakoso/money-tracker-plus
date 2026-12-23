@@ -1,10 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import { z } from "zod";
 import { assertValidUuid, NotFoundError } from "@/domain/errors";
 import { computeAccountBalance } from "@/domain/ledger";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
-import { toErrorResponse } from "@/lib/http";
+import { listReconciliationsForSharedRead } from "@/lib/data/reconciliation-schema";
+import { applyNoStoreHeaders, noStoreJson, toErrorResponse } from "@/lib/http";
 
 const PatchAccountSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
@@ -23,7 +24,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   const auth = await requireSessionUser();
-  if ("response" in auth) return auth.response;
+  if ("response" in auth) return applyNoStoreHeaders(auth.response);
 
   try {
     const { id } = await context.params;
@@ -33,19 +34,20 @@ export async function GET(
     if (!account) {
       throw new NotFoundError("Account not found");
     }
-    const [transactions, usageCount] = await Promise.all([
+    const [transactions, usageCount, reconciliations] = await Promise.all([
       repo.listTransactions(auth.user.id),
       repo.getAccountUsageCount(auth.user.id, validId),
+      listReconciliationsForSharedRead(repo, auth.user.id, validId),
     ]);
-    return NextResponse.json({
+    return noStoreJson({
       account: {
         ...account,
-        current_balance_minor: computeAccountBalance(account, transactions),
+        current_balance_minor: computeAccountBalance(account, transactions, reconciliations),
         usage_count: usageCount,
       },
     });
   } catch (err) {
-    return toErrorResponse(err, 400);
+    return applyNoStoreHeaders(toErrorResponse(err, 400));
   }
 }
 
@@ -54,14 +56,14 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   const auth = await requireSessionUser();
-  if ("response" in auth) return auth.response;
+  if ("response" in auth) return applyNoStoreHeaders(auth.response);
 
   try {
     const { id } = await context.params;
     const validId = assertValidUuid(id, "account_id");
     const parsed = PatchAccountSchema.safeParse(await req.json().catch(() => null));
     if (!parsed.success) {
-      return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+      return noStoreJson({ error: parsed.error.flatten() }, { status: 400 });
     }
 
     const repo = await getRepository();
@@ -69,9 +71,9 @@ export async function PATCH(
     if (!account) {
       throw new NotFoundError("Account not found");
     }
-    return NextResponse.json({ account });
+    return noStoreJson({ account });
   } catch (err) {
-    return toErrorResponse(err, 400);
+    return applyNoStoreHeaders(toErrorResponse(err, 400));
   }
 }
 
@@ -80,7 +82,7 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   const auth = await requireSessionUser();
-  if ("response" in auth) return auth.response;
+  if ("response" in auth) return applyNoStoreHeaders(auth.response);
 
   try {
     const { id } = await context.params;
@@ -90,8 +92,8 @@ export async function DELETE(
     if (!ok) {
       throw new NotFoundError("Account not found");
     }
-    return NextResponse.json({ deleted: true });
+    return noStoreJson({ deleted: true });
   } catch (err) {
-    return toErrorResponse(err, 400);
+    return applyNoStoreHeaders(toErrorResponse(err, 400));
   }
 }
