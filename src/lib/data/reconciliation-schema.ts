@@ -7,7 +7,7 @@ import {
   ValidationError,
 } from "@/domain/errors";
 import type { AccountReconciliationWithWarning } from "@/domain/types";
-import type { LedgerRepository } from "@/lib/data/types";
+import type { LedgerRepository, ReconciliationReadContext } from "@/lib/data/types";
 
 const RECONCILIATION_TABLE = "account_reconciliations";
 const RECONCILIATION_RPCS = [
@@ -200,10 +200,11 @@ export function mapReconciliationError(
 export async function listReconciliationsForSharedRead(
   repo: Pick<LedgerRepository, "listReconciliations">,
   ownerId: string,
-  accountId?: string
+  accountId?: string,
+  context?: ReconciliationReadContext
 ): Promise<AccountReconciliationWithWarning[]> {
   try {
-    return await repo.listReconciliations(ownerId, accountId);
+    return await repo.listReconciliations(ownerId, accountId, context);
   } catch (err) {
     if (isReconciliationSchemaMissingError(err)) {
       return [];

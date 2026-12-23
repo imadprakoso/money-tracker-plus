@@ -34,10 +34,14 @@ export async function GET(
     if (!account) {
       throw new NotFoundError("Account not found");
     }
+    const transactionsPromise = repo.listTransactions(auth.user.id);
     const [transactions, usageCount, reconciliations] = await Promise.all([
-      repo.listTransactions(auth.user.id),
+      transactionsPromise,
       repo.getAccountUsageCount(auth.user.id, validId),
-      listReconciliationsForSharedRead(repo, auth.user.id, validId),
+      listReconciliationsForSharedRead(repo, auth.user.id, validId, {
+        accounts: [account],
+        transactions: transactionsPromise,
+      }),
     ]);
     return noStoreJson({
       account: {

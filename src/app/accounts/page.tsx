@@ -189,32 +189,29 @@ export default function AccountsPage() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [accRes, catRes, budRes, goalRes, txRes, dashRes] = await Promise.all([
-        fetch("/api/accounts?includeArchived=true", { cache: "no-store" }).then(
-          (r) => r.json()
-        ),
-        fetch("/api/categories?includeArchived=true", { cache: "no-store" }).then(
-          (r) => r.json()
-        ),
-        fetch(`/api/budgets?month=${encodeURIComponent(budgetMonth)}`, {
-          cache: "no-store",
-        }).then((r) => r.json()),
-        fetch("/api/savings-goals?includeArchived=true", {
-          cache: "no-store",
-        }).then((r) => r.json()),
-        fetch("/api/transactions", { cache: "no-store" }).then((r) => r.json()),
-        fetch(`/api/dashboard?month=${encodeURIComponent(budgetMonth)}`, {
-          cache: "no-store",
-        }).then((r) => (r.ok ? r.json() : null)),
-      ]);
-      const accs: AccountWithBalance[] = accRes.accounts ?? [];
-      const cats: Category[] = catRes.categories ?? [];
+      const res = await fetch(
+        `/api/dashboard?month=${encodeURIComponent(budgetMonth)}`,
+        { cache: "no-store" }
+      );
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        setErr(
+          typeof json?.error === "string"
+            ? json.error
+            : "Gagal memuat data akun."
+        );
+        return;
+      }
+      const dash = await res.json();
+      const accs: AccountWithBalance[] =
+        dash.account_balances ?? dash.summary?.account_balances ?? [];
+      const cats: Category[] = dash.categories ?? [];
       setAccounts(accs);
       setCategories(cats);
-      setBudgets(budRes.budgets ?? []);
-      setGoals(goalRes.goals ?? []);
-      setTransactions(txRes.transactions ?? []);
-      setDashSummary(dashRes?.summary ?? null);
+      setBudgets(dash.budgets ?? []);
+      setGoals(dash.savings_goals ?? []);
+      setTransactions(dash.transactions ?? []);
+      setDashSummary(dash.summary ?? null);
 
       const defaultExpCat =
         cats.find((c) => c.kind === "expense" && !c.is_archived)?.id ?? "";
@@ -222,6 +219,8 @@ export default function AccountsPage() {
         accs.find((a) => a.currency === currency && !a.is_archived)?.id ?? "";
       setBudgetCatId((prev) => prev || defaultExpCat);
       setGoalLinkedAcc((prev) => prev || defaultBookAcc);
+    } catch {
+      setErr("Gagal memuat data akun.");
     } finally {
       setLoading(false);
     }
