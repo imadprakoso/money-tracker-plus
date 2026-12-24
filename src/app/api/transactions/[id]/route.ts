@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import {
+  DEFAULT_TIMEZONE,
+  isValidExplicitIsoTimestamp,
+  isValidIsoDate,
+  toLocalDate,
+} from "@/domain/dates";
 import { assertValidUuid, NotFoundError } from "@/domain/errors";
 import { hasProvenanceFields } from "@/domain/provenance";
 import { requireSessionUser } from "@/lib/auth";
@@ -8,6 +14,7 @@ import { toErrorResponse } from "@/lib/http";
 
 const PatchTransactionSchema = z.object({
   local_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  occurred_at: z.string().optional(),
   type: z.enum(["income", "expense", "transfer", "adjustment"]).optional(),
   status: z.enum(["draft", "posted"]).optional(),
   is_expected: z.boolean().optional(),
@@ -68,7 +75,43 @@ export async function PATCH(
       return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
     }
 
+    if (parsed.data.local_date !== undefined && !isValidIsoDate(parsed.data.local_date)) {
+      return NextResponse.json(
+        { error: "Tanggal transaksi (local_date) tidak valid." },
+        { status: 400 }
+      );
+    }
+
     const repo = await getRepository();
+    if (parsed.data.occurred_at !== undefined) {
+      if (!isValidExplicitIsoTimestamp(parsed.data.occurred_at)) {
+        return NextResponse.json(
+          {
+            error:
+              "Waktu transaksi (occurred_at) harus berupa ISO-8601 valid dengan offset eksplisit atau Z.",
+          },
+          { status: 400 }
+        );
+      }
+      let targetLocalDate = parsed.data.local_date;
+      if (!targetLocalDate) {
+        const existing = await repo.getTransaction(auth.user.id, validId);
+        if (!existing) {
+          throw new NotFoundError("Transaction not found");
+        }
+        targetLocalDate = existing.local_date;
+      }
+      if (toLocalDate(parsed.data.occurred_at, DEFAULT_TIMEZONE) !== targetLocalDate) {
+        return NextResponse.json(
+          {
+            error:
+              "Tanggal pada waktu transaksi (occurred_at) di zona Asia/Jakarta tidak sesuai dengan local_date.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     const isSimplePost =
       parsed.data.status === "posted" && Object.keys(parsed.data).length === 1;
     const updated = isSimplePost

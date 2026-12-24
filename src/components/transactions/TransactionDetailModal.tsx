@@ -3,6 +3,10 @@
 import React, { useState } from "react";
 import { ArrowLeftRight, FileClock, RotateCcw } from "lucide-react";
 import type { Account, Category, Transaction } from "@/domain/types";
+import {
+  localDateAndTimeToJakartaIso,
+  toJakartaTimeInput,
+} from "@/domain/dates";
 import { useApp } from "@/components/Providers";
 import { Modal } from "@/components/ui/Modal";
 import {
@@ -18,6 +22,7 @@ import { resolveCategoryVisual } from "@/components/categories/category-icons";
 import {
   formatDateShort,
   formatInputSourceLabel,
+  formatTimeJakarta,
   minorToInputString,
   parseAmountInputToMinor,
 } from "@/components/ui/formatters";
@@ -49,7 +54,15 @@ export function TransactionDetailModal({
   const [editAmount, setEditAmount] = useState(() =>
     minorToInputString(tx.amount_minor, tx.currency)
   );
+  const getInitialEditTime = (occurredAt: string) => {
+    try {
+      return toJakartaTimeInput(occurredAt);
+    } catch {
+      return "12:00";
+    }
+  };
   const [editDate, setEditDate] = useState(tx.local_date);
+  const [editTime, setEditTime] = useState(() => getInitialEditTime(tx.occurred_at));
   const [editAccountId, setEditAccountId] = useState(tx.account_id);
   const [editCategoryId, setEditCategoryId] = useState(tx.category_id ?? "");
   const [editDesc, setEditDesc] = useState(() =>
@@ -112,6 +125,13 @@ export function TransactionDetailModal({
       setError("Nominal tidak valid.");
       return;
     }
+    let nextOccurredAt: string;
+    try {
+      nextOccurredAt = localDateAndTimeToJakartaIso(editDate, editTime);
+    } catch {
+      setError("Tanggal atau waktu transaksi tidak valid.");
+      return;
+    }
     setBusy(true);
     try {
       const res = await fetch(`/api/transactions/${tx.id}`, {
@@ -119,6 +139,7 @@ export function TransactionDetailModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           local_date: editDate,
+          occurred_at: nextOccurredAt,
           amount_minor: parsedAmt,
           description: editDesc,
           account_id: editAccountId,
@@ -263,16 +284,28 @@ export function TransactionDetailModal({
 
       {mode === "edit" ? (
         <form onSubmit={handleSaveEdit} className="space-y-4">
-          <label className="field">
-            <span>{t("Tanggal")}</span>
-            <input
-              type="date"
-              value={editDate}
-              onChange={(e) => setEditDate(e.target.value)}
-              className="control"
-              required
-            />
-          </label>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <label className="field">
+              <span>{t("Tanggal")}</span>
+              <input
+                type="date"
+                value={editDate}
+                onChange={(e) => setEditDate(e.target.value)}
+                className="control"
+                required
+              />
+            </label>
+            <label className="field">
+              <span>{t("Waktu")}</span>
+              <input
+                type="time"
+                value={editTime}
+                onChange={(e) => setEditTime(e.target.value)}
+                className="control tabular-nums"
+                required
+              />
+            </label>
+          </div>
           <label className="field">
             <span>
               {t("Nominal")} ({tx.currency})
@@ -437,6 +470,12 @@ export function TransactionDetailModal({
               </dd>
             </div>
             <div className="flex justify-between gap-5">
+              <dt className="shrink-0 text-secondary">{t("Waktu")}</dt>
+              <dd className="min-w-0 break-words text-right tabular-nums">
+                {formatTimeJakarta(tx.occurred_at, language)}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-5">
               <dt className="shrink-0 text-secondary">{t("Jenis")}</dt>
               <dd className="min-w-0 break-words text-right">{t(typeLabel)}</dd>
             </div>
@@ -503,7 +542,12 @@ export function TransactionDetailModal({
                 <button
                   type="button"
                   className="quiet"
-                  onClick={() => setMode("edit")}
+                  onClick={() => {
+                    setEditDate(tx.local_date);
+                    setEditTime(getInitialEditTime(tx.occurred_at));
+                    setError(null);
+                    setMode("edit");
+                  }}
                 >
                   {t("Edit")}
                 </button>

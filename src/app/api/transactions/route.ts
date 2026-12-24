@@ -5,7 +5,12 @@ import { getRepository } from "@/lib/data";
 import { parseTransactionPageQuery } from "@/lib/data/transaction-cursor";
 import { detectPossibleDuplicate, filterTransactions } from "@/domain/ledger";
 import { hasProvenanceFields } from "@/domain/provenance";
-import { toLocalDate } from "@/domain/dates";
+import {
+  DEFAULT_TIMEZONE,
+  isValidExplicitIsoTimestamp,
+  isValidIsoDate,
+  toLocalDate,
+} from "@/domain/dates";
 import { applyNoStoreHeaders, noStoreJson, toErrorResponse } from "@/lib/http";
 
 const SplitSchema = z.object({
@@ -125,6 +130,32 @@ export async function POST(req: NextRequest) {
   }
 
   const data = parsed.data;
+  if (!isValidIsoDate(data.local_date)) {
+    return NextResponse.json(
+      { error: "Tanggal transaksi (local_date) tidak valid." },
+      { status: 400 }
+    );
+  }
+  if (data.occurred_at !== undefined) {
+    if (!isValidExplicitIsoTimestamp(data.occurred_at)) {
+      return NextResponse.json(
+        {
+          error:
+            "Waktu transaksi (occurred_at) harus berupa ISO-8601 valid dengan offset eksplisit atau Z.",
+        },
+        { status: 400 }
+      );
+    }
+    if (toLocalDate(data.occurred_at, DEFAULT_TIMEZONE) !== data.local_date) {
+      return NextResponse.json(
+        {
+          error:
+            "Tanggal pada waktu transaksi (occurred_at) di zona Asia/Jakarta tidak sesuai dengan local_date.",
+        },
+        { status: 400 }
+      );
+    }
+  }
   if (data.type === "adjustment" && !data.description.trim() && !data.notes.trim()) {
     return NextResponse.json(
       { error: "Transaksi penyesuaian (adjustment) wajib menyertakan alasan pada keterangan atau catatan." },

@@ -165,6 +165,7 @@ const EN_DICT: Record<string, string> = {
   "Pilih akun tujuan": "Select destination",
   "Tukar akun": "Swap accounts",
   "Tanggal": "Date",
+  "Waktu": "Time",
   "Deskripsi": "Description",
   "Merchant": "Merchant",
   "Catatan": "Notes",

@@ -1,5 +1,90 @@
 export const DEFAULT_TIMEZONE = "Asia/Jakarta";
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const EXPLICIT_ISO_TS_RE =
+  /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|([+-])(\d{2}):(\d{2}))$/;
+
+/**
+ * Validate a strict YYYY-MM-DD real calendar date.
+ */
+export function isValidIsoDate(value: string): boolean {
+  if (!ISO_DATE_RE.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+/**
+ * Validate a strict 24-hour HH:mm wall time (00:00..23:59).
+ */
+export function isValidIsoTime(value: string): boolean {
+  return ISO_TIME_RE.test(value);
+}
+
+/**
+ * Validate an ISO-8601 timestamp with an explicit offset (±HH:MM) or Z.
+ */
+export function isValidExplicitIsoTimestamp(value: string): boolean {
+  const match = value.match(EXPLICIT_ISO_TS_RE);
+  if (!match) return false;
+  const [, datePart, hhStr, mmStr, ssStr, , tz, , tzHStr, tzMStr] = match;
+  if (!isValidIsoDate(datePart)) return false;
+  const hh = Number(hhStr);
+  const mm = Number(mmStr);
+  const ss = Number(ssStr);
+  if (hh > 23 || mm > 59 || ss > 59) return false;
+  if (tz !== "Z") {
+    const tzH = Number(tzHStr);
+    const tzM = Number(tzMStr);
+    if (tzH > 14 || tzM > 59 || (tzH === 14 && tzM !== 0)) return false;
+  }
+  return Number.isFinite(Date.parse(value));
+}
+
+/**
+ * Parse an ISO timestamp into epoch nanoseconds while preserving sub-millisecond precision.
+ */
+export function parseIsoTimestampToNanos(iso: string): bigint | null {
+  const match = iso.match(EXPLICIT_ISO_TS_RE);
+  const wholeIso = match
+    ? iso.replace(/\.\d+(?=(?:Z|[+-]\d{2}:\d{2})$)/, "")
+    : iso;
+  const ms = Date.parse(wholeIso);
+  if (!Number.isFinite(ms)) return null;
+  const fracStr = (match?.[5] ?? "").padEnd(9, "0").slice(0, 9);
+  return BigInt(Math.trunc(ms / 1000)) * 1_000_000_000n + BigInt(fracStr);
+}
+
+/**
+ * Canonical newest-first comparator: local_date DESC, full occurred_at instant DESC, id DESC.
+ */
+export function compareTransactionsNewestFirst(
+  a: { local_date: string; occurred_at: string; id: string },
+  b: { local_date: string; occurred_at: string; id: string }
+): number {
+  if (a.local_date !== b.local_date) {
+    return b.local_date > a.local_date ? 1 : -1;
+  }
+  const aNs = parseIsoTimestampToNanos(a.occurred_at);
+  const bNs = parseIsoTimestampToNanos(b.occurred_at);
+  if (aNs !== null && bNs !== null && aNs !== bNs) {
+    return bNs > aNs ? 1 : -1;
+  }
+  if (a.occurred_at !== b.occurred_at && (aNs === null || bNs === null)) {
+    return b.occurred_at.localeCompare(a.occurred_at);
+  }
+  const aId = a.id.toLowerCase();
+  const bId = b.id.toLowerCase();
+  if (aId === bId) return 0;
+  return bId > aId ? 1 : -1;
+}
+
 /**
  * Format an instant (Date or ISO string) as YYYY-MM-DD in Asia/Jakarta (or given timezone).
  */
@@ -20,11 +105,49 @@ export function toLocalDate(
 }
 
 /**
+ * Format an instant as 24-hour HH:mm for `<input type="time">` in Asia/Jakarta (or given timezone).
+ */
+export function toJakartaTimeInput(
+  input: Date | string = new Date(),
+  timeZone = DEFAULT_TIMEZONE
+): string {
+  const date = typeof input === "string" ? new Date(input) : input;
+  if (Number.isNaN(date.getTime())) {
+    throw new Error(`Invalid date input: ${String(input)}`);
+  }
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const hh = parts.find((p) => p.type === "hour")?.value ?? "00";
+  const mm = parts.find((p) => p.type === "minute")?.value ?? "00";
+  return `${hh === "24" ? "00" : hh}:${mm}`;
+}
+
+/**
+ * Convert validated YYYY-MM-DD + HH:mm in Asia/Jakarta (+07:00) into an unambiguous UTC ISO instant.
+ */
+export function localDateAndTimeToJakartaIso(
+  localDate: string,
+  localTime: string
+): string {
+  if (!isValidIsoDate(localDate)) {
+    throw new Error(`Invalid YYYY-MM-DD localDate: ${localDate}`);
+  }
+  if (!isValidIsoTime(localTime)) {
+    throw new Error(`Invalid HH:mm localTime: ${localTime}`);
+  }
+  return new Date(`${localDate}T${localTime}:00+07:00`).toISOString();
+}
+
+/**
  * Convert a local YYYY-MM-DD date in Asia/Jakarta to an explicit UTC ISO timestamp
  * representing 12:00:00+07:00 (safe midday anchor so date never shifts).
  */
 export function localDateToJakartaNoonIso(localDate: string): string {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(localDate)) {
+  if (!isValidIsoDate(localDate)) {
     throw new Error(`Invalid YYYY-MM-DD localDate: ${localDate}`);
   }
   return new Date(`${localDate}T12:00:00+07:00`).toISOString();

@@ -133,6 +133,7 @@
     max-width: 100%;
   }
   input[type="date"],
+  input[type="time"],
   input[type="datetime-local"] {
     -webkit-appearance: none;
     appearance: none;
@@ -142,11 +143,13 @@
     max-width: 100%;
   }
   input[type="date"].control,
+  input[type="time"].control,
   input[type="datetime-local"].control {
     display: flex;
     align-items: center;
   }
   input[type="date"]::-webkit-date-and-time-value,
+  input[type="time"]::-webkit-date-and-time-value,
   input[type="datetime-local"]::-webkit-date-and-time-value {
     text-align: left;
     width: 100%;
