@@ -50,6 +50,8 @@ test.describe("Blocker 3: Riwayat Transaksi Filter Race Condition Prevention", (
           status: 200,
           contentType: "application/json",
           body: JSON.stringify({
+            response_version: 2,
+            page: { limit: 20, total_count: 1, next_cursor: null, has_more: false },
             transactions: [
               {
                 id: "11111111-1111-4111-8111-111111111111",
@@ -99,6 +101,8 @@ test.describe("Blocker 3: Riwayat Transaksi Filter Race Condition Prevention", (
           status: 200,
           contentType: "application/json",
           body: JSON.stringify({
+            response_version: 2,
+            page: { limit: 20, total_count: 1, next_cursor: null, has_more: false },
             transactions: [
               {
                 id: "22222222-2222-4222-8222-222222222222",

@@ -2,9 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
+import { parseTransactionPageQuery } from "@/lib/data/transaction-cursor";
 import { detectPossibleDuplicate, filterTransactions } from "@/domain/ledger";
 import { hasProvenanceFields } from "@/domain/provenance";
 import { toLocalDate } from "@/domain/dates";
+import { applyNoStoreHeaders, noStoreJson, toErrorResponse } from "@/lib/http";
 
 const SplitSchema = z.object({
   category_id: z.string().uuid().nullable(),
@@ -54,9 +56,37 @@ const CreateTransactionSchema = z.object({
 
 export async function GET(req: NextRequest) {
   const auth = await requireSessionUser();
-  if ("response" in auth) return auth.response;
+  if ("response" in auth) return applyNoStoreHeaders(auth.response);
 
   const sp = req.nextUrl.searchParams;
+  const paginationMode = sp.get("pagination");
+
+  if (paginationMode !== null && paginationMode !== "") {
+    if (paginationMode !== "cursor") {
+      return noStoreJson(
+        { error: "Parameter pagination tidak valid. Gunakan pagination=cursor." },
+        { status: 400 }
+      );
+    }
+    try {
+      const query = parseTransactionPageQuery(sp);
+      const repo = await getRepository();
+      const result = await repo.listTransactionsPage(auth.user.id, query);
+      return noStoreJson({
+        response_version: 2,
+        transactions: result.transactions,
+        page: {
+          limit: query.limit,
+          total_count: result.total_count,
+          next_cursor: result.next_cursor,
+          has_more: result.has_more,
+        },
+      });
+    } catch (err) {
+      return applyNoStoreHeaders(toErrorResponse(err, 400));
+    }
+  }
+
   const repo = await getRepository();
   const all = await repo.listTransactions(auth.user.id);
 

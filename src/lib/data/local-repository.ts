@@ -40,8 +40,14 @@ import {
   assertCanPostTransaction,
   assertCanVoidTransaction,
   buildReversalTransactionInput,
+  filterTransactions,
   validateSavingsGoalTransition,
 } from "@/domain/ledger";
+import {
+  compareTransactionsDesc,
+  encodeTransactionCursor,
+  isAfterTransactionCursor,
+} from "./transaction-cursor";
 import { assertIntegerMinor } from "@/domain/money";
 import { normalizeTransactionProvenance } from "@/domain/provenance";
 import { ConfigurationError, isDemoAuthEnabled, isProduction } from "@/lib/config";
@@ -68,6 +74,8 @@ import type {
   LocalAuthUser,
   ReceiptWithLink,
   ReconciliationReadContext,
+  TransactionPageQuery,
+  TransactionPageResult,
   UpdateAccountInput,
   UpdateCategoryInput,
   UpdateTransactionInput,
@@ -919,6 +927,47 @@ export class LocalLedgerRepository implements LedgerRepository {
   async listTransactions(ownerId: string): Promise<Transaction[]> {
     const store = this.readStore();
     return store.transactions.filter((t) => t.owner_id === ownerId && !t.deleted_at);
+  }
+
+  async listTransactionsPage(
+    ownerId: string,
+    query: TransactionPageQuery
+  ): Promise<TransactionPageResult> {
+    const store = this.readStore();
+    const ownerTxs = store.transactions.filter((t) => t.owner_id === ownerId && !t.deleted_at);
+    const filtered = filterTransactions(ownerTxs, {
+      startDate: query.startDate,
+      endDate: query.endDate,
+      accountId: query.accountId,
+      categoryId: query.categoryId,
+      type: query.type,
+      status: query.status,
+      tag: query.tag,
+      search: query.search,
+    })
+      .filter((tx) => (!query.currency ? true : tx.currency === query.currency))
+      .sort(compareTransactionsDesc);
+
+    const afterCursor = query.cursor
+      ? filtered.filter((tx) => isAfterTransactionCursor(tx, query.cursor!))
+      : filtered;
+    const slice = afterCursor.slice(0, query.limit + 1);
+    const hasMore = slice.length > query.limit;
+    const pageRows = hasMore ? slice.slice(0, query.limit) : slice;
+    const last = pageRows[pageRows.length - 1];
+    return {
+      transactions: pageRows,
+      total_count: filtered.length,
+      has_more: hasMore,
+      next_cursor:
+        hasMore && last
+          ? encodeTransactionCursor({
+              local_date: last.local_date,
+              occurred_at: last.occurred_at,
+              id: last.id,
+            })
+          : null,
+    };
   }
 
   async getDashboardReadModel(

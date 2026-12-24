@@ -25,6 +25,17 @@ import { getTransactionDisplayTitle } from "@/components/transactions/transactio
 
 const PAGE_SIZE = 20;
 
+interface TransactionsPageResponse {
+  response_version?: number;
+  transactions: Transaction[];
+  page?: {
+    limit: number;
+    total_count: number;
+    next_cursor: string | null;
+    has_more: boolean;
+  };
+}
+
 export default function TransactionsPage() {
   const searchParams = useSearchParams();
   const { currency, hidden, language, t } = useApp();
@@ -40,17 +51,45 @@ export default function TransactionsPage() {
   const [categoryFilter, setCategoryFilter] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
-  const [pageIndex, setPageIndex] = useState(1);
 
+  // Cursor stack bound to the active currency so switching books never fires a cross-currency cursor request
+  const [pageState, setPageState] = useState<{
+    currency: string;
+    stack: Array<string | null>;
+  }>({ currency, stack: [null] });
+  const cursorStack = useMemo(
+    () => (pageState.currency === currency ? pageState.stack : [null]),
+    [currency, pageState]
+  );
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [totalCount, setTotalCount] = useState(0);
+
+  // Bounded context cache (max 50 entries) for off-page ?inspect= deep links and cross-page original<->reversal rows
+  const [detailCache, setDetailCache] = useState<Record<string, Transaction>>({});
   const [selectedId, setSelectedId] = useState<string | null>(
     searchParams.get("inspect")
   );
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+
   const requestGenRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const inflightDetailIdsRef = useRef<Set<string>>(new Set());
+  const failedDetailIdsRef = useRef<Set<string>>(new Set());
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
-  const buildApiQuery = useCallback(() => {
+  const currentPage = cursorStack.length;
+  const activeCursor = cursorStack[cursorStack.length - 1] ?? null;
+  const badDateRange = Boolean(startDate && endDate && startDate > endDate);
+
+  const buildFilterQuery = useCallback(() => {
     const p = new URLSearchParams();
     if (accountFilter) p.set("accountId", accountFilter);
     if (categoryFilter) p.set("categoryId", categoryFilter);
@@ -59,71 +98,198 @@ export default function TransactionsPage() {
     return p.toString();
   }, [accountFilter, categoryFilter, startDate, endDate]);
 
-  const loadData = useCallback(async () => {
-    const reqId = ++requestGenRef.current;
-    abortControllerRef.current?.abort();
+  // Load account & category metadata once on mount
+  useEffect(() => {
     const controller = new AbortController();
-    abortControllerRef.current = controller;
+    const opts: RequestInit = { cache: "no-store", signal: controller.signal };
+    Promise.all([
+      fetch("/api/accounts?includeArchived=true", opts).then(async (r) => {
+        if (!r.ok) throw new Error("acc_fetch_failed");
+        return r.json();
+      }),
+      fetch("/api/categories?includeArchived=true", opts).then(async (r) => {
+        if (!r.ok) throw new Error("cat_fetch_failed");
+        return r.json();
+      }),
+    ])
+      .then(([accRes, catRes]) => {
+        if (controller.signal.aborted) return;
+        setAccounts(accRes.accounts ?? []);
+        setCategories(catRes.categories ?? []);
+      })
+      .catch((error) => {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        if (!controller.signal.aborted) {
+          setErr("Gagal memuat daftar transaksi.");
+        }
+      });
+    return () => controller.abort();
+  }, []);
 
-    setLoading(true);
-    setErr(null);
-    try {
-      const qs = buildApiQuery();
-      const fetchOpts: RequestInit = {
-        cache: "no-store",
-        signal: controller.signal,
-      };
-      const [txRes, accRes, catRes] = await Promise.all([
-        fetch(`/api/transactions${qs ? `?${qs}` : ""}`, fetchOpts).then(async (r) => {
-          if (!r.ok) throw new Error("tx_fetch_failed");
-          return r.json();
-        }),
-        fetch("/api/accounts?includeArchived=true", fetchOpts).then(async (r) => {
-          if (!r.ok) throw new Error("acc_fetch_failed");
-          return r.json();
-        }),
-        fetch("/api/categories?includeArchived=true", fetchOpts).then(async (r) => {
-          if (!r.ok) throw new Error("cat_fetch_failed");
-          return r.json();
-        }),
-      ]);
-      if (reqId !== requestGenRef.current || controller.signal.aborted) {
-        return;
-      }
-      setTransactions(txRes.transactions ?? []);
-      setAccounts(accRes.accounts ?? []);
-      setCategories(catRes.categories ?? []);
-      setPageIndex(1);
-    } catch (error) {
-      if (
-        (error instanceof DOMException && error.name === "AbortError") ||
-        controller.signal.aborted ||
-        reqId !== requestGenRef.current
-      ) {
-        return;
-      }
-      setErr("Gagal memuat daftar transaksi.");
-    } finally {
-      if (reqId === requestGenRef.current) {
+  const loadPage = useCallback(
+    async (cursorToken: string | null, stackDepth: number) => {
+      const reqId = ++requestGenRef.current;
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      if (badDateRange) {
+        setTransactions([]);
+        setTotalCount(0);
+        setNextCursor(null);
+        setHasMore(false);
         setLoading(false);
+        setErr(null);
+        return;
       }
-    }
-  }, [buildApiQuery]);
+
+      setLoading(true);
+      setErr(null);
+      try {
+        const p = new URLSearchParams(buildFilterQuery());
+        p.set("pagination", "cursor");
+        p.set("limit", String(PAGE_SIZE));
+        p.set("currency", currency);
+        if (cursorToken) p.set("cursor", cursorToken);
+
+        const res = await fetch(`/api/transactions?${p.toString()}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error("tx_fetch_failed");
+        const body = (await res.json()) as TransactionsPageResponse;
+        if (reqId !== requestGenRef.current || controller.signal.aborted) {
+          return;
+        }
+        const rows = body.transactions ?? [];
+        // If last page became empty after a mutation, step back one page cleanly
+        if (rows.length === 0 && stackDepth > 1) {
+          setPageState((prev) => {
+            const base = prev.currency === currency ? prev.stack : [null];
+            return {
+              currency,
+              stack: base.length > 1 ? base.slice(0, -1) : base,
+            };
+          });
+          return;
+        }
+        setTransactions(rows);
+        setTotalCount(body.page?.total_count ?? rows.length);
+        setNextCursor(body.page?.next_cursor ?? null);
+        setHasMore(Boolean(body.page?.has_more));
+      } catch (error) {
+        if (
+          (error instanceof DOMException && error.name === "AbortError") ||
+          controller.signal.aborted ||
+          reqId !== requestGenRef.current
+        ) {
+          return;
+        }
+        setErr("Gagal memuat daftar transaksi.");
+      } finally {
+        if (reqId === requestGenRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [badDateRange, buildFilterQuery, currency]
+  );
 
   useEffect(() => {
-    void loadData();
+    void loadPage(activeCursor, currentPage);
     return () => {
       requestGenRef.current += 1;
       abortControllerRef.current?.abort();
     };
-  }, [loadData]);
+  }, [activeCursor, currentPage, loadPage]);
 
-  const badDateRange = Boolean(startDate && endDate && startDate > endDate);
+  // Reset pagination whenever filters change via explicit handlers
+  const resetToFirstPage = () => setPageState({ currency, stack: [null] });
 
-  const bookTransactions = useMemo(() => {
-    if (badDateRange) return [];
-    return transactions.filter((tx) => tx.currency === currency);
-  }, [badDateRange, currency, transactions]);
+  const fetchTransactionById = useCallback(async (txId: string, clearSelectionOnFail = false) => {
+    if (!txId || inflightDetailIdsRef.current.has(txId) || failedDetailIdsRef.current.has(txId)) {
+      return;
+    }
+    inflightDetailIdsRef.current.add(txId);
+    try {
+      const res = await fetch(`/api/transactions/${encodeURIComponent(txId)}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        failedDetailIdsRef.current.add(txId);
+        if (isMountedRef.current && clearSelectionOnFail) {
+          setSelectedId((prev) => (prev === txId ? null : prev));
+          setErr("Gagal memuat detail transaksi.");
+        }
+        return;
+      }
+      const json = await res.json();
+      if (!isMountedRef.current || !json?.transaction) {
+        if (!json?.transaction) failedDetailIdsRef.current.add(txId);
+        return;
+      }
+      failedDetailIdsRef.current.delete(json.transaction.id);
+      setDetailCache((prev) => {
+        const next: Record<string, Transaction> = {
+          ...prev,
+          [json.transaction.id]: json.transaction,
+        };
+        const keys = Object.keys(next);
+        if (keys.length > 50) {
+          delete next[keys[0]];
+        }
+        return next;
+      });
+    } catch {
+      failedDetailIdsRef.current.add(txId);
+      if (isMountedRef.current && clearSelectionOnFail) {
+        setSelectedId((prev) => (prev === txId ? null : prev));
+        setErr("Gagal memuat detail transaksi.");
+      }
+    } finally {
+      inflightDetailIdsRef.current.delete(txId);
+    }
+  }, []);
+
+  const modalTransactions = useMemo(() => {
+    const map = new Map<string, Transaction>();
+    for (const tx of transactions) map.set(tx.id, tx);
+    for (const tx of Object.values(detailCache)) map.set(tx.id, tx);
+    return Array.from(map.values());
+  }, [detailCache, transactions]);
+
+  const selectedTx = useMemo(
+    () =>
+      selectedId
+        ? transactions.find((tx) => tx.id === selectedId) ??
+          detailCache[selectedId] ??
+          null
+        : null,
+    [detailCache, selectedId, transactions]
+  );
+
+  // Bounded single-row fetch for off-page ?inspect= deep links and linked reversal/original rows
+  useEffect(() => {
+    if (!selectedId) return;
+    const found =
+      transactions.find((tx) => tx.id === selectedId) ?? detailCache[selectedId];
+    if (!found) {
+      if (!failedDetailIdsRef.current.has(selectedId)) {
+        void fetchTransactionById(selectedId, true);
+      }
+      return;
+    }
+    for (const linkedId of [found.reversal_transaction_id, found.reverses_transaction_id]) {
+      if (
+        linkedId &&
+        !transactions.some((tx) => tx.id === linkedId) &&
+        !detailCache[linkedId] &&
+        !failedDetailIdsRef.current.has(linkedId)
+      ) {
+        void fetchTransactionById(linkedId, false);
+      }
+    }
+  }, [detailCache, fetchTransactionById, selectedId, transactions]);
 
   const activeFilterCount =
     (startDate || endDate ? 1 : 0) +
@@ -135,12 +301,9 @@ export default function TransactionsPage() {
     [accounts, currency]
   );
 
-  const totalPages = Math.max(1, Math.ceil(bookTransactions.length / PAGE_SIZE));
-  const currentPage = Math.min(pageIndex, totalPages);
-  const pagedTransactions = bookTransactions.slice(
-    (currentPage - 1) * PAGE_SIZE,
-    currentPage * PAGE_SIZE
-  );
+  const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+  const rangeStart = totalCount === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
+  const rangeEnd = Math.min(rangeStart + Math.max(transactions.length - 1, 0), totalCount);
 
   const accMap = useMemo(
     () => new Map(accounts.map((a) => [a.id, a.name])),
@@ -151,21 +314,18 @@ export default function TransactionsPage() {
     [categories]
   );
 
-  const selectedTx =
-    selectedId ? transactions.find((tx) => tx.id === selectedId) ?? null : null;
-
   const exportUrl = useMemo(() => {
-    const p = new URLSearchParams(buildApiQuery());
+    const p = new URLSearchParams(buildFilterQuery());
     p.set("currency", currency);
     return `/api/export/csv?${p.toString()}`;
-  }, [buildApiQuery, currency]);
+  }, [buildFilterQuery, currency]);
 
   const resetFilters = () => {
     setAccountFilter("");
     setCategoryFilter("");
     setStartDate("");
     setEndDate("");
-    setPageIndex(1);
+    resetToFirstPage();
   };
 
   return (
@@ -199,7 +359,7 @@ export default function TransactionsPage() {
               value={startDate}
               onChange={(e) => {
                 setStartDate(e.target.value);
-                setPageIndex(1);
+                resetToFirstPage();
               }}
               className="control"
             />
@@ -214,7 +374,7 @@ export default function TransactionsPage() {
               value={endDate}
               onChange={(e) => {
                 setEndDate(e.target.value);
-                setPageIndex(1);
+                resetToFirstPage();
               }}
               className="control"
             />
@@ -227,7 +387,7 @@ export default function TransactionsPage() {
               value={categoryFilter}
               onChange={(e) => {
                 setCategoryFilter(e.target.value);
-                setPageIndex(1);
+                resetToFirstPage();
               }}
               className="control"
             >
@@ -248,7 +408,7 @@ export default function TransactionsPage() {
               value={accountFilter}
               onChange={(e) => {
                 setAccountFilter(e.target.value);
-                setPageIndex(1);
+                resetToFirstPage();
               }}
               className="control"
             >
@@ -267,7 +427,7 @@ export default function TransactionsPage() {
             <p data-testid="transaction-count">
               {badDateRange
                 ? "Periksa rentang tanggal"
-                : `${bookTransactions.length} ${t("transaksi")}`}
+                : `${totalCount} ${t("transaksi")}`}
             </p>
             {activeFilterCount > 0 && (
               <span
@@ -287,7 +447,7 @@ export default function TransactionsPage() {
               <RotateCcw size={16} aria-hidden="true" />
               <span>{t("Reset filter")}</span>
             </button>
-            {hidden || bookTransactions.length === 0 ? (
+            {hidden || totalCount === 0 ? (
               <button
                 type="button"
                 className="quiet min-h-11 px-3"
@@ -324,7 +484,7 @@ export default function TransactionsPage() {
               </div>
             ))}
           </div>
-        ) : pagedTransactions.length === 0 ? (
+        ) : transactions.length === 0 ? (
           <div className="py-10 text-center">
             <p className="mb-4 text-sm text-secondary">
               {t("Tidak ada transaksi yang sesuai.")}
@@ -340,7 +500,7 @@ export default function TransactionsPage() {
           </div>
         ) : (
           <ul className="divide-y">
-            {pagedTransactions.map((tx, idx) => {
+            {transactions.map((tx, idx) => {
               const cat = tx.category_id ? catMap.get(tx.category_id) : undefined;
               const visual = resolveCategoryVisual(
                 cat?.icon,
@@ -456,20 +616,26 @@ export default function TransactionsPage() {
           </ul>
         )}
 
-        {bookTransactions.length > 0 && totalPages > 1 && (
+        {totalCount > 0 && (totalPages > 1 || currentPage > 1) && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-sm text-secondary">
             <span>
-              {(currentPage - 1) * PAGE_SIZE + 1}–
-              {Math.min(currentPage * PAGE_SIZE, bookTransactions.length)}{" "}
-              {t("dari")} {bookTransactions.length}
+              {rangeStart}–{rangeEnd} {t("dari")} {totalCount}
             </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 className="quiet min-h-11 px-3"
                 aria-label="Halaman sebelumnya"
-                disabled={currentPage <= 1}
-                onClick={() => setPageIndex((p) => Math.max(1, p - 1))}
+                disabled={currentPage <= 1 || loading}
+                onClick={() =>
+                  setPageState((prev) => {
+                    const base = prev.currency === currency ? prev.stack : [null];
+                    return {
+                      currency,
+                      stack: base.length > 1 ? base.slice(0, -1) : base,
+                    };
+                  })
+                }
               >
                 <ChevronLeft size={18} aria-hidden="true" />
               </button>
@@ -480,8 +646,16 @@ export default function TransactionsPage() {
                 type="button"
                 className="quiet min-h-11 px-3"
                 aria-label="Halaman berikutnya"
-                disabled={currentPage >= totalPages}
-                onClick={() => setPageIndex((p) => Math.min(totalPages, p + 1))}
+                disabled={!hasMore || !nextCursor || loading}
+                onClick={() => {
+                  if (hasMore && nextCursor) {
+                    setPageState((prev) => {
+                      const base = prev.currency === currency ? prev.stack : [null];
+                      if (base[base.length - 1] === nextCursor) return prev;
+                      return { currency, stack: [...base, nextCursor] };
+                    });
+                  }
+                }}
               >
                 <ChevronRight size={18} aria-hidden="true" />
               </button>
@@ -494,13 +668,22 @@ export default function TransactionsPage() {
         <TransactionDetailModal
           key={selectedTx.id}
           tx={selectedTx}
-          allTransactions={transactions}
+          allTransactions={modalTransactions}
           accounts={accounts}
           categories={categories}
-          onSelectTransaction={(id) => setSelectedId(id)}
+          onSelectTransaction={(id) => {
+            failedDetailIdsRef.current.delete(id);
+            setSelectedId(id);
+            if (!transactions.some((tx) => tx.id === id) && !detailCache[id]) {
+              void fetchTransactionById(id, true);
+            }
+          }}
           onMutated={async (message) => {
             setMsg(message);
-            await loadData();
+            setSelectedId(null);
+            failedDetailIdsRef.current.clear();
+            setDetailCache({});
+            await loadPage(activeCursor, currentPage);
           }}
           onClose={() => setSelectedId(null)}
         />

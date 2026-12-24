@@ -322,6 +322,7 @@ test.describe("Budget UI Visual Consistency E2E", () => {
     const expectedBerryRgb = await resolveCssColorToRgb(page, "--berry");
 
     await page.goto("/accounts?tab=budgets");
+    await expect(page.locator("html")).toHaveClass(/dark/);
     const darkRgb = await page
       .locator(`[data-budget-id="${createdBudget.id}"] [data-color="berry"]`)
       .evaluate((el) => window.getComputedStyle(el).color);
