@@ -48,7 +48,9 @@ export default function TransactionsPage() {
   const [accountFilter, setAccountFilter] = useState(
     searchParams.get("accountId") || searchParams.get("account") || ""
   );
-  const [categoryFilter, setCategoryFilter] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState(
+    searchParams.get("categoryId") || ""
+  );
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
 
@@ -84,6 +86,35 @@ export default function TransactionsPage() {
       isMountedRef.current = false;
     };
   }, []);
+
+  // Sync URL query params so selecting a global search hit while already on /transactions works immediately
+  const urlInspect = searchParams.get("inspect");
+  const urlAccountId = searchParams.get("accountId") || searchParams.get("account") || "";
+  const urlCategoryId = searchParams.get("categoryId") || "";
+  const prevUrlSyncRef = useRef({
+    inspect: urlInspect,
+    accountId: urlAccountId,
+    categoryId: urlCategoryId,
+  });
+  useEffect(() => {
+    const prev = prevUrlSyncRef.current;
+    if (prev.inspect !== urlInspect && urlInspect) {
+      setSelectedId(urlInspect);
+    }
+    if (prev.accountId !== urlAccountId) {
+      setAccountFilter(urlAccountId);
+      setPageState({ currency, stack: [null] });
+    }
+    if (prev.categoryId !== urlCategoryId) {
+      setCategoryFilter(urlCategoryId);
+      setPageState({ currency, stack: [null] });
+    }
+    prevUrlSyncRef.current = {
+      inspect: urlInspect,
+      accountId: urlAccountId,
+      categoryId: urlCategoryId,
+    };
+  }, [currency, urlAccountId, urlCategoryId, urlInspect]);
 
   const currentPage = cursorStack.length;
   const activeCursor = cursorStack[cursorStack.length - 1] ?? null;

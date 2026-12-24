@@ -194,7 +194,7 @@ test.describe("P0-C3 Slice 4 — /reports single read-model request & race prote
       await route.continue();
     });
 
-    await page.getByLabel("Akun").selectOption(account.id);
+    await page.getByLabel("Akun", { exact: true }).selectOption(account.id);
     await staleSeen;
     await page.getByRole("button", { name: "Reset filter" }).click();
     await expect(page.getByTestId("reports-kpi-grid")).toBeVisible();

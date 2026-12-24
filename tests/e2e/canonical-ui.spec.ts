@@ -74,7 +74,7 @@ test.describe("Canonical UI Integration & KPI Geometry Gate", () => {
 
     // 4. Category customization via modals: searchable icon + palette color + stable ID across edit
     await page.goto("/accounts");
-    await page.getByRole("button", { name: "Kategori" }).click();
+    await page.getByRole("button", { name: "Kategori", exact: true }).click();
     await page.getByRole("button", { name: /Tambah Kategori/i }).click();
     const createCatModal = page.locator("dialog[open]");
     await createCatModal.getByPlaceholder(/Nama kategori/i).fill("Kopi Uji");

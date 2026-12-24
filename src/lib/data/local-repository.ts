@@ -32,6 +32,7 @@ import {
   parseBusinessCutoffToIso,
 } from "@/domain/reconciliation";
 import { localDateToJakartaNoonIso, toLocalDate } from "@/domain/dates";
+import { runGlobalSearchInMemory, type GlobalSearchResult } from "@/domain/search";
 import { ConflictError, NotFoundError, ValidationError } from "@/domain/errors";
 import {
   assertCanDeleteSavingsGoal,
@@ -2956,6 +2957,21 @@ export class LocalLedgerRepository implements LedgerRepository {
       );
       this.writeStore(store);
       return { original: updatedOrig, reversal };
+    });
+  }
+
+  async globalSearch(
+    ownerId: string,
+    input: { query: string; amountMinor: number | null; limit: number }
+  ): Promise<Omit<GlobalSearchResult, "query">> {
+    const store = this.readStore();
+    return runGlobalSearchInMemory({
+      query: input.query,
+      amountMinor: input.amountMinor,
+      limit: input.limit,
+      accounts: store.accounts.filter((a) => a.owner_id === ownerId),
+      categories: store.categories.filter((c) => c.owner_id === ownerId),
+      transactions: store.transactions.filter((t) => t.owner_id === ownerId),
     });
   }
 }

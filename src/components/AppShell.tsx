@@ -8,6 +8,7 @@ import {
   CompactThemeSwitch,
   Navigation,
 } from "@/components/Navigation";
+import { GlobalSearch } from "@/components/search/GlobalSearch";
 
 export function PageSkeleton() {
   const { t } = useApp();
@@ -78,7 +79,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             <BrandMark />
           </span>
           <span aria-hidden="true" className="hidden size-10 lg:block" />
-          <CompactThemeSwitch />
+          <div className="flex items-center gap-2">
+            <GlobalSearch />
+            <CompactThemeSwitch />
+          </div>
         </div>
       </header>
       <main id="main-content" tabIndex={-1} className="lg:ml-60">

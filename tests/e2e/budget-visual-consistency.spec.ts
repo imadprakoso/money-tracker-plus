@@ -176,7 +176,7 @@ test.describe("Budget UI Visual Consistency E2E", () => {
     await expect(budgetCard).toHaveAttribute("data-color", "pine");
 
     // 7. Category visual update propagates automatically to Budget card, Dashboard, and Reports
-    await page.getByRole("button", { name: "Kategori" }).click();
+    await page.getByRole("button", { name: "Kategori", exact: true }).click();
     await page.getByLabel(`Edit kategori ${catA.name}`).click();
     const catEditModal = page.locator("dialog[open]");
     await catEditModal.getByLabel("Mawar").click();

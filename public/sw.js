@@ -1,7 +1,7 @@
 // Conservative Service Worker for Money Tracker+
 // NEVER caches /api/*, receipts, auth pages, or dynamic HTML pages containing private data.
 
-const CACHE_NAME = "mtp-static-v1";
+const CACHE_NAME = "mtp-static-v2";
 const STATIC_ASSETS = ["/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
