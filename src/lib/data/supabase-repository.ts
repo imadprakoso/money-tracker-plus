@@ -48,7 +48,13 @@ import {
 } from "@/domain/ledger";
 import { assertIntegerMinor } from "@/domain/money";
 import { normalizeTransactionProvenance } from "@/domain/provenance";
-import type { BalanceLedgerRow, SplitCategoryRef } from "@/domain/ledger";
+import { filterTransactions, type BalanceLedgerRow, type SplitCategoryRef } from "@/domain/ledger";
+import {
+  buildTransactionPageOrFilter,
+  compareTransactionsDesc,
+  encodeTransactionCursor,
+  isAfterTransactionCursor,
+} from "./transaction-cursor";
 import { localDateToJakartaNoonIso } from "@/domain/dates";
 import { MAX_SIGNED_URL_TTL_SECONDS } from "@/lib/security";
 import { isReconciliationSchemaMissingError, mapReconciliationError } from "./reconciliation-schema";
@@ -67,6 +73,8 @@ import type {
   LedgerRepository,
   ReceiptWithLink,
   ReconciliationReadContext,
+  TransactionPageQuery,
+  TransactionPageResult,
   UpdateAccountInput,
   UpdateCategoryInput,
   UpdateTransactionInput,
@@ -844,6 +852,124 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     }
 
     return all;
+  }
+
+  async listTransactionsPage(
+    ownerId: string,
+    query: TransactionPageQuery
+  ): Promise<TransactionPageResult> {
+    const requiresExactFallback = Boolean(query.categoryId || query.tag || query.search);
+    if (requiresExactFallback) {
+      // Explicit exact compatibility fallback for split-category union, tags, or free-text search.
+      // Preserves exact canonical filterTransactions() semantics and deterministic cursor ordering.
+      const all = await this.listTransactions(ownerId);
+      const filtered = filterTransactions(all, {
+        startDate: query.startDate,
+        endDate: query.endDate,
+        accountId: query.accountId,
+        categoryId: query.categoryId,
+        type: query.type,
+        status: query.status,
+        tag: query.tag,
+        search: query.search,
+      })
+        .filter((tx) => (!query.currency ? true : tx.currency === query.currency))
+        .sort(compareTransactionsDesc);
+
+      const afterCursor = query.cursor
+        ? filtered.filter((tx) => isAfterTransactionCursor(tx, query.cursor!))
+        : filtered;
+      const slice = afterCursor.slice(0, query.limit + 1);
+      const hasMore = slice.length > query.limit;
+      const pageRows = hasMore ? slice.slice(0, query.limit) : slice;
+      const last = pageRows[pageRows.length - 1];
+      return {
+        transactions: pageRows,
+        total_count: filtered.length,
+        has_more: hasMore,
+        next_cursor:
+          hasMore && last
+            ? encodeTransactionCursor({
+                local_date: last.local_date,
+                occurred_at: last.occurred_at,
+                id: last.id,
+              })
+            : null,
+      };
+    }
+
+    const orFilterBase = (includeCursor: boolean) =>
+      buildTransactionPageOrFilter({
+        cursor: includeCursor ? query.cursor : null,
+        accountId: query.accountId,
+      });
+
+    let countQuery = this.client
+      .from("transactions")
+      .select("id", { count: "exact", head: true })
+      .eq("owner_id", ownerId)
+      .is("deleted_at", null);
+    let dataQuery = this.client
+      .from("transactions")
+      .select("*, splits:transaction_splits(*)")
+      .eq("owner_id", ownerId)
+      .is("deleted_at", null);
+
+    if (query.currency) {
+      countQuery = countQuery.eq("currency", query.currency);
+      dataQuery = dataQuery.eq("currency", query.currency);
+    }
+    if (query.startDate) {
+      countQuery = countQuery.gte("local_date", query.startDate);
+      dataQuery = dataQuery.gte("local_date", query.startDate);
+    }
+    if (query.endDate) {
+      countQuery = countQuery.lte("local_date", query.endDate);
+      dataQuery = dataQuery.lte("local_date", query.endDate);
+    }
+    if (query.type) {
+      countQuery = countQuery.eq("type", query.type);
+      dataQuery = dataQuery.eq("type", query.type);
+    }
+    if (query.status === "voided") {
+      countQuery = countQuery.not("voided_at", "is", null);
+      dataQuery = dataQuery.not("voided_at", "is", null);
+    } else if (query.status) {
+      countQuery = countQuery.eq("status", query.status);
+      dataQuery = dataQuery.eq("status", query.status);
+    }
+    const countOrExpr = orFilterBase(false);
+    if (countOrExpr) countQuery = countQuery.or(countOrExpr);
+    const dataOrExpr = orFilterBase(true);
+    if (dataOrExpr) dataQuery = dataQuery.or(dataOrExpr);
+
+    const orderedDataQuery = dataQuery
+      .order("local_date", { ascending: false })
+      .order("occurred_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(query.limit + 1);
+
+    const [countRes, dataRes] = await Promise.all([countQuery, orderedDataQuery]);
+    if (countRes.error) throw new Error(countRes.error.message);
+    if (dataRes.error) throw new Error(dataRes.error.message);
+
+    const rows = (dataRes.data ?? []).map((r) => this.mapTx(r));
+    const hasMore = rows.length > query.limit;
+    const pageRows = hasMore ? rows.slice(0, query.limit) : rows;
+    const last = pageRows[pageRows.length - 1];
+    return {
+      transactions: pageRows,
+      total_count: countRes.count ?? pageRows.length,
+      has_more: hasMore,
+      next_cursor:
+        hasMore && last
+          ? encodeTransactionCursor({
+              local_date: last.local_date,
+              occurred_at: last.occurred_at,
+              id: last.id,
+            })
+          : null,
+    };
   }
 
   async getTransaction(ownerId: string, txId: string): Promise<Transaction | null> {

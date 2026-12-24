@@ -26,6 +26,7 @@ import type {
   TransactionType,
 } from "@/domain/types";
 import type { BalanceLedgerRow, SplitCategoryRef } from "@/domain/ledger";
+import type { ParsedTransactionPageQuery } from "./transaction-cursor";
 import type { CanonicalIconId, PaletteColor } from "@/lib/visual-catalog";
 import type {
   AiConfigStatus,
@@ -169,6 +170,15 @@ export interface DashboardReadModel {
   transaction_context: Transaction[];
 }
 
+export type TransactionPageQuery = ParsedTransactionPageQuery;
+
+export interface TransactionPageResult {
+  transactions: Transaction[];
+  total_count: number;
+  next_cursor: string | null;
+  has_more: boolean;
+}
+
 export interface LedgerRepository {
   readonly mode: "local" | "supabase";
 
@@ -228,6 +238,10 @@ export interface LedgerRepository {
 
   // Transactions
   listTransactions(ownerId: string): Promise<Transaction[]>;
+  listTransactionsPage(
+    ownerId: string,
+    query: TransactionPageQuery
+  ): Promise<TransactionPageResult>;
   getDashboardReadModel(
     ownerId: string,
     input: DashboardReadModelInput
