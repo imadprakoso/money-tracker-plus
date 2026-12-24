@@ -48,6 +48,7 @@ import {
 } from "@/domain/ledger";
 import { assertIntegerMinor } from "@/domain/money";
 import { normalizeTransactionProvenance } from "@/domain/provenance";
+import type { BalanceLedgerRow, SplitCategoryRef } from "@/domain/ledger";
 import { localDateToJakartaNoonIso } from "@/domain/dates";
 import { MAX_SIGNED_URL_TTL_SECONDS } from "@/lib/security";
 import { isReconciliationSchemaMissingError, mapReconciliationError } from "./reconciliation-schema";
@@ -61,6 +62,8 @@ import type {
   CreateAccountInput,
   CreateCategoryInput,
   CreateTransactionInput,
+  DashboardReadModel,
+  DashboardReadModelInput,
   LedgerRepository,
   ReceiptWithLink,
   ReconciliationReadContext,
@@ -68,6 +71,26 @@ import type {
   UpdateCategoryInput,
   UpdateTransactionInput,
 } from "./types";
+
+const BALANCE_LEDGER_SELECT = [
+  "id",
+  "owner_id",
+  "local_date",
+  "type",
+  "status",
+  "is_expected",
+  "is_refund",
+  "account_id",
+  "destination_account_id",
+  "amount_minor",
+  "currency",
+  "adjustment_direction",
+  "reverses_transaction_id",
+  "category_id",
+  "deleted_at",
+].join(",");
+
+const SPLIT_CATEGORY_REF_SELECT = "transaction_id,category_id";
 
 function toSafeInt(val: unknown, label = "bigint"): number {
   const num = Number(val ?? 0);
@@ -557,6 +580,245 @@ export class SupabaseLedgerRepository implements LedgerRepository {
         ...(s as Record<string, unknown>),
         amount_minor: toSafeInt((s as Record<string, unknown>).amount_minor, "split.amount_minor"),
       })) as Transaction["splits"],
+    };
+  }
+
+  private mapBalanceLedgerRow(row: Record<string, unknown>): BalanceLedgerRow {
+    return {
+      id: String(row.id),
+      owner_id: String(row.owner_id),
+      local_date: String(row.local_date),
+      type: row.type as BalanceLedgerRow["type"],
+      status: row.status as BalanceLedgerRow["status"],
+      is_expected: Boolean(row.is_expected),
+      is_refund: Boolean(row.is_refund),
+      account_id: String(row.account_id),
+      destination_account_id: (row.destination_account_id as string | null | undefined) ?? null,
+      amount_minor: toSafeInt(row.amount_minor, "amount_minor"),
+      currency: row.currency as BalanceLedgerRow["currency"],
+      adjustment_direction:
+        (row.adjustment_direction as BalanceLedgerRow["adjustment_direction"]) ?? null,
+      reverses_transaction_id:
+        (row.reverses_transaction_id as string | null | undefined) ?? null,
+      category_id: (row.category_id as string | null | undefined) ?? null,
+      deleted_at: (row.deleted_at as string | null | undefined) ?? null,
+    };
+  }
+
+  private async fetchAllBalanceLedgerRows(ownerId: string): Promise<BalanceLedgerRow[]> {
+    const pageSize = 1000;
+    let from = 0;
+    const all: BalanceLedgerRow[] = [];
+
+    while (true) {
+      const { data, error } = await this.client
+        .from("transactions")
+        .select(BALANCE_LEDGER_SELECT)
+        .eq("owner_id", ownerId)
+        .is("deleted_at", null)
+        .order("local_date", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, from + pageSize - 1);
+
+      if (error) throw new Error(error.message);
+      const batch = ((data ?? []) as unknown as Array<Record<string, unknown>>).map((r) =>
+        this.mapBalanceLedgerRow(r)
+      );
+      all.push(...batch);
+      if (batch.length < pageSize) break;
+      from += pageSize;
+    }
+
+    return all;
+  }
+
+  private async fetchAllSplitCategoryRefs(ownerId: string): Promise<SplitCategoryRef[]> {
+    const pageSize = 1000;
+    let from = 0;
+    const all: SplitCategoryRef[] = [];
+
+    while (true) {
+      const { data, error } = await this.client
+        .from("transaction_splits")
+        .select(SPLIT_CATEGORY_REF_SELECT)
+        .eq("owner_id", ownerId)
+        .order("id", { ascending: true })
+        .range(from, from + pageSize - 1);
+
+      if (error) throw new Error(error.message);
+      const batch = ((data ?? []) as unknown as Array<Record<string, unknown>>).map((r) => ({
+        transaction_id: String(r.transaction_id),
+        category_id: (r.category_id as string | null | undefined) ?? null,
+      }));
+      all.push(...batch);
+      if (batch.length < pageSize) break;
+      from += pageSize;
+    }
+
+    return all;
+  }
+
+  private async fetchPeriodTransactions(
+    ownerId: string,
+    startDate: string,
+    endDate: string
+  ): Promise<Transaction[]> {
+    const pageSize = 1000;
+    let from = 0;
+    const all: Transaction[] = [];
+
+    while (true) {
+      const { data, error } = await this.client
+        .from("transactions")
+        .select("*, splits:transaction_splits(*)")
+        .eq("owner_id", ownerId)
+        .is("deleted_at", null)
+        .gte("local_date", startDate)
+        .lte("local_date", endDate)
+        .order("local_date", { ascending: false })
+        .order("occurred_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, from + pageSize - 1);
+
+      if (error) throw new Error(error.message);
+      const batch = (data ?? []).map((r) => this.mapTx(r));
+      all.push(...batch);
+      if (batch.length < pageSize) break;
+      from += pageSize;
+    }
+
+    return all;
+  }
+
+  private async fetchDraftTransactions(ownerId: string): Promise<Transaction[]> {
+    const pageSize = 1000;
+    let from = 0;
+    const all: Transaction[] = [];
+
+    while (true) {
+      const { data, error } = await this.client
+        .from("transactions")
+        .select("*, splits:transaction_splits(*)")
+        .eq("owner_id", ownerId)
+        .eq("status", "draft")
+        .is("deleted_at", null)
+        .order("local_date", { ascending: false })
+        .order("occurred_at", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, from + pageSize - 1);
+
+      if (error) throw new Error(error.message);
+      const batch = (data ?? []).map((r) => this.mapTx(r));
+      all.push(...batch);
+      if (batch.length < pageSize) break;
+      from += pageSize;
+    }
+
+    return all;
+  }
+
+  private async fetchRecentPostedTransactions(
+    ownerId: string,
+    limit: number
+  ): Promise<Transaction[]> {
+    const safeLimit = Math.max(0, Math.min(limit, 12));
+    if (safeLimit === 0) return [];
+    const { data, error } = await this.client
+      .from("transactions")
+      .select("*, splits:transaction_splits(*)")
+      .eq("owner_id", ownerId)
+      .eq("status", "posted")
+      .is("deleted_at", null)
+      .order("local_date", { ascending: false })
+      .order("occurred_at", { ascending: false })
+      .order("id", { ascending: true })
+      .limit(safeLimit);
+
+    if (error) throw new Error(error.message);
+    return (data ?? []).map((r) => this.mapTx(r));
+  }
+
+  private async fetchTransactionsByIds(
+    ownerId: string,
+    ids: string[]
+  ): Promise<Transaction[]> {
+    const unique = Array.from(new Set(ids.filter(Boolean)));
+    if (unique.length === 0) return [];
+    const chunkSize = 200;
+    const all: Transaction[] = [];
+
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      const chunk = unique.slice(i, i + chunkSize);
+      const { data, error } = await this.client
+        .from("transactions")
+        .select("*, splits:transaction_splits(*)")
+        .eq("owner_id", ownerId)
+        .is("deleted_at", null)
+        .in("id", chunk);
+
+      if (error) throw new Error(error.message);
+      all.push(...(data ?? []).map((r) => this.mapTx(r)));
+    }
+
+    return all;
+  }
+
+  async getDashboardReadModel(
+    ownerId: string,
+    input: DashboardReadModelInput
+  ): Promise<DashboardReadModel> {
+    const recentLimit = input.recentLimit ?? 12;
+    const [
+      balanceLedgerRows,
+      periodTransactions,
+      splitCategoryRefs,
+      drafts,
+      recentPosted,
+    ] = await Promise.all([
+      this.fetchAllBalanceLedgerRows(ownerId),
+      this.fetchPeriodTransactions(ownerId, input.periodStartDate, input.periodEndDate),
+      this.fetchAllSplitCategoryRefs(ownerId),
+      this.fetchDraftTransactions(ownerId),
+      this.fetchRecentPostedTransactions(ownerId, recentLimit),
+    ]);
+
+    const contextMap = new Map<string, Transaction>();
+    for (const tx of drafts) contextMap.set(tx.id, tx);
+    for (const tx of recentPosted) contextMap.set(tx.id, tx);
+
+    const periodById = new Map<string, Transaction>();
+    for (const tx of periodTransactions) periodById.set(tx.id, tx);
+
+    const missingLinkedIds = new Set<string>();
+    for (const tx of contextMap.values()) {
+      for (const linkedId of [tx.reverses_transaction_id, tx.reversal_transaction_id]) {
+        if (!linkedId || contextMap.has(linkedId)) continue;
+        const fromPeriod = periodById.get(linkedId);
+        if (fromPeriod) {
+          contextMap.set(fromPeriod.id, fromPeriod);
+        } else {
+          missingLinkedIds.add(linkedId);
+        }
+      }
+    }
+
+    if (missingLinkedIds.size > 0) {
+      const linkedRows = await this.fetchTransactionsByIds(
+        ownerId,
+        Array.from(missingLinkedIds)
+      );
+      for (const tx of linkedRows) {
+        contextMap.set(tx.id, tx);
+      }
+    }
+
+    return {
+      balance_ledger_rows: balanceLedgerRows,
+      period_transactions: periodTransactions,
+      split_category_refs: splitCategoryRefs,
+      drafts,
+      recent_posted: recentPosted,
+      transaction_context: Array.from(contextMap.values()),
     };
   }
 

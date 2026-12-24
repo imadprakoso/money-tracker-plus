@@ -112,6 +112,9 @@ test.describe("Account Reconciliation — Desktop, Tablet, Mobile & Async Race E
     await expect(previewBox).toContainText("200.000");
 
     const dashBefore = await (await page.request.get("/api/dashboard?month=2026-12")).json();
+    const txsBefore = await (await page.request.get("/api/transactions")).json();
+    expect(dashBefore.response_version).toBe(2);
+    expect("transactions" in dashBefore).toBe(false);
 
     await postBtn.click();
     await page.getByRole("dialog").getByRole("button", { name: "Ya, Posting Rekonsiliasi" }).click();
@@ -120,9 +123,12 @@ test.describe("Account Reconciliation — Desktop, Tablet, Mobile & Async Race E
 
     // P&L and transaction count remain isolated
     const dashAfter = await (await page.request.get("/api/dashboard?month=2026-12")).json();
+    const txsAfter = await (await page.request.get("/api/transactions")).json();
+    expect(dashAfter.response_version).toBe(2);
+    expect("transactions" in dashAfter).toBe(false);
     expect(dashAfter.summary.expense_minor).toBe(dashBefore.summary.expense_minor);
     expect(dashAfter.summary.income_minor).toBe(dashBefore.summary.income_minor);
-    expect(dashAfter.transactions.length).toBe(dashBefore.transactions.length);
+    expect(txsAfter.transactions.length).toBe(txsBefore.transactions.length);
 
     // Selected account MUST remain bankId after onChanged() reload (not snapped back to cardId!)
     await expect(panel.getByLabel("Akun", { exact: true })).toHaveValue(bankId);

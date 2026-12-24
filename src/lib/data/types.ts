@@ -25,6 +25,7 @@ import type {
   TransactionStatus,
   TransactionType,
 } from "@/domain/types";
+import type { BalanceLedgerRow, SplitCategoryRef } from "@/domain/ledger";
 import type { CanonicalIconId, PaletteColor } from "@/lib/visual-catalog";
 import type {
   AiConfigStatus,
@@ -152,6 +153,22 @@ export interface ReconciliationReadContext {
   transactions?: Transaction[] | Promise<Transaction[]>;
 }
 
+export interface DashboardReadModelInput {
+  monthKey: string;
+  periodStartDate: string;
+  periodEndDate: string;
+  recentLimit?: number;
+}
+
+export interface DashboardReadModel {
+  balance_ledger_rows: BalanceLedgerRow[];
+  period_transactions: Transaction[];
+  split_category_refs: SplitCategoryRef[];
+  drafts: Transaction[];
+  recent_posted: Transaction[];
+  transaction_context: Transaction[];
+}
+
 export interface LedgerRepository {
   readonly mode: "local" | "supabase";
 
@@ -211,6 +228,10 @@ export interface LedgerRepository {
 
   // Transactions
   listTransactions(ownerId: string): Promise<Transaction[]>;
+  getDashboardReadModel(
+    ownerId: string,
+    input: DashboardReadModelInput
+  ): Promise<DashboardReadModel>;
   getTransaction(ownerId: string, txId: string): Promise<Transaction | null>;
   findTransactionByIdempotency(
     ownerId: string,

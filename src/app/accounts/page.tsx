@@ -24,7 +24,6 @@ import type {
   CategoryKind,
   SavingsGoal,
   SavingsGoalStatus,
-  Transaction,
 } from "@/domain/types";
 import type { AccountWithBalance, MonthlyReportSummary } from "@/domain/ledger";
 import { getCurrentJakartaMonthKey } from "@/domain/dates";
@@ -81,7 +80,8 @@ export default function AccountsPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [goals, setGoals] = useState<SavingsGoal[]>([]);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [transactionMonths, setTransactionMonths] = useState<string[]>([]);
+  const [categoryUsageCounts, setCategoryUsageCounts] = useState<Record<string, number>>({});
   const [dashSummary, setDashSummary] = useState<MonthlyReportSummary | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -203,6 +203,7 @@ export default function AccountsPage() {
         return;
       }
       const dash = await res.json();
+      setErr(null);
       const accs: AccountWithBalance[] =
         dash.account_balances ?? dash.summary?.account_balances ?? [];
       const cats: Category[] = dash.categories ?? [];
@@ -210,8 +211,12 @@ export default function AccountsPage() {
       setCategories(cats);
       setBudgets(dash.budgets ?? []);
       setGoals(dash.savings_goals ?? []);
-      setTransactions(dash.transactions ?? []);
-      setDashSummary(dash.summary ?? null);
+      setTransactionMonths(dash.transaction_months ?? []);
+      setCategoryUsageCounts(dash.category_usage_counts ?? {});
+      setDashSummary(
+        dash.summaries_by_currency?.[currency] ??
+          (dash.summaries_by_currency ? null : dash.summary ?? null)
+      );
 
       const defaultExpCat =
         cats.find((c) => c.kind === "expense" && !c.is_archived)?.id ?? "";
@@ -232,30 +237,18 @@ export default function AccountsPage() {
 
   const monthOptions = useMemo(() => {
     const keys = new Set<string>([budgetMonth, getCurrentJakartaMonthKey()]);
-    for (const tx of transactions) {
-      if (!tx.deleted_at && tx.local_date.length >= 7) {
-        keys.add(tx.local_date.slice(0, 7));
+    for (const m of transactionMonths) {
+      if (m.length >= 7) {
+        keys.add(m.slice(0, 7));
       }
     }
     return Array.from(keys).sort().reverse();
-  }, [budgetMonth, transactions]);
+  }, [budgetMonth, transactionMonths]);
 
-  const categoryUsageCount = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const tx of transactions) {
-      if (tx.deleted_at || tx.type === "transfer") continue;
-      if (tx.splits.length > 0) {
-        for (const s of tx.splits) {
-          if (s.category_id) {
-            counts.set(s.category_id, (counts.get(s.category_id) ?? 0) + 1);
-          }
-        }
-      } else if (tx.category_id) {
-        counts.set(tx.category_id, (counts.get(tx.category_id) ?? 0) + 1);
-      }
-    }
-    return counts;
-  }, [transactions]);
+  const categoryUsageCount = useMemo(
+    () => new Map(Object.entries(categoryUsageCounts)),
+    [categoryUsageCounts]
+  );
 
   const budgetSpentByCat = useMemo(() => {
     const map = new Map<string, number>();

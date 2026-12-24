@@ -62,6 +62,8 @@ import type {
   CreateAccountInput,
   CreateCategoryInput,
   CreateTransactionInput,
+  DashboardReadModel,
+  DashboardReadModelInput,
   LedgerRepository,
   LocalAuthUser,
   ReceiptWithLink,
@@ -917,6 +919,79 @@ export class LocalLedgerRepository implements LedgerRepository {
   async listTransactions(ownerId: string): Promise<Transaction[]> {
     const store = this.readStore();
     return store.transactions.filter((t) => t.owner_id === ownerId && !t.deleted_at);
+  }
+
+  async getDashboardReadModel(
+    ownerId: string,
+    input: DashboardReadModelInput
+  ): Promise<DashboardReadModel> {
+    const store = this.readStore();
+    const recentLimit = Math.max(0, Math.min(input.recentLimit ?? 12, 12));
+    const compareDesc = (a: Transaction, b: Transaction) => {
+      if (a.local_date !== b.local_date) return b.local_date.localeCompare(a.local_date);
+      if (a.occurred_at !== b.occurred_at) return b.occurred_at.localeCompare(a.occurred_at);
+      return a.id.localeCompare(b.id);
+    };
+
+    const ownerTxs = store.transactions
+      .filter((t) => t.owner_id === ownerId && !t.deleted_at)
+      .sort(compareDesc);
+
+    const balanceLedgerRows = ownerTxs.map((t) => ({
+      id: t.id,
+      owner_id: t.owner_id,
+      local_date: t.local_date,
+      type: t.type,
+      status: t.status,
+      is_expected: t.is_expected,
+      is_refund: t.is_refund,
+      account_id: t.account_id,
+      destination_account_id: t.destination_account_id,
+      amount_minor: t.amount_minor,
+      currency: t.currency,
+      adjustment_direction: t.adjustment_direction,
+      reverses_transaction_id: t.reverses_transaction_id ?? null,
+      category_id: t.category_id,
+      deleted_at: t.deleted_at,
+    }));
+
+    const splitCategoryRefs = ownerTxs.flatMap((t) =>
+      (t.splits ?? []).map((s) => ({
+        transaction_id: t.id,
+        category_id: s.category_id ?? null,
+      }))
+    );
+
+    const periodTransactions = ownerTxs.filter(
+      (t) =>
+        t.local_date >= input.periodStartDate &&
+        t.local_date <= input.periodEndDate
+    );
+    const drafts = ownerTxs.filter((t) => t.status === "draft");
+    const recentPosted = ownerTxs
+      .filter((t) => t.status === "posted")
+      .slice(0, recentLimit);
+
+    const byId = new Map(ownerTxs.map((t) => [t.id, t]));
+    const contextMap = new Map<string, Transaction>();
+    for (const tx of drafts) contextMap.set(tx.id, tx);
+    for (const tx of recentPosted) contextMap.set(tx.id, tx);
+    for (const tx of Array.from(contextMap.values())) {
+      for (const linkedId of [tx.reverses_transaction_id, tx.reversal_transaction_id]) {
+        if (!linkedId || contextMap.has(linkedId)) continue;
+        const linked = byId.get(linkedId);
+        if (linked) contextMap.set(linked.id, linked);
+      }
+    }
+
+    return {
+      balance_ledger_rows: balanceLedgerRows,
+      period_transactions: periodTransactions,
+      split_category_refs: splitCategoryRefs,
+      drafts,
+      recent_posted: recentPosted,
+      transaction_context: Array.from(contextMap.values()),
+    };
   }
 
   async getTransaction(ownerId: string, txId: string): Promise<Transaction | null> {
