@@ -64,6 +64,7 @@ import {
   type CanonicalIconId,
   type PaletteColor,
 } from "@/lib/visual-catalog";
+import type { ReportSplitAmountRef } from "@/components/reports/report-engine";
 import type {
   CreateAccountInput,
   CreateCategoryInput,
@@ -73,6 +74,8 @@ import type {
   LedgerRepository,
   ReceiptWithLink,
   ReconciliationReadContext,
+  ReportsReadModel,
+  ReportsReadModelInput,
   TransactionPageQuery,
   TransactionPageResult,
   UpdateAccountInput,
@@ -99,6 +102,7 @@ const BALANCE_LEDGER_SELECT = [
 ].join(",");
 
 const SPLIT_CATEGORY_REF_SELECT = "transaction_id,category_id";
+const SPLIT_AMOUNT_REF_SELECT = "transaction_id,category_id,amount_minor";
 
 function toSafeInt(val: unknown, label = "bigint"): number {
   const num = Number(val ?? 0);
@@ -664,6 +668,68 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     }
 
     return all;
+  }
+
+  private async fetchAllSplitAmountRefs(ownerId: string): Promise<ReportSplitAmountRef[]> {
+    const pageSize = 1000;
+    let from = 0;
+    const all: ReportSplitAmountRef[] = [];
+
+    while (true) {
+      const { data, error } = await this.client
+        .from("transaction_splits")
+        .select(SPLIT_AMOUNT_REF_SELECT)
+        .eq("owner_id", ownerId)
+        .order("id", { ascending: true })
+        .range(from, from + pageSize - 1);
+
+      if (error) throw new Error(error.message);
+      const batch = ((data ?? []) as unknown as Array<Record<string, unknown>>).map((r) => ({
+        transaction_id: String(r.transaction_id),
+        category_id: (r.category_id as string | null | undefined) ?? null,
+        amount_minor: toSafeInt(r.amount_minor, "split.amount_minor"),
+      }));
+      all.push(...batch);
+      if (batch.length < pageSize) break;
+      from += pageSize;
+    }
+
+    return all;
+  }
+
+  async getReportsReadModel(
+    ownerId: string,
+    input: ReportsReadModelInput
+  ): Promise<ReportsReadModel> {
+    const [balanceLedgerRows, periodTransactions, splitAmountRefs] = await Promise.all([
+      this.fetchAllBalanceLedgerRows(ownerId),
+      this.fetchPeriodTransactions(ownerId, input.periodStartDate, input.periodEndDate),
+      input.includeSplitAmounts
+        ? this.fetchAllSplitAmountRefs(ownerId)
+        : Promise.resolve([] as ReportSplitAmountRef[]),
+    ]);
+
+    const periodIds = new Set(periodTransactions.map((tx) => tx.id));
+    const missingLinkedIds = new Set<string>();
+    for (const tx of periodTransactions) {
+      for (const linkedId of [tx.reverses_transaction_id, tx.reversal_transaction_id]) {
+        if (linkedId && !periodIds.has(linkedId)) {
+          missingLinkedIds.add(linkedId);
+        }
+      }
+    }
+
+    const linkedTransactions =
+      missingLinkedIds.size > 0
+        ? await this.fetchTransactionsByIds(ownerId, Array.from(missingLinkedIds))
+        : [];
+
+    return {
+      balance_ledger_rows: balanceLedgerRows,
+      split_amount_refs: splitAmountRefs,
+      period_transactions: periodTransactions,
+      linked_transactions: linkedTransactions,
+    };
   }
 
   private async fetchPeriodTransactions(
