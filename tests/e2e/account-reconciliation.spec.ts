@@ -156,7 +156,7 @@ test.describe("Account Reconciliation — Desktop, Tablet, Mobile & Async Race E
     await revDialog.getByRole("button", { name: "Ya, Balik Rekonsiliasi" }).click();
     await expect(panel.getByTestId("reconcil-history")).toContainText("Dibalik");
 
-    // Responsive matrix checks: 768x1024, 390x844, 320x568 (zero horizontal overflow)
+    // Responsive matrix checks: 768x1024, 390x844, 320x568 (zero horizontal overflow & cutoff input containment)
     for (const vp of [
       { width: 768, height: 1024 },
       { width: 390, height: 844 },
@@ -167,6 +167,46 @@ test.describe("Account Reconciliation — Desktop, Tablet, Mobile & Async Race E
         () => document.documentElement.scrollWidth > document.documentElement.clientWidth
       );
       expect(overflow, `overflow at ${vp.width}x${vp.height}`).toBe(false);
+
+      const primaryCard = panel.locator(":scope > div").first();
+      const cutoffInput = panel.locator("#rec-cutoff");
+      const accountSelect = panel.locator("#rec-account");
+      const [cardBox, cutoffBox, accountBox] = await Promise.all([
+        primaryCard.boundingBox(),
+        cutoffInput.boundingBox(),
+        accountSelect.boundingBox(),
+      ]);
+      expect(cardBox, `cardBox at ${vp.width}x${vp.height}`).not.toBeNull();
+      expect(cutoffBox, `cutoffBox at ${vp.width}x${vp.height}`).not.toBeNull();
+      expect(accountBox, `accountBox at ${vp.width}x${vp.height}`).not.toBeNull();
+      expect(
+        cutoffBox!.x,
+        `cutoff left edge inside card at ${vp.width}x${vp.height}`
+      ).toBeGreaterThanOrEqual(cardBox!.x);
+      expect(
+        cutoffBox!.x + cutoffBox!.width,
+        `cutoff right edge inside card at ${vp.width}x${vp.height}`
+      ).toBeLessThanOrEqual(cardBox!.x + cardBox!.width + 0.5);
+      if (vp.width <= 420) {
+        expect(
+          Math.abs(cutoffBox!.width - accountBox!.width),
+          `cutoff width matches account select at ${vp.width}x${vp.height}`
+        ).toBeLessThanOrEqual(2);
+      }
+      const cutoffStyles = await cutoffInput.evaluate((el) => {
+        const cs = window.getComputedStyle(el);
+        return {
+          boxSizing: cs.boxSizing,
+          appearance: cs.appearance,
+          display: cs.display,
+        };
+      });
+      expect(cutoffStyles).toEqual({
+        boxSizing: "border-box",
+        appearance: "none",
+        display: "flex",
+      });
+
       if (vp.width === 390) {
         await panel.screenshot({ path: testInfo.outputPath("mobile-ready-form-390.png") });
         await panel.getByTestId("reconcil-history").screenshot({

@@ -521,7 +521,7 @@ export function AccountReconciliationPanel({
       className="space-y-6"
     >
       {/* Single primary surface */}
-      <div className="space-y-6 rounded-xl border bg-card p-5 sm:p-6">
+      <div className="min-w-0 space-y-6 overflow-x-clip rounded-xl border bg-card p-5 sm:p-6">
         <header className="flex flex-wrap items-baseline justify-between gap-2 border-b pb-4">
           <div className="space-y-1">
             <h2 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
@@ -540,7 +540,7 @@ export function AccountReconciliationPanel({
 
         <div className="space-y-4">
           {/* Row 1: Account | Cutoff */}
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="field">
               <div className="flex items-center justify-between gap-2">
                 <label htmlFor="rec-account" className="text-[13px] font-medium">
@@ -584,13 +584,13 @@ export function AccountReconciliationPanel({
                   setCutoffInput(e.target.value);
                   clearPreview();
                 }}
-                className="control min-h-11 rounded-lg"
+                className="control min-h-11 w-full min-w-0 max-w-full rounded-lg"
               />
             </div>
           </div>
 
           {/* Row 2: Real balance | Reason */}
-          <div className="grid gap-4 md:grid-cols-2 md:items-start">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:items-start">
             <div className="space-y-1.5">
               <div className="field">
                 <label htmlFor="rec-real" className="text-[13px] font-medium">
@@ -716,7 +716,7 @@ export function AccountReconciliationPanel({
               </span>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div className="space-y-0.5">
                 <p className="text-xs text-secondary">Saldo buku</p>
                 <p className="text-base font-semibold tabular-nums">
