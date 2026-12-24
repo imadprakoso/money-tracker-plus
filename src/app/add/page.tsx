@@ -20,7 +20,11 @@ import type {
   ReceiptRetentionPolicy,
   TransactionType,
 } from "@/domain/types";
-import { toLocalDate } from "@/domain/dates";
+import {
+  localDateAndTimeToJakartaIso,
+  toJakartaTimeInput,
+  toLocalDate,
+} from "@/domain/dates";
 import { deriveAiConfigUiState } from "@/lib/ai/model-catalog";
 import type { AiReceiptExtractionResult } from "@/lib/ai/schemas";
 import { useApp } from "@/components/Providers";
@@ -68,12 +72,19 @@ export default function AddTransactionPage() {
   const [accountId, setAccountId] = useState("");
   const [destAccountId, setDestAccountId] = useState("");
   const [categoryId, setCategoryId] = useState("");
-  const [localDate, setLocalDate] = useState(() => toLocalDate(new Date()));
+  const [localDate, setLocalDate] = useState("");
+  const [localTime, setLocalTime] = useState("");
   const [description, setDescription] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [dupWarning, setDupWarning] = useState<string | null>(null);
+
+  useEffect(() => {
+    const now = new Date();
+    setLocalDate((prev) => prev || toLocalDate(now));
+    setLocalTime((prev) => prev || toJakartaTimeInput(now));
+  }, []);
 
   // Receipt AI & Manual fallback state
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
@@ -230,6 +241,14 @@ export default function AddTransactionPage() {
       return;
     }
 
+    let occurredAtIso: string;
+    try {
+      occurredAtIso = localDateAndTimeToJakartaIso(localDate, localTime);
+    } catch {
+      setErrorMsg("Tanggal atau waktu transaksi tidak valid.");
+      return;
+    }
+
     setSubmitting(true);
     try {
       const res = await fetch("/api/transactions", {
@@ -244,6 +263,7 @@ export default function AddTransactionPage() {
           amount_minor: parsedAmt,
           currency: activeCurrency,
           local_date: localDate,
+          occurred_at: occurredAtIso,
           description: description.trim(),
           input_source: "manual",
         }),
@@ -274,6 +294,9 @@ export default function AddTransactionPage() {
       );
       setAmountInput("");
       setDescription("");
+      const nextNow = new Date();
+      setLocalDate(toLocalDate(nextNow));
+      setLocalTime(toJakartaTimeInput(nextNow));
     } finally {
       setSubmitting(false);
     }
@@ -722,19 +745,31 @@ export default function AddTransactionPage() {
                       </p>
                     </>
                   )}
-                  <label className="field" htmlFor="manual-date">
-                    <span>{t("Tanggal")}</span>
-                    <input
-                      id="manual-date"
-                      type="date"
-                      value={localDate}
-                      onChange={(e) => setLocalDate(e.target.value)}
-                      className="control"
-                    />
-                  </label>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <label className="field" htmlFor="manual-date">
+                      <span>{t("Tanggal")}</span>
+                      <input
+                        id="manual-date"
+                        type="date"
+                        value={localDate}
+                        onChange={(e) => setLocalDate(e.target.value)}
+                        className="control"
+                      />
+                    </label>
+                    <label className="field" htmlFor="manual-time">
+                      <span>{t("Waktu")}</span>
+                      <input
+                        id="manual-time"
+                        type="time"
+                        value={localTime}
+                        onChange={(e) => setLocalTime(e.target.value)}
+                        className="control tabular-nums"
+                      />
+                    </label>
+                  </div>
                 </div>
               ) : (
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-4">
                   <label className="field" htmlFor="manual-account">
                     <span>{t("Akun")}</span>
                     <select
@@ -751,16 +786,28 @@ export default function AddTransactionPage() {
                       ))}
                     </select>
                   </label>
-                  <label className="field" htmlFor="manual-date">
-                    <span>{t("Tanggal")}</span>
-                    <input
-                      id="manual-date"
-                      type="date"
-                      value={localDate}
-                      onChange={(e) => setLocalDate(e.target.value)}
-                      className="control"
-                    />
-                  </label>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <label className="field" htmlFor="manual-date">
+                      <span>{t("Tanggal")}</span>
+                      <input
+                        id="manual-date"
+                        type="date"
+                        value={localDate}
+                        onChange={(e) => setLocalDate(e.target.value)}
+                        className="control"
+                      />
+                    </label>
+                    <label className="field" htmlFor="manual-time">
+                      <span>{t("Waktu")}</span>
+                      <input
+                        id="manual-time"
+                        type="time"
+                        value={localTime}
+                        onChange={(e) => setLocalTime(e.target.value)}
+                        className="control tabular-nums"
+                      />
+                    </label>
+                  </div>
                 </div>
               )}
 

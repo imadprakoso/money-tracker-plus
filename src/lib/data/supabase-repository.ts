@@ -911,6 +911,8 @@ export class SupabaseLedgerRepository implements LedgerRepository {
         .eq("owner_id", ownerId)
         .is("deleted_at", null)
         .order("local_date", { ascending: false })
+        .order("occurred_at", { ascending: false })
+        .order("id", { ascending: false })
         .range(from, from + pageSize - 1);
 
       if (error) throw new Error(error.message);

@@ -8,7 +8,12 @@ import type {
   SavingsGoalStatus,
   Transaction,
 } from "./types";
-import { addDaysToLocalDate, getMonthDateBounds, getPreviousMonthKey } from "./dates";
+import {
+  addDaysToLocalDate,
+  compareTransactionsNewestFirst,
+  getMonthDateBounds,
+  getPreviousMonthKey,
+} from "./dates";
 import { ConflictError, ValidationError } from "./errors";
 import { assertIntegerMinor } from "./money";
 
@@ -326,10 +331,7 @@ export function filterTransactions(
       }
       return true;
     })
-    .sort((a, b) => {
-      if (a.local_date !== b.local_date) return b.local_date.localeCompare(a.local_date);
-      return b.occurred_at.localeCompare(a.occurred_at);
-    });
+    .sort(compareTransactionsNewestFirst);
 }
 
 function summarizePeriodTotals(

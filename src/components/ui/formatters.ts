@@ -1,4 +1,5 @@
 import type { CurrencyCode, InputSource } from "@/domain/types";
+import { DEFAULT_TIMEZONE, isValidExplicitIsoTimestamp } from "@/domain/dates";
 import type { Language } from "@/components/i18n/translations";
 
 export function formatInputSourceLabel(source: InputSource): string {
@@ -163,6 +164,33 @@ export function formatDateShort(
     year: "numeric",
     timeZone: "UTC",
   });
+}
+
+/**
+ * Format an ISO instant in Asia/Jakarta as 24-hour HH.mm WIB (id) or HH:mm WIB (en).
+ * Fails safely with "—" for malformed or missing timestamps.
+ */
+export function formatTimeJakarta(
+  occurredAt: string | null | undefined,
+  language: Language = "id"
+): string {
+  if (!occurredAt || typeof occurredAt !== "string") return "—";
+  const trimmed = occurredAt.trim();
+  if (!isValidExplicitIsoTimestamp(trimmed)) return "—";
+  const dt = new Date(trimmed);
+  if (Number.isNaN(dt.getTime())) return "—";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: DEFAULT_TIMEZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(dt);
+  const hh = parts.find((p) => p.type === "hour")?.value;
+  const mm = parts.find((p) => p.type === "minute")?.value;
+  if (!hh || !mm) return "—";
+  const safeHour = hh === "24" ? "00" : hh;
+  const sep = language === "en" ? ":" : ".";
+  return `${safeHour}${sep}${mm} WIB`;
 }
 
 export function formatMonthHeading(

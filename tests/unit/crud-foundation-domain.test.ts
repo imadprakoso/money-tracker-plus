@@ -200,9 +200,9 @@ describe("CRUD Foundation Domain Rules (Batch 1)", () => {
     expect(report.transfer_volume_minor).toBe(0);
     expect(report.spending_by_category).toEqual([]);
     expect(filterTransactions(allTxs, { status: "voided" }).map((t) => t.id)).toEqual([
+      "tx-xfer",
       "tx-inc",
       "tx-exp",
-      "tx-xfer",
     ]);
   });
 
