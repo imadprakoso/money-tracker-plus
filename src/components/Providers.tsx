@@ -2,6 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { CurrencyCode, Profile } from "@/domain/types";
+import { clearRecentSearchQueries } from "@/domain/search";
 import {
   translate,
   type CurrencyBook,
@@ -173,6 +174,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   const clearSession = useCallback(() => {
     refreshIdRef.current += 1;
+    clearRecentSearchQueries();
     setSessionLoading(false);
     setSession((prev) =>
       prev

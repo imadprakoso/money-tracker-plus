@@ -38,6 +38,7 @@ import {
   isLiabilityAccount,
   parseBusinessCutoffToIso,
 } from "@/domain/reconciliation";
+import { runGlobalSearchInMemory, type GlobalSearchResult } from "@/domain/search";
 import {
   assertCanDeleteSavingsGoal,
   assertCanDeleteTransaction,
@@ -570,9 +571,11 @@ export class SupabaseLedgerRepository implements LedgerRepository {
   }
 
   private mapTx(row: Record<string, unknown>): Transaction {
-    const rawSplits = Array.isArray(row.splits) ? row.splits : [];
+    const { search_vector: _ignoredSearchVector, ...rest } = row;
+    void _ignoredSearchVector;
+    const rawSplits = Array.isArray(rest.splits) ? rest.splits : [];
     return {
-      ...(row as unknown as Transaction),
+      ...(rest as unknown as Transaction),
       amount_minor: toSafeInt(row.amount_minor, "amount_minor"),
       ai_confidence:
         row.ai_confidence !== null && row.ai_confidence !== undefined
@@ -2351,5 +2354,48 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       original: this.mapReconciliationRow(obj.original),
       reversal: this.mapReconciliationRow(obj.reversal),
     };
+  }
+
+  async globalSearch(
+    ownerId: string,
+    input: { query: string; amountMinor: number | null; limit: number }
+  ): Promise<Omit<GlobalSearchResult, "query">> {
+    const { data, error } = await this.client.rpc("global_search_ledger", {
+      p_query: input.query,
+      p_amount_minor: input.amountMinor,
+      p_limit: input.limit,
+    });
+    if (!error && data && typeof data === "object") {
+      const payload = data as Partial<GlobalSearchResult>;
+      return {
+        transactions: Array.isArray(payload.transactions) ? payload.transactions : [],
+        accounts: Array.isArray(payload.accounts) ? payload.accounts : [],
+        categories: Array.isArray(payload.categories) ? payload.categories : [],
+      };
+    }
+
+    const msg = error?.message ?? "";
+    const isMissingRpc =
+      error?.code === "42883" ||
+      error?.code === "PGRST202" ||
+      msg.includes("global_search_ledger");
+    if (!isMissingRpc) {
+      throw new InternalServerError(msg || "Pencarian gagal dijalankan.");
+    }
+
+    // Controlled fallback strictly via RLS-scoped user client when migration is not yet applied
+    const [accounts, categories, transactions] = await Promise.all([
+      this.listAccounts(ownerId, false),
+      this.listCategories(ownerId, false),
+      this.listTransactions(ownerId),
+    ]);
+    return runGlobalSearchInMemory({
+      query: input.query,
+      amountMinor: input.amountMinor,
+      limit: input.limit,
+      accounts,
+      categories,
+      transactions,
+    });
   }
 }

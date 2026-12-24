@@ -9,6 +9,11 @@ export const metadata: Metadata = {
   description:
     "Personal ledger-based money tracker with fast entry, receipt drafts, and Apple Shortcut ingestion.",
   manifest: "/manifest.webmanifest",
+  icons: {
+    icon: "/icon.svg",
+    shortcut: "/icon.svg",
+    apple: "/icon.svg",
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",

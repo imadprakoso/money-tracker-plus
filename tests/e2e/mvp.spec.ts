@@ -32,7 +32,7 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
     await accModal.getByRole("button", { name: "Simpan Akun" }).click();
     await expect(page.getByText("Seabank E2E")).toBeVisible();
 
-    await page.getByRole("button", { name: "Kategori" }).click();
+    await page.getByRole("button", { name: "Kategori", exact: true }).click();
     await page.getByRole("button", { name: /Tambah Kategori/i }).click();
     const catModal = page.locator("dialog[open]");
     await catModal.getByPlaceholder(/Nama kategori/i).fill("Gadget E2E");

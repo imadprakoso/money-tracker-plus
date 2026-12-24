@@ -26,6 +26,7 @@ import type {
   TransactionType,
 } from "@/domain/types";
 import type { BalanceLedgerRow, SplitCategoryRef } from "@/domain/ledger";
+import type { GlobalSearchResult } from "@/domain/search";
 import type { ReportSplitAmountRef } from "@/components/reports/report-engine";
 import type { ParsedTransactionPageQuery } from "./transaction-cursor";
 import type { CanonicalIconId, PaletteColor } from "@/lib/visual-catalog";
@@ -452,4 +453,10 @@ export interface LedgerRepository {
     reason: string,
     actor?: string
   ): Promise<{ original: AccountReconciliation; reversal: AccountReconciliation }>;
+
+  // Global search (read-only, owner-scoped)
+  globalSearch(
+    ownerId: string,
+    input: { query: string; amountMinor: number | null; limit: number }
+  ): Promise<Omit<GlobalSearchResult, "query">>;
 }

@@ -1,6 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <rect width="128" height="128" rx="28" fill="#0f766e" />
-  <rect x="22" y="34" width="84" height="60" rx="14" stroke="#ffffff" stroke-width="7" />
-  <circle cx="84" cy="64" r="7" fill="#ffffff" />
-  <path d="M40 52h24M40 72h16" stroke="#ffffff" stroke-width="7" stroke-linecap="round" />
+  <defs>
+    <linearGradient id="mtp-metal-gradient" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#d8d8d8" />
+      <stop offset="50%" stop-color="#8d8d8d" />
+      <stop offset="100%" stop-color="#525252" />
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="44" fill="url(#mtp-metal-gradient)" />
+  <g transform="translate(30.4 30.4) scale(2.8)" stroke="#ffffff" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <rect width="18" height="18" x="3" y="3" rx="2" />
+    <path d="M3 9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2" />
+    <path d="M3 11h3c.8 0 1.6.3 2.1.9l1.1.9c1.6 1.6 4.1 1.6 5.7 0l1.1-.9c.5-.5 1.3-.9 2.1-.9H21" />
+  </g>
 </svg>

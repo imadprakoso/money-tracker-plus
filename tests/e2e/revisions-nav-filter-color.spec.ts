@@ -202,7 +202,7 @@ test.describe("Mobile Navbar Action Sheet, Simplified History Filters & Category
 
     // 1. Create a fresh expense category so all pages can reference it deterministically
     await page.goto("/accounts");
-    await page.getByRole("button", { name: "Kategori" }).click();
+    await page.getByRole("button", { name: "Kategori", exact: true }).click();
     await page.getByRole("button", { name: /Tambah Kategori/i }).click();
     const createModal = page.locator("dialog[open]");
     await createModal.getByPlaceholder(/Nama kategori/i).fill("Warna Uji");
@@ -254,7 +254,7 @@ test.describe("Mobile Navbar Action Sheet, Simplified History Filters & Category
 
     // 3. Reload /accounts and confirm persisted pine color in Kategori list + Edit modal
     await page.reload();
-    await page.getByRole("button", { name: "Kategori" }).click();
+    await page.getByRole("button", { name: "Kategori", exact: true }).click();
     const catRowTile = page.locator(
       `[data-category-id="${createdCatId}"] [data-color]`
     );
@@ -339,7 +339,7 @@ test.describe("Mobile Navbar Action Sheet, Simplified History Filters & Category
 
     // 9. Edit ONLY color (pine -> azure): confirm icon ('Buku') & sibling categories stay unchanged
     await page.goto("/accounts");
-    await page.getByRole("button", { name: "Kategori" }).click();
+    await page.getByRole("button", { name: "Kategori", exact: true }).click();
     const siblingColorBefore = await page
       .locator("[data-category-id] [data-color]")
       .first()
@@ -379,7 +379,7 @@ test.describe("Mobile Navbar Action Sheet, Simplified History Filters & Category
     expect(expectedDarkAzureRgb).toBe("rgb(155, 192, 226)");
 
     await page.goto("/accounts");
-    await page.getByRole("button", { name: "Kategori" }).click();
+    await page.getByRole("button", { name: "Kategori", exact: true }).click();
     const darkCatRgb = await page
       .locator(`[data-category-id="${createdCatId}"] [data-color]`)
       .evaluate((el) => window.getComputedStyle(el).color);
@@ -395,7 +395,7 @@ test.describe("Mobile Navbar Action Sheet, Simplified History Filters & Category
 
     await loginDemo(page);
     await page.goto("/accounts");
-    await page.getByRole("button", { name: "Kategori" }).click();
+    await page.getByRole("button", { name: "Kategori", exact: true }).click();
     await expect(
       page.locator(`[data-category-id="${createdCatId}"] [data-color]`)
     ).toHaveAttribute("data-color", "azure");
