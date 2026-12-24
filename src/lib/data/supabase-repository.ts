@@ -2138,9 +2138,9 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     if (allRecs.length === 0) {
       return [];
     }
-    const needsWarningCheck = allRecs.some(
-      (rec) => rec.status === "posted" && !rec.reversal_of
-    );
+    const needsWarningCheck =
+      context?.includeWarnings !== false &&
+      allRecs.some((rec) => rec.status === "posted" && !rec.reversal_of);
     if (!needsWarningCheck) {
       return allRecs.map((rec) => ({
         ...rec,

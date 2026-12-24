@@ -198,6 +198,8 @@ function buildDataset() {
   ];
   const budgets: Budget[] = [
     { id: "bbbb1111-1111-4111-8111-111111111111", owner_id: OWNER, category_id: CAT_FOOD, month_key: "2026-12", amount_minor: 1_000_000, currency: "IDR", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" },
+    { id: "bbbb2222-2222-4222-8222-222222222222", owner_id: OWNER, category_id: CAT_TRANS, month_key: "2026-09", amount_minor: 400_000, currency: "IDR", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" },
+    { id: "bbbb3333-3333-4333-8333-333333333333", owner_id: OWNER, category_id: CAT_FOOD, month_key: "2026-12", amount_minor: 250_00, currency: "USD", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" },
   ];
   const savings_goals: SavingsGoal[] = [
     { id: "gggg1111-1111-4111-8111-111111111111", owner_id: OWNER, name: "Dana Darurat", linked_account_id: null, target_amount_minor: 10_000_000, current_saved_minor: 3_000_000, target_date: null, currency: "IDR", status: "active", is_archived: false, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" },
@@ -498,12 +500,16 @@ describe("P0-C3 Slices 2-3 — getReportsReadModel & GET /api/reports", () => {
     };
     const withRec = makeFakeSupabase(withRecTables);
     const recRepo = new SupabaseLedgerRepository(withRec.client);
+    const recListSpy = vi.spyOn(recRepo, "listTransactions");
     hoisted.mockRepo = recRepo;
     const recRes = await reportsRoute(
       new NextRequest("http://localhost/api/reports?start=2026-10-01&end=2026-12-31&currency=IDR")
     );
     expect(recRes.status).toBe(200);
+    // CRITICAL P0-C3 guarantee: active posted reconciliation must NOT trigger a hidden full-ledger listTransactions()
+    expect(recListSpy).toHaveBeenCalledTimes(0);
     const recBody = await recRes.json();
+    recListSpy.mockClear();
     const oracleRecTxs = await recRepo.listTransactions(OWNER);
     const oracleRecGoals = await recRepo.listSavingsGoals(OWNER, true);
     const oracleWithRec = computeCanonicalReport({

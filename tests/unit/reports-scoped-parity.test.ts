@@ -275,6 +275,19 @@ const allTransactions: Transaction[] = [
       { id: "s3", transaction_id: "h-expense-split-override", owner_id: OWNER, category_id: CAT_TRANS, amount_minor: 90_000, description: "Grab" },
     ],
   }),
+  // Split expense where TWO splits match the same category on one transaction (summed cleanly)
+  makeTx({
+    id: "h-expense-split-dup-cat",
+    local_date: "2026-05-05",
+    type: "expense",
+    account_id: ACC_BCA,
+    category_id: CAT_FOOD,
+    amount_minor: 110_000,
+    splits: [
+      { id: "sd1", transaction_id: "h-expense-split-dup-cat", owner_id: OWNER, category_id: CAT_FOOD, amount_minor: 40_000, description: "Snack" },
+      { id: "sd2", transaction_id: "h-expense-split-dup-cat", owner_id: OWNER, category_id: CAT_FOOD, amount_minor: 70_000, description: "Drink" },
+    ],
+  }),
   makeTx({ id: "h-transfer", local_date: "2026-05-05", type: "transfer", account_id: ACC_BCA, destination_account_id: ACC_GOPAY, amount_minor: 400_000 }),
   makeTx({ id: "h-refund", local_date: "2026-05-06", type: "expense", is_refund: true, account_id: ACC_BCA, category_id: CAT_FOOD, amount_minor: 50_000 }),
   makeTx({ id: "h-adj-debit", local_date: "2026-05-07", type: "adjustment", adjustment_direction: "debit", account_id: ACC_BCA, amount_minor: 20_000 }),

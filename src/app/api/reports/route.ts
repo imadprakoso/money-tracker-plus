@@ -102,6 +102,7 @@ export async function GET(req: NextRequest) {
         repo.listSavingsGoals(auth.user.id, true),
         listReconciliationsForSharedRead(repo, auth.user.id, undefined, {
           accounts: accountsPromise,
+          includeWarnings: false,
         }),
       ]);
 

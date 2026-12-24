@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
 test.describe("P0-C3 Slice 4 — /reports single read-model request & race protection", () => {
-  test("bootstraps with exactly 1 GET /api/reports, zero 6-API fan-out, renders all sections + cross-period reversal link, and guards stale filter responses/errors", async ({
+  test("bootstraps with exactly 1 GET /api/reports, zero 6-API fan-out, renders all sections + read-only reversal modal, and guards stale filter responses/errors", async ({
     browser,
   }) => {
     test.setTimeout(90_000);

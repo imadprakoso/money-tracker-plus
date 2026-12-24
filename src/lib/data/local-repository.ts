@@ -2615,9 +2615,9 @@ export class LocalLedgerRepository implements LedgerRepository {
     if (filtered.length === 0) {
       return [];
     }
-    const needsWarningCheck = filtered.some(
-      (rec) => rec.status === "posted" && !rec.reversal_of
-    );
+    const needsWarningCheck =
+      context?.includeWarnings !== false &&
+      filtered.some((rec) => rec.status === "posted" && !rec.reversal_of);
     if (!needsWarningCheck) {
       return filtered.map((rec) => ({
         ...rec,

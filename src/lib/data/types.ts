@@ -153,6 +153,8 @@ export interface UpdateTransactionInput {
 export interface ReconciliationReadContext {
   accounts?: Account[] | Promise<Account[]>;
   transactions?: Transaction[] | Promise<Transaction[]>;
+  /** Set false on aggregate read routes that only need reconciliation adjustments, never backdated warnings. */
+  includeWarnings?: boolean;
 }
 
 export interface DashboardReadModelInput {

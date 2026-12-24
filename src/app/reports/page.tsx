@@ -155,6 +155,7 @@ export default function ReportsPage() {
   const abortControllerRef = useRef<AbortController | null>(null);
   const inflightDetailIdsRef = useRef<Set<string>>(new Set());
   const failedDetailIdsRef = useRef<Set<string>>(new Set());
+  const loadedCurrencyRef = useRef<string | null>(null);
   const isMountedRef = useRef(true);
   useEffect(() => {
     isMountedRef.current = true;
@@ -185,7 +186,7 @@ export default function ReportsPage() {
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
-    setLoading((prev) => prev || reportData === null);
+    setLoading((prev) => prev || loadedCurrencyRef.current !== currency);
     setErrorMsg(null);
     try {
       const qs = new URLSearchParams({
@@ -206,6 +207,7 @@ export default function ReportsPage() {
       if (reqId !== requestGenRef.current || controller.signal.aborted || !isMountedRef.current) {
         return;
       }
+      loadedCurrencyRef.current = json.currency;
       setReportData(json);
       setAccounts(json.accounts ?? []);
       setCategories(json.categories ?? []);
@@ -225,7 +227,6 @@ export default function ReportsPage() {
         setLoading(false);
       }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currency, invalidRange, safeFilter.accountId, safeFilter.categoryId, safeFilter.end, safeFilter.start, safeFilter.type]);
 
   useEffect(() => {
@@ -268,7 +269,9 @@ export default function ReportsPage() {
         return next;
       });
     } catch {
-      failedDetailIdsRef.current.add(txId);
+      if (isMountedRef.current) {
+        failedDetailIdsRef.current.add(txId);
+      }
     } finally {
       inflightDetailIdsRef.current.delete(txId);
     }
@@ -292,9 +295,14 @@ export default function ReportsPage() {
     [accounts, currency]
   );
 
+  const activeReportData =
+    reportData && reportData.currency === currency ? reportData : null;
+  const activeFilter = activeReportData?.filter ?? safeFilter;
+  const displayCurrency = activeReportData?.currency ?? (currency as CurrencyCode);
+
   const report = useMemo<ComputedReport>(
     () =>
-      reportData?.report ?? {
+      activeReportData?.report ?? {
         currency: currency as CurrencyCode,
         incomeMinor: 0,
         expensesMinor: 0,
@@ -311,17 +319,17 @@ export default function ReportsPage() {
         rows: [],
         postedCount: 0,
       },
-    [currency, reportData]
+    [activeReportData, currency]
   );
 
   const prevInterval = useMemo(
-    () => reportData?.previous_interval ?? getPreviousInterval(safeFilter),
-    [reportData, safeFilter]
+    () => activeReportData?.previous_interval ?? getPreviousInterval(activeFilter),
+    [activeReportData, activeFilter]
   );
 
   const previousReport = useMemo<ReportSummary>(
     () =>
-      reportData?.previous_report ?? {
+      activeReportData?.previous_report ?? {
         currency: currency as CurrencyCode,
         incomeMinor: 0,
         expensesMinor: 0,
@@ -337,32 +345,32 @@ export default function ReportsPage() {
         goals: [],
         postedCount: 0,
       },
-    [currency, reportData]
+    [activeReportData, currency]
   );
 
   const hasPreviousData = previousReport.postedCount > 0;
   const effectiveGrain: ReportGrain =
-    groupChoice === "auto" ? getAutoGrain(safeFilter) : groupChoice;
+    groupChoice === "auto" ? getAutoGrain(activeFilter) : groupChoice;
 
   const bucketPoints = useMemo(
     () =>
       computeBucketPoints(
         report.rows,
-        safeFilter,
+        activeFilter,
         effectiveGrain,
-        safeFilter.categoryId
+        activeFilter.categoryId
       ),
-    [report.rows, safeFilter, effectiveGrain]
+    [report.rows, activeFilter, effectiveGrain]
   );
   const previousBucketPointsByGrain =
-    reportData?.previous_bucket_points ?? EMPTY_BUCKET_POINTS;
+    activeReportData?.previous_bucket_points ?? EMPTY_BUCKET_POINTS;
   const previousBucketPoints = hasPreviousData
     ? previousBucketPointsByGrain[effectiveGrain]
     : [];
 
   const linkedTransactions = useMemo(
-    () => reportData?.linked_transactions ?? [],
-    [reportData]
+    () => activeReportData?.linked_transactions ?? [],
+    [activeReportData]
   );
 
   const modalTransactions = useMemo(() => {
@@ -546,7 +554,7 @@ export default function ReportsPage() {
       value: (
         <ReportValue
           minor={report.incomeMinor}
-          currency={currency as CurrencyCode}
+          currency={displayCurrency}
           signed
         />
       ),
@@ -563,7 +571,7 @@ export default function ReportsPage() {
       value: (
         <ReportValue
           minor={-report.expensesMinor}
-          currency={currency as CurrencyCode}
+          currency={displayCurrency}
         />
       ),
       delta: hasPreviousData
@@ -579,7 +587,7 @@ export default function ReportsPage() {
       value: (
         <ReportValue
           minor={report.netMinor}
-          currency={currency as CurrencyCode}
+          currency={displayCurrency}
           signed
         />
       ),
@@ -594,7 +602,7 @@ export default function ReportsPage() {
       value: (
         <ReportValue
           minor={report.endingMinor}
-          currency={currency as CurrencyCode}
+          currency={displayCurrency}
         />
       ),
       delta: hasPreviousData
@@ -829,7 +837,7 @@ export default function ReportsPage() {
         </Modal>
       )}
 
-      {loading ? (
+      {loading || (!invalidRange && !errorMsg && !activeReportData) ? (
         <FeedbackPanel kind="loading" title="Memuat laporan" />
       ) : errorMsg ? (
         <FeedbackPanel
@@ -875,7 +883,7 @@ export default function ReportsPage() {
                   compare ? (
                     <ReportChange
                       delta={item.delta}
-                      currency={currency as CurrencyCode}
+                      currency={displayCurrency}
                       expense={item.expense}
                       rate={item.rate}
                     />
@@ -907,14 +915,14 @@ export default function ReportsPage() {
 
           <div className="grid items-start gap-5 xl:grid-cols-[1.25fr_1fr]">
             <CashFlowTrendChart
-              key={JSON.stringify([safeFilter, groupChoice, currency])}
+              key={JSON.stringify([activeFilter, groupChoice, displayCurrency])}
               points={bucketPoints}
-              period={safeFilter}
+              period={activeFilter}
               grain={effectiveGrain}
               compare={compare}
               previousPeriod={prevInterval}
               priorPoints={previousBucketPoints}
-              currency={currency as CurrencyCode}
+              currency={displayCurrency}
               onSelectBucket={(p) =>
                 setFocusDrill({
                   label: `${formatDateShort(p.start, language)} – ${formatDateShort(
@@ -944,7 +952,7 @@ export default function ReportsPage() {
                   : undefined
               }
               totalExpensesMinor={report.expensesMinor}
-              currency={currency as CurrencyCode}
+              currency={displayCurrency}
               onSelectCategories={drillByCategories}
             />
           </div>
@@ -985,7 +993,7 @@ export default function ReportsPage() {
                           <dd>
                             <ReportValue
                               minor={acc[field]}
-                              currency={currency as CurrencyCode}
+                              currency={displayCurrency}
                             />
                           </dd>
                         </div>
@@ -1082,19 +1090,19 @@ export default function ReportsPage() {
                           <span>
                             <ReportValue
                               minor={b.spentMinor}
-                              currency={currency as CurrencyCode}
+                              currency={displayCurrency}
                             />{" "}
                             /{" "}
                             <ReportValue
                               minor={b.limitMinor}
-                              currency={currency as CurrencyCode}
+                              currency={displayCurrency}
                             />
                           </span>
                           <span>
                             {t(b.spentMinor > b.limitMinor ? "Lebih" : "Sisa")}{" "}
                             <ReportValue
                               minor={Math.abs(b.limitMinor - b.spentMinor)}
-                              currency={currency as CurrencyCode}
+                              currency={displayCurrency}
                             />
                           </span>
                         </div>
