@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   AlertCircle,
@@ -12,11 +12,8 @@ import {
 } from "lucide-react";
 import type {
   Account,
-  AccountReconciliation,
-  Budget,
   Category,
   CurrencyCode,
-  SavingsGoal,
   Transaction,
 } from "@/domain/types";
 import { toLocalDate } from "@/domain/dates";
@@ -36,7 +33,6 @@ import { formatDateShort, formatDecimal } from "@/components/ui/formatters";
 import { TransactionDetailModal } from "@/components/transactions/TransactionDetailModal";
 import { getTransactionDisplayTitle } from "@/components/transactions/transaction-display";
 import { ReportKpiCard } from "@/components/reports/ReportKpiCard";
-import { resolveReconciliationsFetchResult } from "@/components/reports/reconciliation-fetch";
 import {
   CashFlowTrendChart,
   CategorySpendingChart,
@@ -47,17 +43,39 @@ import {
   buildReportDetailCsv,
   buildReportSummaryCsv,
   computeBucketPoints,
-  computeCanonicalReport,
   getAutoGrain,
   getPresetRange,
   getPreviousInterval,
   shiftIsoDay,
   shiftMonthStart,
   touchesAccount,
+  type ComputedReport,
+  type ReportBucketPoint,
   type ReportFilter,
   type ReportGrain,
+  type ReportInterval,
   type ReportRangePreset,
+  type ReportSummary,
 } from "@/components/reports/report-engine";
+
+interface ReportsApiResponse {
+  response_version: number;
+  filter: ReportFilter;
+  currency: CurrencyCode;
+  previous_interval: ReportInterval;
+  report: ComputedReport;
+  previous_report: ReportSummary;
+  previous_bucket_points: Record<ReportGrain, ReportBucketPoint[]>;
+  linked_transactions: Transaction[];
+  accounts: Account[];
+  categories: Category[];
+}
+
+const EMPTY_BUCKET_POINTS: Record<ReportGrain, ReportBucketPoint[]> = {
+  day: [],
+  week: [],
+  month: [],
+};
 
 const RANGE_OPTIONS: Record<ReportRangePreset, string> = {
   this: "Bulan ini",
@@ -114,10 +132,8 @@ export default function ReportsPage() {
 
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [budgets, setBudgets] = useState<Budget[]>([]);
-  const [goals, setGoals] = useState<SavingsGoal[]>([]);
-  const [reconciliations, setReconciliations] = useState<AccountReconciliation[]>([]);
+  const [reportData, setReportData] = useState<ReportsApiResponse | null>(null);
+  const [detailCache, setDetailCache] = useState<Record<string, Transaction>>({});
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -135,50 +151,131 @@ export default function ReportsPage() {
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [rateInfoOpen, setRateInfoOpen] = useState(false);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const [accRes, catRes, txRes, budRes, goalRes, recRes] = await Promise.all([
-        fetch("/api/accounts?includeArchived=true", { cache: "no-store" }),
-        fetch("/api/categories?includeArchived=true", { cache: "no-store" }),
-        fetch("/api/transactions", { cache: "no-store" }),
-        fetch("/api/budgets", { cache: "no-store" }),
-        fetch("/api/savings-goals?includeArchived=true", { cache: "no-store" }),
-        fetch("/api/reconciliations", { cache: "no-store" }).catch(() => null),
-      ]);
-      if (!accRes.ok || !catRes.ok || !txRes.ok) {
-        setErrorMsg("Laporan gagal dimuat");
-        return;
-      }
-      const [accJson, catJson, txJson, budJson, goalJson, recResult] = await Promise.all([
-        accRes.json(),
-        catRes.json(),
-        txRes.json(),
-        budRes.ok ? budRes.json() : Promise.resolve({ budgets: [] }),
-        goalRes.ok ? goalRes.json() : Promise.resolve({ goals: [] }),
-        resolveReconciliationsFetchResult(recRes),
-      ]);
-      if (!recResult.ok) {
-        setErrorMsg("Laporan gagal dimuat");
-        return;
-      }
-      setAccounts(accJson.accounts ?? []);
-      setCategories(catJson.categories ?? []);
-      setTransactions(txJson.transactions ?? []);
-      setBudgets(budJson.budgets ?? []);
-      setGoals(goalJson.goals ?? []);
-      setReconciliations(recResult.reconciliations);
-    } catch {
-      setErrorMsg("Laporan gagal dimuat");
-    } finally {
-      setLoading(false);
-    }
+  const requestGenRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const inflightDetailIdsRef = useRef<Set<string>>(new Set());
+  const failedDetailIdsRef = useRef<Set<string>>(new Set());
+  const loadedCurrencyRef = useRef<string | null>(null);
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
   }, []);
 
+  const invalidRange =
+    !filter.start ||
+    !filter.end ||
+    filter.start > filter.end ||
+    filter.start < "1900-01-01" ||
+    filter.end > "9998-12-31";
+  const safeFilter = invalidRange ? initialFilter : filter;
+
+  const loadReport = useCallback(async () => {
+    if (invalidRange) {
+      requestGenRef.current += 1;
+      abortControllerRef.current?.abort();
+      setLoading(false);
+      setErrorMsg(null);
+      return;
+    }
+
+    const reqId = ++requestGenRef.current;
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    setLoading((prev) => prev || loadedCurrencyRef.current !== currency);
+    setErrorMsg(null);
+    try {
+      const qs = new URLSearchParams({
+        start: safeFilter.start,
+        end: safeFilter.end,
+        currency,
+      });
+      if (safeFilter.accountId) qs.set("accountId", safeFilter.accountId);
+      if (safeFilter.categoryId) qs.set("categoryId", safeFilter.categoryId);
+      if (safeFilter.type) qs.set("type", safeFilter.type);
+
+      const res = await fetch(`/api/reports?${qs.toString()}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error("report_fetch_failed");
+      const json = (await res.json()) as ReportsApiResponse;
+      if (reqId !== requestGenRef.current || controller.signal.aborted || !isMountedRef.current) {
+        return;
+      }
+      loadedCurrencyRef.current = json.currency;
+      setReportData(json);
+      setAccounts(json.accounts ?? []);
+      setCategories(json.categories ?? []);
+      setErrorMsg(null);
+    } catch (error) {
+      if (
+        (error instanceof DOMException && error.name === "AbortError") ||
+        controller.signal.aborted ||
+        reqId !== requestGenRef.current ||
+        !isMountedRef.current
+      ) {
+        return;
+      }
+      setErrorMsg("Laporan gagal dimuat");
+    } finally {
+      if (reqId === requestGenRef.current && isMountedRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [currency, invalidRange, safeFilter.accountId, safeFilter.categoryId, safeFilter.end, safeFilter.start, safeFilter.type]);
+
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    void loadReport();
+    return () => {
+      requestGenRef.current += 1;
+      abortControllerRef.current?.abort();
+    };
+  }, [loadReport]);
+
+  const fetchDetailTransaction = useCallback(async (txId: string) => {
+    if (!txId || inflightDetailIdsRef.current.has(txId) || failedDetailIdsRef.current.has(txId)) {
+      return;
+    }
+    inflightDetailIdsRef.current.add(txId);
+    try {
+      const res = await fetch(`/api/transactions/${encodeURIComponent(txId)}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        failedDetailIdsRef.current.add(txId);
+        return;
+      }
+      const json = await res.json();
+      if (!isMountedRef.current || !json?.transaction) {
+        if (!json?.transaction) failedDetailIdsRef.current.add(txId);
+        return;
+      }
+      failedDetailIdsRef.current.delete(json.transaction.id);
+      setDetailCache((prev) => {
+        const next: Record<string, Transaction> = {
+          ...prev,
+          [json.transaction.id]: json.transaction,
+        };
+        const keys = Object.keys(next);
+        if (keys.length > 50) {
+          const evictKey = keys.find((k) => k !== txId) ?? keys[0];
+          delete next[evictKey];
+        }
+        return next;
+      });
+    } catch {
+      if (isMountedRef.current) {
+        failedDetailIdsRef.current.add(txId);
+      }
+    } finally {
+      inflightDetailIdsRef.current.delete(txId);
+    }
+  }, []);
 
   const updateFilter = (next: Partial<ReportFilter>) => {
     setFilter((prev) => ({ ...prev, ...next }));
@@ -193,80 +290,96 @@ export default function ReportsPage() {
     setFocusDrill(null);
   };
 
-  const invalidRange =
-    !filter.start ||
-    !filter.end ||
-    filter.start > filter.end ||
-    filter.start < "1900-01-01" ||
-    filter.end > "9998-12-31";
-  const safeFilter = invalidRange ? initialFilter : filter;
-
   const bookAccounts = useMemo(
     () => accounts.filter((a) => a.currency === currency),
     [accounts, currency]
   );
 
-  const report = useMemo(
+  const activeReportData =
+    reportData && reportData.currency === currency ? reportData : null;
+  const activeFilter = activeReportData?.filter ?? safeFilter;
+  const displayCurrency = activeReportData?.currency ?? (currency as CurrencyCode);
+
+  const report = useMemo<ComputedReport>(
     () =>
-      computeCanonicalReport({
-        accounts,
-        categories,
-        transactions,
-        budgets,
-        savingsGoals: goals,
-        filter: safeFilter,
-        currency,
-        reconciliations,
-      }),
-    [accounts, categories, transactions, budgets, goals, safeFilter, currency, reconciliations]
+      activeReportData?.report ?? {
+        currency: currency as CurrencyCode,
+        incomeMinor: 0,
+        expensesMinor: 0,
+        netMinor: 0,
+        endingMinor: 0,
+        rate: null,
+        refundsMinor: 0,
+        adjustmentsNetMinor: 0,
+        transferVolumeMinor: 0,
+        categories: [],
+        accounts: [],
+        budgets: [],
+        goals: [],
+        rows: [],
+        postedCount: 0,
+      },
+    [activeReportData, currency]
   );
 
   const prevInterval = useMemo(
-    () => getPreviousInterval(safeFilter),
-    [safeFilter]
+    () => activeReportData?.previous_interval ?? getPreviousInterval(activeFilter),
+    [activeReportData, activeFilter]
   );
 
-  const previousReport = useMemo(
+  const previousReport = useMemo<ReportSummary>(
     () =>
-      computeCanonicalReport({
-        accounts,
-        categories,
-        transactions,
-        budgets,
-        savingsGoals: goals,
-        filter: { ...safeFilter, ...prevInterval },
-        currency,
-        reconciliations,
-      }),
-    [accounts, categories, transactions, budgets, goals, safeFilter, prevInterval, currency, reconciliations]
+      activeReportData?.previous_report ?? {
+        currency: currency as CurrencyCode,
+        incomeMinor: 0,
+        expensesMinor: 0,
+        netMinor: 0,
+        endingMinor: 0,
+        rate: null,
+        refundsMinor: 0,
+        adjustmentsNetMinor: 0,
+        transferVolumeMinor: 0,
+        categories: [],
+        accounts: [],
+        budgets: [],
+        goals: [],
+        postedCount: 0,
+      },
+    [activeReportData, currency]
   );
 
   const hasPreviousData = previousReport.postedCount > 0;
   const effectiveGrain: ReportGrain =
-    groupChoice === "auto" ? getAutoGrain(safeFilter) : groupChoice;
+    groupChoice === "auto" ? getAutoGrain(activeFilter) : groupChoice;
 
   const bucketPoints = useMemo(
     () =>
       computeBucketPoints(
         report.rows,
-        safeFilter,
+        activeFilter,
         effectiveGrain,
-        safeFilter.categoryId
+        activeFilter.categoryId
       ),
-    [report.rows, safeFilter, effectiveGrain]
+    [report.rows, activeFilter, effectiveGrain]
   );
-  const previousBucketPoints = useMemo(
-    () =>
-      hasPreviousData
-        ? computeBucketPoints(
-            previousReport.rows,
-            prevInterval,
-            effectiveGrain,
-            safeFilter.categoryId
-          )
-        : [],
-    [hasPreviousData, previousReport.rows, prevInterval, effectiveGrain, safeFilter.categoryId]
+  const previousBucketPointsByGrain =
+    activeReportData?.previous_bucket_points ?? EMPTY_BUCKET_POINTS;
+  const previousBucketPoints = hasPreviousData
+    ? previousBucketPointsByGrain[effectiveGrain]
+    : [];
+
+  const linkedTransactions = useMemo(
+    () => activeReportData?.linked_transactions ?? [],
+    [activeReportData]
   );
+
+  const modalTransactions = useMemo(() => {
+    const map = new Map<string, Transaction>();
+    for (const tx of report.rows) map.set(tx.id, tx);
+    for (const tx of linkedTransactions) map.set(tx.id, tx);
+    for (const tx of Object.values(detailCache)) map.set(tx.id, tx);
+    return Array.from(map.values());
+  }, [detailCache, linkedTransactions, report.rows]);
 
   const sourceList = useMemo(
     () => (focusDrill ? report.rows.filter(focusDrill.match) : report.rows),
@@ -418,9 +531,20 @@ export default function ReportsPage() {
     </label>
   );
 
-  const inspectedTx = inspectId
-    ? transactions.find((tx) => tx.id === inspectId) ?? null
-    : null;
+  const inspectedTx = useMemo(
+    () =>
+      inspectId
+        ? modalTransactions.find((tx) => tx.id === inspectId) ?? null
+        : null,
+    [inspectId, modalTransactions]
+  );
+
+  useEffect(() => {
+    if (!inspectId) return;
+    if (!modalTransactions.some((tx) => tx.id === inspectId)) {
+      void fetchDetailTransaction(inspectId);
+    }
+  }, [fetchDetailTransaction, inspectId, modalTransactions]);
 
   const kpiCards = [
     {
@@ -430,7 +554,7 @@ export default function ReportsPage() {
       value: (
         <ReportValue
           minor={report.incomeMinor}
-          currency={currency as CurrencyCode}
+          currency={displayCurrency}
           signed
         />
       ),
@@ -447,7 +571,7 @@ export default function ReportsPage() {
       value: (
         <ReportValue
           minor={-report.expensesMinor}
-          currency={currency as CurrencyCode}
+          currency={displayCurrency}
         />
       ),
       delta: hasPreviousData
@@ -463,7 +587,7 @@ export default function ReportsPage() {
       value: (
         <ReportValue
           minor={report.netMinor}
-          currency={currency as CurrencyCode}
+          currency={displayCurrency}
           signed
         />
       ),
@@ -478,7 +602,7 @@ export default function ReportsPage() {
       value: (
         <ReportValue
           minor={report.endingMinor}
-          currency={currency as CurrencyCode}
+          currency={displayCurrency}
         />
       ),
       delta: hasPreviousData
@@ -713,14 +837,14 @@ export default function ReportsPage() {
         </Modal>
       )}
 
-      {loading ? (
+      {loading || (!invalidRange && !errorMsg && !activeReportData) ? (
         <FeedbackPanel kind="loading" title="Memuat laporan" />
       ) : errorMsg ? (
         <FeedbackPanel
           kind="error"
           title={errorMsg}
           action={
-            <button type="button" className="quiet" onClick={loadAll}>
+            <button type="button" className="quiet" onClick={loadReport}>
               {t("Coba lagi")}
             </button>
           }
@@ -759,7 +883,7 @@ export default function ReportsPage() {
                   compare ? (
                     <ReportChange
                       delta={item.delta}
-                      currency={currency as CurrencyCode}
+                      currency={displayCurrency}
                       expense={item.expense}
                       rate={item.rate}
                     />
@@ -791,14 +915,14 @@ export default function ReportsPage() {
 
           <div className="grid items-start gap-5 xl:grid-cols-[1.25fr_1fr]">
             <CashFlowTrendChart
-              key={JSON.stringify([safeFilter, groupChoice, currency])}
+              key={JSON.stringify([activeFilter, groupChoice, displayCurrency])}
               points={bucketPoints}
-              period={safeFilter}
+              period={activeFilter}
               grain={effectiveGrain}
               compare={compare}
               previousPeriod={prevInterval}
               priorPoints={previousBucketPoints}
-              currency={currency as CurrencyCode}
+              currency={displayCurrency}
               onSelectBucket={(p) =>
                 setFocusDrill({
                   label: `${formatDateShort(p.start, language)} – ${formatDateShort(
@@ -828,7 +952,7 @@ export default function ReportsPage() {
                   : undefined
               }
               totalExpensesMinor={report.expensesMinor}
-              currency={currency as CurrencyCode}
+              currency={displayCurrency}
               onSelectCategories={drillByCategories}
             />
           </div>
@@ -869,7 +993,7 @@ export default function ReportsPage() {
                           <dd>
                             <ReportValue
                               minor={acc[field]}
-                              currency={currency as CurrencyCode}
+                              currency={displayCurrency}
                             />
                           </dd>
                         </div>
@@ -966,19 +1090,19 @@ export default function ReportsPage() {
                           <span>
                             <ReportValue
                               minor={b.spentMinor}
-                              currency={currency as CurrencyCode}
+                              currency={displayCurrency}
                             />{" "}
                             /{" "}
                             <ReportValue
                               minor={b.limitMinor}
-                              currency={currency as CurrencyCode}
+                              currency={displayCurrency}
                             />
                           </span>
                           <span>
                             {t(b.spentMinor > b.limitMinor ? "Lebih" : "Sisa")}{" "}
                             <ReportValue
                               minor={Math.abs(b.limitMinor - b.spentMinor)}
-                              currency={currency as CurrencyCode}
+                              currency={displayCurrency}
                             />
                           </span>
                         </div>
@@ -1208,13 +1332,22 @@ export default function ReportsPage() {
             <TransactionDetailModal
               key={inspectedTx.id}
               tx={inspectedTx}
-              allTransactions={transactions}
+              allTransactions={modalTransactions}
               accounts={accounts}
               categories={categories}
               readOnly
-              onSelectTransaction={(id) => setInspectId(id)}
+              onSelectTransaction={(id) => {
+                failedDetailIdsRef.current.delete(id);
+                setInspectId(id);
+                if (!modalTransactions.some((tx) => tx.id === id)) {
+                  void fetchDetailTransaction(id);
+                }
+              }}
               onMutated={async () => {
-                await loadAll();
+                setInspectId(null);
+                failedDetailIdsRef.current.clear();
+                setDetailCache({});
+                await loadReport();
               }}
               onClose={() => setInspectId(null)}
             />

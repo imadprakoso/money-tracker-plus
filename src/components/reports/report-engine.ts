@@ -3,14 +3,22 @@ import type {
   AccountReconciliation,
   Budget,
   Category,
+  CurrencyCode,
   SavingsGoal,
   Transaction,
   TransactionType,
 } from "@/domain/types";
 import { toLocalDate } from "@/domain/dates";
+import type { BalanceLedgerRow } from "@/domain/ledger";
 import { getAccountDeltaMinor } from "@/domain/ledger";
-import type { CurrencyBook, Language } from "@/components/i18n/translations";
+import type { Language } from "@/components/i18n/translations";
 import { escapeCsvCell } from "@/components/ui/formatters";
+
+export interface ReportSplitAmountRef {
+  transaction_id: string;
+  category_id: string | null;
+  amount_minor: number;
+}
 
 export interface ReportInterval {
   start: string;
@@ -119,7 +127,10 @@ export function getAutoGrain(interval: ReportInterval): ReportGrain {
   return "month";
 }
 
-export function touchesAccount(tx: Transaction, accountId: string): boolean {
+export function touchesAccount(
+  tx: Pick<Transaction, "account_id" | "destination_account_id">,
+  accountId: string
+): boolean {
   if (!accountId) return true;
   return tx.account_id === accountId || tx.destination_account_id === accountId;
 }
@@ -140,10 +151,27 @@ export function getFilteredExpenseAmountMinor(
   return tx.category_id === categoryId ? tx.amount_minor : 0;
 }
 
+function getLedgerRowFilteredExpenseAmountMinor(
+  row: BalanceLedgerRow,
+  splits: ReportSplitAmountRef[] | undefined,
+  categoryId?: string
+): number {
+  if (!categoryId) {
+    return row.amount_minor;
+  }
+  if (splits && splits.length > 0) {
+    return splits.reduce(
+      (sum, split) => (split.category_id === categoryId ? sum + split.amount_minor : sum),
+      0
+    );
+  }
+  return row.category_id === categoryId ? row.amount_minor : 0;
+}
+
 function matchesNonDateFilter(
   tx: Transaction,
   filter: ReportFilter,
-  currency: CurrencyBook
+  currency: CurrencyCode
 ): boolean {
   if (tx.deleted_at) return false;
   if (tx.status !== "posted") return false;
@@ -156,6 +184,29 @@ function matchesNonDateFilter(
     if (tx.splits.length > 0) {
       if (!tx.splits.some((s) => s.category_id === filter.categoryId)) return false;
     } else if (tx.category_id !== filter.categoryId) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function matchesLedgerRowNonDateFilter(
+  row: BalanceLedgerRow,
+  splits: ReportSplitAmountRef[] | undefined,
+  filter: ReportFilter,
+  currency: CurrencyCode
+): boolean {
+  if (row.deleted_at) return false;
+  if (row.status !== "posted") return false;
+  if (row.is_expected) return false;
+  if (row.currency !== currency) return false;
+  if (!touchesAccount(row, filter.accountId)) return false;
+  if (filter.type && row.type !== filter.type) return false;
+  if (filter.categoryId) {
+    if (row.type === "transfer" || row.type === "adjustment") return false;
+    if (splits && splits.length > 0) {
+      if (!splits.some((s) => s.category_id === filter.categoryId)) return false;
+    } else if (row.category_id !== filter.categoryId) {
       return false;
     }
   }
@@ -199,7 +250,7 @@ export interface ReportBucketPoint {
 }
 
 export interface ComputedReport {
-  currency: CurrencyBook;
+  currency: CurrencyCode;
   incomeMinor: number;
   expensesMinor: number;
   netMinor: number;
@@ -216,40 +267,32 @@ export interface ComputedReport {
   postedCount: number;
 }
 
-export function computeCanonicalReport(params: {
+export type ReportSummary = Omit<ComputedReport, "rows">;
+
+function buildReportFromInputs(params: {
   accounts: Account[];
   categories: Category[];
-  transactions: Transaction[];
+  rows: Transaction[];
+  priorOpeningDeltaByAccountId: Map<string, number>;
   budgets: Budget[];
   savingsGoals: SavingsGoal[];
   filter: ReportFilter;
-  currency: CurrencyBook;
-  reconciliations?: AccountReconciliation[];
+  currency: CurrencyCode;
+  reconciliations: AccountReconciliation[];
 }): ComputedReport {
   const {
     accounts,
     categories,
-    transactions,
+    rows,
+    priorOpeningDeltaByAccountId,
     budgets,
     savingsGoals,
     filter,
     currency,
-    reconciliations = [],
+    reconciliations,
   } = params;
 
   const catsById = new Map(categories.map((c) => [c.id, c]));
-  const scopedTxs = transactions.filter((tx) =>
-    matchesNonDateFilter(tx, filter, currency)
-  );
-
-  const rows = scopedTxs
-    .filter((tx) => tx.local_date >= filter.start && tx.local_date <= filter.end)
-    .sort((a, b) => {
-      if (a.local_date !== b.local_date) {
-        return b.local_date.localeCompare(a.local_date);
-      }
-      return b.occurred_at.localeCompare(a.occurred_at);
-    });
 
   let incomeMinor = 0;
   let expensesMinor = 0;
@@ -351,9 +394,6 @@ export function computeCanonicalReport(params: {
   );
 
   const accountMovements: ReportAccountMovement[] = scopedAccounts.map((acc) => {
-    const priorTxs = scopedTxs.filter(
-      (tx) => tx.local_date < filter.start && touchesAccount(tx, acc.id)
-    );
     const hasNarrowTypeOrCat = Boolean(filter.categoryId || filter.type);
     const activeRecs = reconciliations.filter(
       (r) =>
@@ -377,18 +417,7 @@ export function computeCanonicalReport(params: {
     const openingMinor =
       (hasNarrowTypeOrCat ? 0 : acc.opening_balance_minor) +
       priorRecAdj +
-      priorTxs.reduce((sum, tx) => {
-        if (
-          filter.categoryId &&
-          tx.type === "expense" &&
-          !tx.is_refund &&
-          tx.account_id === acc.id
-        ) {
-          const sign = tx.reverses_transaction_id ? -1 : 1;
-          return sum - sign * getFilteredExpenseAmountMinor(tx, filter.categoryId);
-        }
-        return sum + getAccountDeltaMinor(tx, acc.id);
-      }, 0);
+      (priorOpeningDeltaByAccountId.get(acc.id) ?? 0);
 
     let accIncome = 0;
     let accExpenses = 0;
@@ -490,6 +519,176 @@ export function computeCanonicalReport(params: {
   };
 }
 
+function sortReportRows(rows: Transaction[]): Transaction[] {
+  return [...rows].sort((a, b) => {
+    if (a.local_date !== b.local_date) {
+      return b.local_date.localeCompare(a.local_date);
+    }
+    return b.occurred_at.localeCompare(a.occurred_at);
+  });
+}
+
+export function computeCanonicalReport(params: {
+  accounts: Account[];
+  categories: Category[];
+  transactions: Transaction[];
+  budgets: Budget[];
+  savingsGoals: SavingsGoal[];
+  filter: ReportFilter;
+  currency: CurrencyCode;
+  reconciliations?: AccountReconciliation[];
+}): ComputedReport {
+  const {
+    accounts,
+    categories,
+    transactions,
+    budgets,
+    savingsGoals,
+    filter,
+    currency,
+    reconciliations = [],
+  } = params;
+
+  const scopedTxs = transactions.filter((tx) =>
+    matchesNonDateFilter(tx, filter, currency)
+  );
+  const rows = sortReportRows(
+    scopedTxs.filter((tx) => tx.local_date >= filter.start && tx.local_date <= filter.end)
+  );
+
+  const priorOpeningDeltaByAccountId = new Map<string, number>();
+  for (const acc of accounts) {
+    if (acc.currency !== currency || (filter.accountId && acc.id !== filter.accountId)) {
+      continue;
+    }
+    const delta = scopedTxs.reduce((sum, tx) => {
+      if (tx.local_date >= filter.start || !touchesAccount(tx, acc.id)) return sum;
+      if (
+        filter.categoryId &&
+        tx.type === "expense" &&
+        !tx.is_refund &&
+        tx.account_id === acc.id
+      ) {
+        const sign = tx.reverses_transaction_id ? -1 : 1;
+        return sum - sign * getFilteredExpenseAmountMinor(tx, filter.categoryId);
+      }
+      return sum + getAccountDeltaMinor(tx, acc.id);
+    }, 0);
+    priorOpeningDeltaByAccountId.set(acc.id, delta);
+  }
+
+  return buildReportFromInputs({
+    accounts,
+    categories,
+    rows,
+    priorOpeningDeltaByAccountId,
+    budgets,
+    savingsGoals,
+    filter,
+    currency,
+    reconciliations,
+  });
+}
+
+export function computeScopedCanonicalReport(params: {
+  accounts: Account[];
+  categories: Category[];
+  balanceLedgerRows: BalanceLedgerRow[];
+  splitAmountRefs?: ReportSplitAmountRef[];
+  periodTransactions: Transaction[];
+  budgets: Budget[];
+  savingsGoals: SavingsGoal[];
+  filter: ReportFilter;
+  currency: CurrencyCode;
+  reconciliations?: AccountReconciliation[];
+}): ComputedReport {
+  const {
+    accounts,
+    categories,
+    balanceLedgerRows,
+    splitAmountRefs = [],
+    periodTransactions,
+    budgets,
+    savingsGoals,
+    filter,
+    currency,
+    reconciliations = [],
+  } = params;
+
+  const rows = sortReportRows(
+    periodTransactions.filter(
+      (tx) =>
+        matchesNonDateFilter(tx, filter, currency) &&
+        tx.local_date >= filter.start &&
+        tx.local_date <= filter.end
+    )
+  );
+
+  const splitsByTxId = new Map<string, ReportSplitAmountRef[]>();
+  if (filter.categoryId && splitAmountRefs.length > 0) {
+    for (const ref of splitAmountRefs) {
+      const existing = splitsByTxId.get(ref.transaction_id);
+      if (existing) {
+        existing.push(ref);
+      } else {
+        splitsByTxId.set(ref.transaction_id, [ref]);
+      }
+    }
+  }
+
+  const scopedPriorRows = balanceLedgerRows.filter(
+    (row) =>
+      row.local_date < filter.start &&
+      matchesLedgerRowNonDateFilter(
+        row,
+        filter.categoryId ? splitsByTxId.get(row.id) : undefined,
+        filter,
+        currency
+      )
+  );
+
+  const priorOpeningDeltaByAccountId = new Map<string, number>();
+  for (const acc of accounts) {
+    if (acc.currency !== currency || (filter.accountId && acc.id !== filter.accountId)) {
+      continue;
+    }
+    const delta = scopedPriorRows.reduce((sum, row) => {
+      if (!touchesAccount(row, acc.id)) return sum;
+      if (
+        filter.categoryId &&
+        row.type === "expense" &&
+        !row.is_refund &&
+        row.account_id === acc.id
+      ) {
+        const sign = row.reverses_transaction_id ? -1 : 1;
+        return (
+          sum -
+          sign *
+            getLedgerRowFilteredExpenseAmountMinor(
+              row,
+              splitsByTxId.get(row.id),
+              filter.categoryId
+            )
+        );
+      }
+      return sum + getAccountDeltaMinor(row, acc.id);
+    }, 0);
+    priorOpeningDeltaByAccountId.set(acc.id, delta);
+  }
+
+  return buildReportFromInputs({
+    accounts,
+    categories,
+    rows,
+    priorOpeningDeltaByAccountId,
+    budgets,
+    savingsGoals,
+    filter,
+    currency,
+    reconciliations,
+  });
+}
+
 export function computeBucketPoints(
   rows: Transaction[],
   interval: ReportInterval | ReportFilter,
@@ -565,7 +764,7 @@ export function computeBucketPoints(
 export function buildReportSummaryCsv(params: {
   filter: ReportFilter;
   report: ComputedReport;
-  previousReport?: ComputedReport;
+  previousReport?: ReportSummary;
   t: (s: string) => string;
 }): string {
   const { filter, report, previousReport, t } = params;

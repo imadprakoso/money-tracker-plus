@@ -26,6 +26,7 @@ import type {
   TransactionType,
 } from "@/domain/types";
 import type { BalanceLedgerRow, SplitCategoryRef } from "@/domain/ledger";
+import type { ReportSplitAmountRef } from "@/components/reports/report-engine";
 import type { ParsedTransactionPageQuery } from "./transaction-cursor";
 import type { CanonicalIconId, PaletteColor } from "@/lib/visual-catalog";
 import type {
@@ -152,6 +153,8 @@ export interface UpdateTransactionInput {
 export interface ReconciliationReadContext {
   accounts?: Account[] | Promise<Account[]>;
   transactions?: Transaction[] | Promise<Transaction[]>;
+  /** Set false on aggregate read routes that only need reconciliation adjustments, never backdated warnings. */
+  includeWarnings?: boolean;
 }
 
 export interface DashboardReadModelInput {
@@ -168,6 +171,19 @@ export interface DashboardReadModel {
   drafts: Transaction[];
   recent_posted: Transaction[];
   transaction_context: Transaction[];
+}
+
+export interface ReportsReadModelInput {
+  periodStartDate: string;
+  periodEndDate: string;
+  includeSplitAmounts: boolean;
+}
+
+export interface ReportsReadModel {
+  balance_ledger_rows: BalanceLedgerRow[];
+  split_amount_refs: ReportSplitAmountRef[];
+  period_transactions: Transaction[];
+  linked_transactions: Transaction[];
 }
 
 export type TransactionPageQuery = ParsedTransactionPageQuery;
@@ -246,6 +262,10 @@ export interface LedgerRepository {
     ownerId: string,
     input: DashboardReadModelInput
   ): Promise<DashboardReadModel>;
+  getReportsReadModel(
+    ownerId: string,
+    input: ReportsReadModelInput
+  ): Promise<ReportsReadModel>;
   getTransaction(ownerId: string, txId: string): Promise<Transaction | null>;
   findTransactionByIdempotency(
     ownerId: string,
