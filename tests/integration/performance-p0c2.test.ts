@@ -538,12 +538,15 @@ describe("P0-C2 Slice 3 — GET /api/transactions cursor mode + legacy compatibi
       new NextRequest("http://localhost/api/transactions?pagination=cursor&limit=3&currency=IDR")
     );
     expect(unauth.status).toBe(401);
+    expect(unauth.headers.get("cache-control")).toContain("no-store");
 
     hoisted.mockSessionUser = { id: OWNER, email: "owner@example.com" };
 
-    // Valid paginated v2
+    // Valid paginated v2 (ownerId query parameter must be ignored)
     const p1Res = await listTransactionsRoute(
-      new NextRequest("http://localhost/api/transactions?pagination=cursor&limit=3&currency=IDR")
+      new NextRequest(
+        `http://localhost/api/transactions?pagination=cursor&limit=3&currency=IDR&ownerId=${OTHER_OWNER}`
+      )
     );
     const p1 = await p1Res.json();
     expect(p1Res.status).toBe(200);

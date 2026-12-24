@@ -52,13 +52,20 @@ export default function TransactionsPage() {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
 
-  // Cursor stack: index 0 is null (page 1), index k is cursor used to load page k+1
-  const [cursorStack, setCursorStack] = useState<Array<string | null>>([null]);
+  // Cursor stack bound to the active currency so switching books never fires a cross-currency cursor request
+  const [pageState, setPageState] = useState<{
+    currency: string;
+    stack: Array<string | null>;
+  }>({ currency, stack: [null] });
+  const cursorStack = useMemo(
+    () => (pageState.currency === currency ? pageState.stack : [null]),
+    [currency, pageState]
+  );
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [totalCount, setTotalCount] = useState(0);
 
-  // Bounded context cache for off-page ?inspect= deep links and cross-page original<->reversal rows
+  // Bounded context cache (max 50 entries) for off-page ?inspect= deep links and cross-page original<->reversal rows
   const [detailCache, setDetailCache] = useState<Record<string, Transaction>>({});
   const [selectedId, setSelectedId] = useState<string | null>(
     searchParams.get("inspect")
@@ -69,6 +76,14 @@ export default function TransactionsPage() {
   const requestGenRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   const inflightDetailIdsRef = useRef<Set<string>>(new Set());
+  const failedDetailIdsRef = useRef<Set<string>>(new Set());
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const currentPage = cursorStack.length;
   const activeCursor = cursorStack[cursorStack.length - 1] ?? null;
@@ -149,7 +164,13 @@ export default function TransactionsPage() {
         const rows = body.transactions ?? [];
         // If last page became empty after a mutation, step back one page cleanly
         if (rows.length === 0 && stackDepth > 1) {
-          setCursorStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
+          setPageState((prev) => {
+            const base = prev.currency === currency ? prev.stack : [null];
+            return {
+              currency,
+              stack: base.length > 1 ? base.slice(0, -1) : base,
+            };
+          });
           return;
         }
         setTransactions(rows);
@@ -182,30 +203,48 @@ export default function TransactionsPage() {
     };
   }, [activeCursor, currentPage, loadPage]);
 
-  // Reset pagination whenever currency or filters change via explicit handlers
-  const resetToFirstPage = () => setCursorStack([null]);
-  const prevCurrencyRef = useRef(currency);
-  useEffect(() => {
-    if (prevCurrencyRef.current !== currency) {
-      prevCurrencyRef.current = currency;
-      setCursorStack([null]);
-    }
-  }, [currency]);
+  // Reset pagination whenever filters change via explicit handlers
+  const resetToFirstPage = () => setPageState({ currency, stack: [null] });
 
-  const fetchTransactionById = useCallback(async (txId: string) => {
-    if (!txId || inflightDetailIdsRef.current.has(txId)) return;
+  const fetchTransactionById = useCallback(async (txId: string, clearSelectionOnFail = false) => {
+    if (!txId || inflightDetailIdsRef.current.has(txId) || failedDetailIdsRef.current.has(txId)) {
+      return;
+    }
     inflightDetailIdsRef.current.add(txId);
     try {
       const res = await fetch(`/api/transactions/${encodeURIComponent(txId)}`, {
         cache: "no-store",
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        failedDetailIdsRef.current.add(txId);
+        if (isMountedRef.current && clearSelectionOnFail) {
+          setSelectedId((prev) => (prev === txId ? null : prev));
+          setErr("Gagal memuat detail transaksi.");
+        }
+        return;
+      }
       const json = await res.json();
-      if (json?.transaction) {
-        setDetailCache((prev) => ({
+      if (!isMountedRef.current || !json?.transaction) {
+        if (!json?.transaction) failedDetailIdsRef.current.add(txId);
+        return;
+      }
+      failedDetailIdsRef.current.delete(json.transaction.id);
+      setDetailCache((prev) => {
+        const next: Record<string, Transaction> = {
           ...prev,
           [json.transaction.id]: json.transaction,
-        }));
+        };
+        const keys = Object.keys(next);
+        if (keys.length > 50) {
+          delete next[keys[0]];
+        }
+        return next;
+      });
+    } catch {
+      failedDetailIdsRef.current.add(txId);
+      if (isMountedRef.current && clearSelectionOnFail) {
+        setSelectedId((prev) => (prev === txId ? null : prev));
+        setErr("Gagal memuat detail transaksi.");
       }
     } finally {
       inflightDetailIdsRef.current.delete(txId);
@@ -235,16 +274,19 @@ export default function TransactionsPage() {
     const found =
       transactions.find((tx) => tx.id === selectedId) ?? detailCache[selectedId];
     if (!found) {
-      void fetchTransactionById(selectedId);
+      if (!failedDetailIdsRef.current.has(selectedId)) {
+        void fetchTransactionById(selectedId, true);
+      }
       return;
     }
     for (const linkedId of [found.reversal_transaction_id, found.reverses_transaction_id]) {
       if (
         linkedId &&
         !transactions.some((tx) => tx.id === linkedId) &&
-        !detailCache[linkedId]
+        !detailCache[linkedId] &&
+        !failedDetailIdsRef.current.has(linkedId)
       ) {
-        void fetchTransactionById(linkedId);
+        void fetchTransactionById(linkedId, false);
       }
     }
   }, [detailCache, fetchTransactionById, selectedId, transactions]);
@@ -586,7 +628,13 @@ export default function TransactionsPage() {
                 aria-label="Halaman sebelumnya"
                 disabled={currentPage <= 1 || loading}
                 onClick={() =>
-                  setCursorStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev))
+                  setPageState((prev) => {
+                    const base = prev.currency === currency ? prev.stack : [null];
+                    return {
+                      currency,
+                      stack: base.length > 1 ? base.slice(0, -1) : base,
+                    };
+                  })
                 }
               >
                 <ChevronLeft size={18} aria-hidden="true" />
@@ -601,7 +649,11 @@ export default function TransactionsPage() {
                 disabled={!hasMore || !nextCursor || loading}
                 onClick={() => {
                   if (hasMore && nextCursor) {
-                    setCursorStack((prev) => [...prev, nextCursor]);
+                    setPageState((prev) => {
+                      const base = prev.currency === currency ? prev.stack : [null];
+                      if (base[base.length - 1] === nextCursor) return prev;
+                      return { currency, stack: [...base, nextCursor] };
+                    });
                   }
                 }}
               >
@@ -620,13 +672,16 @@ export default function TransactionsPage() {
           accounts={accounts}
           categories={categories}
           onSelectTransaction={(id) => {
+            failedDetailIdsRef.current.delete(id);
             setSelectedId(id);
             if (!transactions.some((tx) => tx.id === id) && !detailCache[id]) {
-              void fetchTransactionById(id);
+              void fetchTransactionById(id, true);
             }
           }}
           onMutated={async (message) => {
             setMsg(message);
+            setSelectedId(null);
+            failedDetailIdsRef.current.clear();
             setDetailCache({});
             await loadPage(activeCursor, currentPage);
           }}

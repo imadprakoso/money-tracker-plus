@@ -98,7 +98,7 @@ test.describe("P0-C2 Slice 4 — /transactions server-side cursor pagination", (
     const page = await context.newPage();
     let paginatedGets = 0;
     let unpaginatedGets = 0;
-    let detailByIdGets = 0;
+    const detailByIdPaths: string[] = [];
     const seenIds = new Set<string>();
     const page1Titles: string[] = [];
     const page2Titles: string[] = [];
@@ -111,7 +111,7 @@ test.describe("P0-C2 Slice 4 — /transactions server-side cursor pagination", (
         if (u.searchParams.get("pagination") === "cursor") paginatedGets += 1;
         else unpaginatedGets += 1;
       } else if (u.pathname.startsWith("/api/transactions/")) {
-        detailByIdGets += 1;
+        detailByIdPaths.push(u.pathname);
       }
     });
 
@@ -153,20 +153,25 @@ test.describe("P0-C2 Slice 4 — /transactions server-side cursor pagination", (
     await page.getByRole("button", { name: "Halaman berikutnya" }).click();
     await expect(page.getByText("Hal. 2/")).toBeVisible();
     await expect(page.getByText("P0C2_ROW_24")).toHaveCount(0);
+    await expect(rowsP1).toHaveCount(20);
     page2Titles.push(...(await rowsP1.allTextContents()));
     expect(page2Titles.length).toBe(20);
 
-    // Page 3
+    // Page 3 (wait until page 3's oldest row renders so we don't snapshot stale page 2 DOM while loading)
     await page.getByRole("button", { name: "Halaman berikutnya" }).click();
     await expect(page.getByText("Hal. 3/")).toBeVisible();
+    await expect(page.getByText("P0C2_OFFPAGE_ORIG", { exact: true })).toBeVisible();
+    await expect(rowsP1).toHaveCount(Math.min(20, totalExpected - 40));
     page3Titles.push(...(await rowsP1.allTextContents()));
-    expect(page3Titles.length).toBeGreaterThan(0);
+    expect(page1Titles.length + page2Titles.length + page3Titles.length).toBe(
+      Math.min(60, totalExpected)
+    );
 
-    // Previous -> Page 2 exact match (disable duplicate check for back navigation by resetting listener isn't needed — wait: Prev re-fetches Page 2!)
-    // Use fresh assertions on page text instead — remove duplicate-check listener effect by clearing seenIds before Prev
+    // Previous -> Page 2 exact match (clear seenIds before back navigation)
     seenIds.clear();
     await page.getByRole("button", { name: "Halaman sebelumnya" }).click();
     await expect(page.getByText("Hal. 2/")).toBeVisible();
+    await expect(page.getByText("P0C2_OFFPAGE_ORIG", { exact: true })).toHaveCount(0);
     await expect(rowsP1.first()).toHaveText(page2Titles[0]);
 
     // Filter resets to page 1
@@ -185,16 +190,33 @@ test.describe("P0-C2 Slice 4 — /transactions server-side cursor pagination", (
     const modal = page.locator("dialog[open]");
     await expect(modal).toBeVisible();
     await expect(modal).toContainText("P0C2_OFFPAGE_ORIG");
-    expect(detailByIdGets).toBeGreaterThanOrEqual(1);
+    expect(detailByIdPaths).toContain(`/api/transactions/${offpageOrig.id}`);
     expect(unpaginatedGets).toBe(0);
 
     // Cross-page original -> reversal navigation fetches linked reversal by ID
     await modal.getByRole("button", { name: /Lihat Transaksi Pembalik/i }).click();
     await expect(modal).toContainText("Reversal");
+    expect(detailByIdPaths).toContain(`/api/transactions/${offpageReversal.id}`);
     await modal.getByRole("button", { name: new RegExp(`Lihat Transaksi Asli.*#${offpageOrig.id.slice(0, 8)}`) }).click();
     await expect(modal).toContainText("P0C2_OFFPAGE_ORIG");
     expect(offpageReversal.id).toBeTruthy();
     expect(unpaginatedGets).toBe(0);
+
+    // Unknown ?inspect= shows controlled error once without refetching on page changes
+    const missingId = "00000000-0000-4000-8000-000000000099";
+    seenIds.clear();
+    await page.goto(`/transactions?inspect=${missingId}`);
+    await expect(page.getByText("Gagal memuat detail transaksi.")).toBeVisible();
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    const missingFetchesBeforePage = detailByIdPaths.filter(
+      (p) => p === `/api/transactions/${missingId}`
+    ).length;
+    expect(missingFetchesBeforePage).toBe(1);
+    await page.getByRole("button", { name: "Halaman berikutnya" }).click();
+    await expect(page.getByText("Hal. 2/")).toBeVisible();
+    expect(
+      detailByIdPaths.filter((p) => p === `/api/transactions/${missingId}`).length
+    ).toBe(1);
 
     await page.close();
     await context.close();

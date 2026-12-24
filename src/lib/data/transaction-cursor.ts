@@ -70,15 +70,17 @@ export function compareTransactionsDesc(
   b: TransactionCursorPayload
 ): number {
   if (a.local_date !== b.local_date) {
-    return b.local_date.localeCompare(a.local_date);
+    return b.local_date > a.local_date ? 1 : -1;
   }
   const aNs = parseIsoToNanos(a.occurred_at);
   const bNs = parseIsoToNanos(b.occurred_at);
   if (aNs !== bNs) {
     return bNs > aNs ? 1 : -1;
   }
-  if (a.id === b.id) return 0;
-  return b.id.toLowerCase().localeCompare(a.id.toLowerCase());
+  const aId = a.id.toLowerCase();
+  const bId = b.id.toLowerCase();
+  if (aId === bId) return 0;
+  return bId > aId ? 1 : -1;
 }
 
 export function isAfterTransactionCursor(

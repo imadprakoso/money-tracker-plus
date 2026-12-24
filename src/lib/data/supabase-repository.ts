@@ -953,13 +953,16 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     if (countRes.error) throw new Error(countRes.error.message);
     if (dataRes.error) throw new Error(dataRes.error.message);
 
+    if (countRes.count === null) {
+      throw new Error("gagal menghitung total transaksi");
+    }
     const rows = (dataRes.data ?? []).map((r) => this.mapTx(r));
     const hasMore = rows.length > query.limit;
     const pageRows = hasMore ? rows.slice(0, query.limit) : rows;
     const last = pageRows[pageRows.length - 1];
     return {
       transactions: pageRows,
-      total_count: countRes.count ?? pageRows.length,
+      total_count: countRes.count,
       has_more: hasMore,
       next_cursor:
         hasMore && last
