@@ -1,27 +1,51 @@
 export const OFFICIAL_APPLE_SHORTCUT_URL =
-  "https://www.icloud.com/shortcuts/a17ae10469c44a82b90c68514d33ab81";
+  "https://www.icloud.com/shortcuts/9f9fdadb11ac4004b11150240a971673";
 
-export const OFFICIAL_APPLE_SHORTCUT_VERSION = "v1.0.0";
+export const OFFICIAL_APPLE_SHORTCUT_VERSION = "v1.1";
+
+export const OFFICIAL_APPLE_SHORTCUT_NAME = "Money Tracker+ Public v1.1";
 
 export const DEFAULT_SHORTCUT_TOKEN_LABEL = "iPhone Shortcut";
 
 export const OFFICIAL_SHORTCUT_CAPABILITIES = [
   "Pemasukan & pengeluaran manual",
-  "Transfer antar akun",
+  "Transfer dinamis antar akun",
+  "Sinkronisasi akun otomatis",
+  "Sinkronisasi kategori otomatis",
+  "Label akun & kategori yang rapi",
   "Pindai struk kamera",
   "Unggah foto galeri",
   "Integrasi Share Sheet",
+  "Autentikasi Token Personal",
+  "Mendukung banyak pengguna",
+  "Masuk ke Tinjau Draf",
 ] as const;
 
 export const OFFICIAL_SHORTCUT_INSTALL_STEPS = [
-  "Buat token personal baru pada Langkah 1.",
-  "Salin token tersebut sebelum meninggalkan halaman ini.",
-  "Tekan tombol Dapatkan Apple Shortcut untuk membuka tautan iCloud.",
-  "Selesaikan proses pemasangan di aplikasi Apple Shortcuts.",
-  "Tempel token personal Anda (tanpa awalan Bearer) saat diminta.",
-  "Jalankan shortcut untuk mencatat transaksi atau memindai struk.",
-  "Tinjau dan konfirmasi draf yang masuk di Money Tracker+.",
+  "Masuk ke akun Money Tracker+ Anda.",
+  "Buat atau salin Token Personal di Pengaturan → Integrasi & AI → Apple Shortcuts.",
+  "Unduh Money Tracker+ Public v1.1 melalui tombol Dapatkan Apple Shortcut.",
+  "Buka shortcut tersebut di aplikasi Apple Shortcuts.",
+  "Tempel Token Personal Anda (tanpa awalan Bearer) saat diminta selama pemasangan.",
+  "Selesaikan proses pemasangan shortcut.",
+  "Jalankan satu transaksi uji coba melalui shortcut.",
+  "Tinjau transaksi yang masuk pada bagian Tinjau Draf di Money Tracker+.",
 ] as const;
+
+export const OFFICIAL_SHORTCUT_RELEASE_NOTES = {
+  version: OFFICIAL_APPLE_SHORTCUT_VERSION,
+  releaseDate: "25 Desember 2026",
+  title: "Akun, Kategori & Transfer Dinamis",
+  changes: [
+    "Menambahkan pemilihan akun secara dinamis.",
+    "Menambahkan pemilihan kategori pemasukan dan pengeluaran secara dinamis.",
+    "Menambahkan transfer dinamis antar akun yang berbeda.",
+    "Menyempurnakan tampilan nama akun dan kategori agar lebih mudah dibaca.",
+    "Mempertahankan alur kamera, galeri, dan Share Sheet.",
+    "Memverifikasi autentikasi multi-pengguna.",
+    "Menyaring dan membersihkan distribusi master publik.",
+  ] as const,
+} as const;
 
 /**
  * Copy text using the Clipboard API and return true ONLY when copying actually succeeds.

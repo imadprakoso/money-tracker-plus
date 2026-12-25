@@ -16,10 +16,12 @@ import { useApp } from "@/components/Providers";
 import {
   copyTextToClipboard,
   DEFAULT_SHORTCUT_TOKEN_LABEL,
-  OFFICIAL_SHORTCUT_CAPABILITIES,
-  OFFICIAL_SHORTCUT_INSTALL_STEPS,
+  OFFICIAL_APPLE_SHORTCUT_NAME,
   OFFICIAL_APPLE_SHORTCUT_URL,
   OFFICIAL_APPLE_SHORTCUT_VERSION,
+  OFFICIAL_SHORTCUT_CAPABILITIES,
+  OFFICIAL_SHORTCUT_INSTALL_STEPS,
+  OFFICIAL_SHORTCUT_RELEASE_NOTES,
 } from "@/lib/shortcuts/official-shortcut";
 
 export interface ShortcutTokenItem {
@@ -48,6 +50,7 @@ export function AppleShortcutsPanel({
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [busy, setBusy] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
   const [devOpen, setDevOpen] = useState(false);
 
   const generateToken = async (rotateId?: string, rotateLabel?: string) => {
@@ -138,6 +141,12 @@ export function AppleShortcutsPanel({
             </li>
           ))}
         </ul>
+
+        <p className="text-xs text-secondary sm:pl-8">
+          {t(
+            "Akun dan kategori diambil secara dinamis saat alur kerja dijalankan. Anda tidak perlu mengedit shortcut secara manual saat menambahkan akun atau kategori baru."
+          )}
+        </p>
       </div>
 
       {/* Onboarding Steps */}
@@ -283,6 +292,48 @@ export function AppleShortcutsPanel({
           )}
         </div>
 
+        {/* Expandable Release Notes */}
+        <div className="min-w-0 rounded-2xl border border-line bg-card">
+          <button
+            type="button"
+            aria-expanded={notesOpen}
+            aria-controls="apple-shortcut-release-notes"
+            onClick={() => setNotesOpen((prev) => !prev)}
+            className="flex min-h-11 w-full items-center justify-between gap-2 px-4 py-3 text-left text-sm font-medium"
+          >
+            <span>
+              {t("Catatan Rilis")} — {OFFICIAL_SHORTCUT_RELEASE_NOTES.version}
+            </span>
+            <ChevronDown
+              size={16}
+              aria-hidden="true"
+              className={`shrink-0 text-secondary transition-transform ${
+                notesOpen ? "rotate-180" : ""
+              }`}
+            />
+          </button>
+          {notesOpen && (
+            <div
+              id="apple-shortcut-release-notes"
+              className="space-y-2.5 border-t border-line px-4 py-3.5 text-xs text-secondary"
+            >
+              <div className="space-y-0.5">
+                <p className="font-medium text-foreground">
+                  {OFFICIAL_APPLE_SHORTCUT_NAME} · {t(OFFICIAL_SHORTCUT_RELEASE_NOTES.title)}
+                </p>
+                <p className="text-secondary">
+                  {t(OFFICIAL_SHORTCUT_RELEASE_NOTES.releaseDate)}
+                </p>
+              </div>
+              <ul className="list-disc space-y-1 pl-4 text-foreground/90">
+                {OFFICIAL_SHORTCUT_RELEASE_NOTES.changes.map((item) => (
+                  <li key={item}>{t(item)}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+
         {/* Collapsed Advanced / Developer Details */}
         <div className="min-w-0 rounded-2xl border border-line bg-card">
           <button
@@ -315,6 +366,9 @@ export function AppleShortcutsPanel({
                 )}
               </p>
               <div className="space-y-1 overflow-x-auto rounded-xl bg-muted p-3 font-mono text-[11px] leading-relaxed text-secondary">
+                <div className="break-all">
+                  GET /api/shortcut/options
+                </div>
                 <div className="break-all">
                   POST /api/shortcut/ingest (atau Supabase Edge Function /functions/v1/shortcut-ingest)
                 </div>
