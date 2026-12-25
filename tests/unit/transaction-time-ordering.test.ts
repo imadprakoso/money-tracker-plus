@@ -6,6 +6,7 @@ import {
   isValidIsoDate,
   isValidIsoTime,
   localDateAndTimeToJakartaIso,
+  resolveIngestedOccurredAt,
   toJakartaTimeInput,
   toLocalDate,
 } from "@/domain/dates";
@@ -197,5 +198,57 @@ describe("deterministic newest-first ordering", () => {
     expect(compareTransactionsNewestFirst(sorted[0], sorted[1])).toBeLessThan(0);
     expect(compareTransactionsNewestFirst(sorted[1], sorted[0])).toBeGreaterThan(0);
     expect(compareTransactionsNewestFirst(sorted[0], sorted[0])).toBe(0);
+  });
+});
+
+describe("resolveIngestedOccurredAt", () => {
+  const fixedNow = new Date("2026-12-25T00:34:18.000Z"); // 2026-12-25 07:34:18 WIB
+
+  it("returns normalized UTC ISO when explicit occurred_at matches localDate in Jakarta", () => {
+    expect(
+      resolveIngestedOccurredAt({
+        localDate: "2026-12-25",
+        explicitOccurredAt: "2026-12-25T08:15:00+07:00",
+        extractedTime: "09:00",
+        now: fixedNow,
+      })
+    ).toBe("2026-12-25T01:15:00.000Z");
+  });
+
+  it("combines extracted receipt HH:mm or HH:mm:ss with localDate in Asia/Jakarta", () => {
+    expect(
+      resolveIngestedOccurredAt({
+        localDate: "2026-12-20",
+        extractedTime: "09:15",
+        now: fixedNow,
+      })
+    ).toBe("2026-12-20T02:15:00.000Z");
+    expect(
+      resolveIngestedOccurredAt({
+        localDate: "2026-12-20",
+        extractedTime: "09:15:42",
+        now: fixedNow,
+      })
+    ).toBe("2026-12-20T02:15:00.000Z");
+  });
+
+  it("uses real current instant (not 12:00 WIB) when localDate is today in Jakarta and no time is given", () => {
+    expect(
+      resolveIngestedOccurredAt({
+        localDate: "2026-12-25",
+        extractedTime: null,
+        now: fixedNow,
+      })
+    ).toBe("2026-12-25T00:34:18.000Z");
+  });
+
+  it("keeps safe Jakarta noon anchor for historical dates without explicit or extracted time", () => {
+    expect(
+      resolveIngestedOccurredAt({
+        localDate: "2026-12-10",
+        extractedTime: null,
+        now: fixedNow,
+      })
+    ).toBe("2026-12-10T05:00:00.000Z");
   });
 });

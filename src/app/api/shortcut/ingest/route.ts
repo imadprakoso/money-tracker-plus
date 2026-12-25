@@ -6,7 +6,13 @@ import { AiCapabilityUnsupportedError } from "@/lib/ai/types";
 import { AiUnavailableError, ConfigurationError } from "@/lib/config";
 import { hashToken, validateReceiptFile } from "@/lib/security";
 import { parseIdrAmount } from "@/domain/money";
-import { toLocalDate } from "@/domain/dates";
+import {
+  DEFAULT_TIMEZONE,
+  isValidExplicitIsoTimestamp,
+  isValidIsoDate,
+  resolveIngestedOccurredAt,
+  toLocalDate,
+} from "@/domain/dates";
 import { detectPossibleDuplicate } from "@/domain/ledger";
 import type { InputSource, ReceiptExtractionPayload, TransactionType } from "@/domain/types";
 
@@ -69,6 +75,7 @@ export async function POST(req: NextRequest) {
   let categoryHint = "";
   let explicitType: TransactionType | null = null;
   let localDateHint: string | null = null;
+  let occurredAtHint: string | null = null;
   let fileObj: File | null = null;
 
   if (contentType.includes("multipart/form-data")) {
@@ -93,6 +100,14 @@ export async function POST(req: NextRequest) {
     accountHint = String(form.get("account") || "");
     destAccountHint = String(form.get("destination_account") || "");
     categoryHint = String(form.get("category") || "");
+    const rawFormDate = form.get("local_date");
+    if (typeof rawFormDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawFormDate.trim())) {
+      localDateHint = rawFormDate.trim();
+    }
+    const rawFormOccurredAt = form.get("occurred_at");
+    if (typeof rawFormOccurredAt === "string" && rawFormOccurredAt.trim()) {
+      occurredAtHint = rawFormOccurredAt.trim();
+    }
     const maybeFile = form.get("file");
     if (maybeFile instanceof File) {
       fileObj = maybeFile;
@@ -123,6 +138,10 @@ export async function POST(req: NextRequest) {
       typeof body.local_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.local_date)
         ? body.local_date
         : null;
+    occurredAtHint =
+      typeof body.occurred_at === "string" && body.occurred_at.trim()
+        ? body.occurred_at.trim()
+        : null;
     if (
       body.type === "income" ||
       body.type === "expense" ||
@@ -149,6 +168,37 @@ export async function POST(req: NextRequest) {
       { code: "missing_information", message: "Idempotency-Key header or field is required." },
       { status: 400 }
     );
+  }
+
+  if (localDateHint && !isValidIsoDate(localDateHint)) {
+    return NextResponse.json(
+      { code: "missing_information", message: "Invalid local_date (expected real YYYY-MM-DD)." },
+      { status: 400 }
+    );
+  }
+  if (occurredAtHint) {
+    if (!isValidExplicitIsoTimestamp(occurredAtHint)) {
+      return NextResponse.json(
+        {
+          code: "missing_information",
+          message: "occurred_at must be a valid ISO-8601 timestamp with explicit offset or Z.",
+        },
+        { status: 400 }
+      );
+    }
+    const occurredLocalDate = toLocalDate(occurredAtHint, DEFAULT_TIMEZONE);
+    if (localDateHint && occurredLocalDate !== localDateHint) {
+      return NextResponse.json(
+        {
+          code: "missing_information",
+          message: "occurred_at date in Asia/Jakarta does not match local_date.",
+        },
+        { status: 400 }
+      );
+    }
+    if (!localDateHint) {
+      localDateHint = occurredLocalDate;
+    }
   }
 
   const existing = await repo.findTransactionByIdempotency(ownerId, idempotencyKey);
@@ -188,6 +238,7 @@ export async function POST(req: NextRequest) {
   } | null = null;
   let parsedAmount = amountHint;
   let parsedDate = localDateHint;
+  let parsedTime: string | null = null;
   let parsedType: TransactionType = explicitType ?? "expense";
   let parsedAccountId: string | null = null;
   let parsedDestAccountId: string | null = null;
@@ -283,6 +334,7 @@ export async function POST(req: NextRequest) {
     };
     parsedAmount = parsedAmount ?? extracted.total_minor;
     parsedDate = parsedDate ?? extracted.occurred_date;
+    parsedTime = extracted.occurred_time ?? null;
     merchant = extracted.merchant;
     fieldConf = extracted.field_confidence;
     confidence = extracted.field_confidence.total_minor ?? null;
@@ -375,7 +427,15 @@ export async function POST(req: NextRequest) {
     parsedCategoryId = foundCat?.id ?? null;
   }
 
-  const finalDate = parsedDate ?? toLocalDate(new Date());
+  const now = new Date();
+  const finalDate =
+    parsedDate && isValidIsoDate(parsedDate) ? parsedDate : toLocalDate(now, DEFAULT_TIMEZONE);
+  const finalOccurredAt = resolveIngestedOccurredAt({
+    localDate: finalDate,
+    explicitOccurredAt: occurredAtHint,
+    extractedTime: parsedTime,
+    now,
+  });
   const dupWarn = detectPossibleDuplicate(
     {
       local_date: finalDate,
@@ -405,6 +465,7 @@ export async function POST(req: NextRequest) {
     ownerId,
     {
       local_date: finalDate,
+      occurred_at: finalOccurredAt,
       type: parsedType,
       status: "draft",
       account_id: finalAccount.id,

@@ -7,7 +7,7 @@ import { isAllowedProvider, isReceiptMimeSupported } from "@/lib/ai/registry";
 import { AiCapabilityUnsupportedError } from "@/lib/ai/types";
 import { enforceServerRateLimit } from "@/lib/rate-limit/server";
 import { validateReceiptFile } from "@/lib/security";
-import { toLocalDate } from "@/domain/dates";
+import { isValidIsoDate, resolveIngestedOccurredAt, toLocalDate } from "@/domain/dates";
 import type { ReceiptRetentionPolicy } from "@/domain/types";
 
 export async function POST(req: NextRequest) {
@@ -187,8 +187,19 @@ export async function POST(req: NextRequest) {
 
   let createdDraftId: string | null = null;
   if (createDraftParam && matchedAccount && extracted.total_minor) {
+    const now = new Date();
+    const draftLocalDate =
+      extracted.occurred_date && isValidIsoDate(extracted.occurred_date)
+        ? extracted.occurred_date
+        : toLocalDate(now);
+    const draftOccurredAt = resolveIngestedOccurredAt({
+      localDate: draftLocalDate,
+      extractedTime: extracted.occurred_time,
+      now,
+    });
     const { transaction } = await repo.createTransaction(auth.user.id, {
-      local_date: extracted.occurred_date ?? toLocalDate(new Date()),
+      local_date: draftLocalDate,
+      occurred_at: draftOccurredAt,
       type: "expense",
       status: "draft",
       account_id: matchedAccount.id,
