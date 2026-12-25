@@ -14,6 +14,7 @@ import {
   toLocalDate,
 } from "@/domain/dates";
 import { detectPossibleDuplicate } from "@/domain/ledger";
+import { resolveShortcutReferences } from "@/lib/shortcuts/options";
 import type { InputSource, ReceiptExtractionPayload, TransactionType } from "@/domain/types";
 
 const MAX_MULTIPART_BODY_BYTES = MAX_RECEIPT_SIZE_BYTES + 256 * 1024;
@@ -153,8 +154,11 @@ export async function POST(req: NextRequest) {
   let text = "";
   let amountHint: number | null = null;
   let accountHint = "";
+  let accountIdHint: string | null = null;
   let destAccountHint = "";
+  let destAccountIdHint: string | null = null;
   let categoryHint = "";
+  let categoryIdHint: string | null = null;
   let explicitType: TransactionType | null = null;
   let localDateHint: string | null = null;
   let occurredAtHint: string | null = null;
@@ -165,8 +169,11 @@ export async function POST(req: NextRequest) {
     text: string;
     idempotencyKey: string | null;
     accountHint: string;
+    accountIdHint: string | null;
     destAccountHint: string;
+    destAccountIdHint: string | null;
     categoryHint: string;
+    categoryIdHint: string | null;
     localDateHint: string | null;
     occurredAtHint: string | null;
     explicitType: TransactionType | null;
@@ -205,8 +212,11 @@ export async function POST(req: NextRequest) {
         mode: normalizeShortcutMode(rawMode, defaultMode),
         idempotencyKey: rawIdem,
         accountHint: getField("account") ?? "",
+        accountIdHint: getField("account_id")?.trim() || null,
         destAccountHint: getField("destination_account") ?? "",
+        destAccountIdHint: getField("destination_account_id")?.trim() || null,
         categoryHint: getField("category") ?? "",
+        categoryIdHint: getField("category_id")?.trim() || null,
         localDateHint: /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : null,
         occurredAtHint: rawOccurredAt || null,
         explicitType:
@@ -226,8 +236,11 @@ export async function POST(req: NextRequest) {
     mode = parsed.mode;
     idempotencyKey = idempotencyKey || parsed.idempotencyKey;
     accountHint = parsed.accountHint;
+    accountIdHint = parsed.accountIdHint;
     destAccountHint = parsed.destAccountHint;
+    destAccountIdHint = parsed.destAccountIdHint;
     categoryHint = parsed.categoryHint;
+    categoryIdHint = parsed.categoryIdHint;
     localDateHint = parsed.localDateHint;
     occurredAtHint = parsed.occurredAtHint;
     explicitType = parsed.explicitType;
@@ -320,9 +333,21 @@ export async function POST(req: NextRequest) {
         idempotencyKey ||
         (typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : null);
       accountHint = typeof body.account === "string" ? body.account : "";
+      accountIdHint =
+        typeof body.account_id === "string" && body.account_id.trim()
+          ? body.account_id.trim()
+          : null;
       destAccountHint =
         typeof body.destination_account === "string" ? body.destination_account : "";
+      destAccountIdHint =
+        typeof body.destination_account_id === "string" && body.destination_account_id.trim()
+          ? body.destination_account_id.trim()
+          : null;
       categoryHint = typeof body.category === "string" ? body.category : "";
+      categoryIdHint =
+        typeof body.category_id === "string" && body.category_id.trim()
+          ? body.category_id.trim()
+          : null;
       localDateHint =
         typeof body.local_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.local_date)
           ? body.local_date
@@ -415,7 +440,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const [accounts, categories, existingTxs] = await Promise.all([
+  const [profile, accounts, categories, existingTxs] = await Promise.all([
+    repo.getProfile(ownerId),
     repo.listAccounts(ownerId, false),
     repo.listCategories(ownerId, false),
     repo.listTransactions(ownerId),
@@ -591,42 +617,32 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (!parsedAccountId && accountHint) {
-    const found = accounts.find((a) =>
-      a.name.toLowerCase().includes(accountHint.toLowerCase())
-    );
-    parsedAccountId = found?.id ?? null;
-  }
-  const finalAccount = accounts.find((a) => a.id === parsedAccountId) ?? accounts[0];
+  const resolvedRefs = resolveShortcutReferences({
+    accounts,
+    categories,
+    activeCurrency: profile?.default_currency ?? null,
+    parsedType,
+    accountIdHint,
+    accountNameHint: accountHint,
+    destAccountIdHint,
+    destAccountNameHint: destAccountHint,
+    categoryIdHint,
+    categoryNameHint: categoryHint,
+    nlpAccountId: parsedAccountId,
+    nlpDestAccountId: parsedDestAccountId,
+    nlpCategoryId: parsedCategoryId,
+  });
 
-  if (parsedType === "transfer" && !parsedDestAccountId && destAccountHint) {
-    const foundDest = accounts.find((a) =>
-      a.name.toLowerCase().includes(destAccountHint.toLowerCase())
-    );
-    parsedDestAccountId = foundDest?.id ?? null;
-  }
-
-  if (
-    parsedType === "transfer" &&
-    (!parsedDestAccountId || parsedDestAccountId === finalAccount.id)
-  ) {
+  if (!resolvedRefs.ok) {
     return NextResponse.json(
-      {
-        code: "missing_information",
-        message: "Transfer requires a distinct destination account.",
-      },
-      { status: 422 }
+      { code: resolvedRefs.code, message: resolvedRefs.message },
+      { status: resolvedRefs.status }
     );
   }
 
-  if (!parsedCategoryId && categoryHint && parsedType !== "transfer") {
-    const foundCat = categories.find(
-      (c) =>
-        !c.is_archived &&
-        c.name.toLowerCase().includes(categoryHint.toLowerCase())
-    );
-    parsedCategoryId = foundCat?.id ?? null;
-  }
+  const finalAccount = resolvedRefs.account;
+  parsedDestAccountId = resolvedRefs.destinationAccountId;
+  parsedCategoryId = resolvedRefs.categoryId;
 
   const now = new Date();
   const finalDate =
@@ -672,7 +688,7 @@ export async function POST(req: NextRequest) {
       account_id: finalAccount.id,
       destination_account_id: parsedType === "transfer" ? parsedDestAccountId : null,
       amount_minor: parsedAmount,
-      currency: "IDR",
+      currency: finalAccount.currency,
       category_id: parsedType === "transfer" ? null : parsedCategoryId,
       merchant,
       description:
