@@ -100,7 +100,7 @@ export async function GET(req: NextRequest) {
     const drafts = filterTransactions(transactions, { status: "draft" });
     const recentPosted = filterTransactions(transactions, {
       ...filters,
-      status: "posted",
+      view: "active",
     }).slice(0, 12);
     const splitCategoryRefs = transactions.flatMap((t) =>
       t.splits.map((s) => ({ transaction_id: t.id, category_id: s.category_id }))

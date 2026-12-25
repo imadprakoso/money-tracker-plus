@@ -1,4 +1,5 @@
 import { ValidationError } from "@/domain/errors";
+import type { TransactionVisibilityView } from "@/domain/transaction-visibility";
 import type { CurrencyCode, TransactionStatus, TransactionType } from "@/domain/types";
 
 export const DEFAULT_TRANSACTION_PAGE_LIMIT = 20;
@@ -12,6 +13,7 @@ const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 const VALID_CURRENCIES = new Set<string>(["IDR", "USD", "SGD", "JPY"]);
 const VALID_TYPES = new Set<string>(["income", "expense", "transfer", "adjustment"]);
 const VALID_STATUSES = new Set<string>(["draft", "posted", "voided"]);
+const VALID_VIEWS = new Set<string>(["active", "audit"]);
 
 export interface TransactionCursorPayload {
   local_date: string;
@@ -29,6 +31,7 @@ export interface ParsedTransactionPageQuery {
   categoryId?: string;
   type?: TransactionType;
   status?: TransactionStatus | "voided";
+  view?: TransactionVisibilityView;
   tag?: string;
   search?: string;
 }
@@ -220,6 +223,18 @@ export function parseTransactionPageQuery(
     status = statusRaw as TransactionStatus | "voided";
   }
 
+  let view: TransactionVisibilityView | undefined;
+  if (sp.has("view")) {
+    const viewRaw = sp.get("view") ?? "";
+    if (!VALID_VIEWS.has(viewRaw)) {
+      throw new ValidationError(
+        "Parameter view tidak valid. Gunakan active atau audit.",
+        "invalid_view"
+      );
+    }
+    view = viewRaw as TransactionVisibilityView;
+  }
+
   const tag = sp.get("tag")?.trim() || undefined;
   if (tag && tag.length > 40) {
     throw new ValidationError("Parameter tag terlalu panjang.", "invalid_tag");
@@ -240,6 +255,7 @@ export function parseTransactionPageQuery(
     categoryId,
     type,
     status,
+    view,
     tag,
     search,
   };
@@ -248,8 +264,9 @@ export function parseTransactionPageQuery(
 export function buildTransactionPageOrFilter(params: {
   cursor: TransactionCursorPayload | null;
   accountId?: string;
+  view?: TransactionVisibilityView;
 }): string | null {
-  const { cursor, accountId } = params;
+  const { cursor, accountId, view } = params;
   const accountExpr = accountId
     ? `account_id.eq.${accountId},destination_account_id.eq.${accountId}`
     : null;
@@ -258,9 +275,15 @@ export function buildTransactionPageOrFilter(params: {
       `and(local_date.eq.${cursor.local_date},occurred_at.lt."${cursor.occurred_at}"),` +
       `and(local_date.eq.${cursor.local_date},occurred_at.eq."${cursor.occurred_at}",id.lt.${cursor.id})`
     : null;
+  const auditExpr =
+    view === "audit"
+      ? "voided_at.not.is.null,reverses_transaction_id.not.is.null"
+      : null;
 
-  if (accountExpr && cursorExpr) {
-    return `and(or(${accountExpr}),or(${cursorExpr}))`;
-  }
-  return accountExpr ?? cursorExpr ?? null;
+  const clauses = [accountExpr, cursorExpr, auditExpr].filter(
+    (expr): expr is string => Boolean(expr)
+  );
+  if (clauses.length === 0) return null;
+  if (clauses.length === 1) return clauses[0];
+  return `and(${clauses.map((c) => `or(${c})`).join(",")})`;
 }

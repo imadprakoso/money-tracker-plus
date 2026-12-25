@@ -7,6 +7,7 @@ import { filterTransactions } from "@/domain/ledger";
 import { serializeCsv } from "@/domain/csv";
 
 const ExportCurrencySchema = z.enum(["IDR", "USD", "SGD", "JPY"]);
+const ExportViewSchema = z.enum(["active", "audit"]);
 
 export async function GET(req: NextRequest) {
   const auth = await requireSessionUser();
@@ -23,6 +24,18 @@ export async function GET(req: NextRequest) {
       );
     }
     currencyFilter = parsedCurrency.data;
+  }
+
+  let viewFilter: z.infer<typeof ExportViewSchema> | undefined;
+  if (sp.has("view")) {
+    const parsedView = ExportViewSchema.safeParse(sp.get("view"));
+    if (!parsedView.success) {
+      return noStoreJson(
+        { error: "Tampilan ekspor tidak valid. Gunakan active atau audit." },
+        { status: 400 }
+      );
+    }
+    viewFilter = parsedView.data;
   }
 
   const repo = await getRepository();
@@ -43,9 +56,66 @@ export async function GET(req: NextRequest) {
     type:
       (sp.get("type") as "income" | "expense" | "transfer" | "adjustment") ||
       undefined,
-    status: (sp.get("status") as "draft" | "posted") || undefined,
+    status: (sp.get("status") as "draft" | "posted" | "voided") || undefined,
+    view: viewFilter,
     search: sp.get("search") || undefined,
   }).filter((tx) => (!currencyFilter ? true : tx.currency === currencyFilter));
+
+  if (viewFilter === "audit") {
+    const auditCsv = serializeCsv(
+      [
+        "id",
+        "audit_role",
+        "local_date",
+        "occurred_at",
+        "type",
+        "status",
+        "account",
+        "destination_account",
+        "category",
+        "amount_minor",
+        "currency",
+        "merchant",
+        "description",
+        "notes",
+        "input_source",
+        "voided_at",
+        "void_reason",
+        "reversal_transaction_id",
+        "reverses_transaction_id",
+      ],
+      filtered.map((tx) => [
+        tx.id,
+        tx.reverses_transaction_id ? "reversal" : "voided_original",
+        tx.local_date,
+        tx.occurred_at,
+        tx.type,
+        tx.status,
+        accMap.get(tx.account_id) ?? tx.account_id,
+        tx.destination_account_id ? accMap.get(tx.destination_account_id) ?? "" : "",
+        tx.category_id ? catMap.get(tx.category_id) ?? tx.category_name_snapshot ?? "" : "",
+        tx.amount_minor,
+        tx.currency,
+        tx.merchant ?? "",
+        tx.description,
+        tx.notes,
+        tx.input_source,
+        tx.voided_at ?? "",
+        tx.void_reason ?? "",
+        tx.reversal_transaction_id ?? "",
+        tx.reverses_transaction_id ?? "",
+      ])
+    );
+
+    return new NextResponse(auditCsv, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="money-tracker-audit-export.csv"',
+        ...NO_STORE_HEADERS,
+      },
+    });
+  }
 
   const csv = serializeCsv(
     [
@@ -80,11 +150,16 @@ export async function GET(req: NextRequest) {
     ])
   );
 
+  const filename =
+    viewFilter === "active"
+      ? "money-tracker-transactions.csv"
+      : "money-tracker-export.csv";
+
   return new NextResponse(csv, {
     status: 200,
     headers: {
       "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": 'attachment; filename="money-tracker-export.csv"',
+      "Content-Disposition": `attachment; filename="${filename}"`,
       ...NO_STORE_HEADERS,
     },
   });

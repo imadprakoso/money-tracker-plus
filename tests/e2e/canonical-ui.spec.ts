@@ -54,11 +54,16 @@ test.describe("Canonical UI Integration & KPI Geometry Gate", () => {
     await expect(dialog).toBeVisible();
     await dialog.locator("textarea").fill("Salah catat ganda");
     await dialog.getByRole("button", { name: "Batalkan dan buat pembalik" }).click();
+    // Voided transaction leaves the default Transaksi tab and moves to Dibatalkan & Pembalik
+    await expect(page.getByText("Beli Kursi Ganda")).toHaveCount(0);
+    await page.getByRole("tab", { name: "Dibatalkan & Pembalik" }).click();
+    await expect(page.getByTestId("audit-history-list")).toBeVisible();
     await expect(page.getByText("Dibatalkan").first()).toBeVisible();
-    await expect(page.getByText("Pembalik").first()).toBeVisible();
 
-    // Open voided original -> navigate to reversal -> reversal cannot be voided again -> navigate back to original
-    await page.getByRole("button", { name: /^Beli Kursi Ganda/ }).first().click();
+    // Expand grouped audit entry -> open voided original -> navigate to reversal -> reversal cannot be voided again -> navigate back to original
+    await page.getByRole("button", { name: /Beli Kursi Ganda/ }).first().click();
+    await expect(page.getByText("Salah catat ganda")).toBeVisible();
+    await page.getByRole("button", { name: "Lihat detail asli" }).click();
     await expect(dialog).toContainText("Salah catat ganda");
     await dialog.getByRole("button", { name: /Lihat Transaksi Pembalik/i }).click();
     await expect(dialog).toContainText("Pembalik");
