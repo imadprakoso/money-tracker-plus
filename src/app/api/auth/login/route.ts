@@ -8,7 +8,7 @@ import { signSessionToken } from "@/lib/security";
 import { noStoreJson, verifySameOrigin } from "@/lib/http";
 
 const LoginSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().email(),
   password: z.string().min(6),
 });
 

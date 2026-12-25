@@ -6,9 +6,10 @@ import { getRepository } from "@/lib/data";
 import { LOCAL_SESSION_COOKIE } from "@/lib/auth";
 import { signSessionToken } from "@/lib/security";
 import { noStoreJson, verifySameOrigin } from "@/lib/http";
+import { buildAuthCallbackUrl, resolveSafeAuthOrigin } from "@/lib/auth-redirect";
 
 const RegisterSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().email(),
   password: z.string().min(8),
   display_name: z.string().min(1).max(80).default("Owner"),
 });
@@ -46,10 +47,11 @@ export async function POST(req: NextRequest) {
 
   if (provider === "supabase") {
     const supabase = await createSupabaseServerClient();
+    const emailRedirectTo = buildAuthCallbackUrl(resolveSafeAuthOrigin(req), "/");
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
-      options: { data: { display_name } },
+      options: { data: { display_name }, emailRedirectTo },
     });
     if (error || !data.user) {
       return noStoreJson(
