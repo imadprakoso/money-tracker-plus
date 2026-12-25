@@ -1,18 +1,29 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import React, { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Eye, EyeOff, Lock, Mail, User } from "lucide-react";
 import { useApp } from "@/components/Providers";
 import { BrandMark, CompactThemeSwitch } from "@/components/Navigation";
 import { InlineFeedback } from "@/components/ui/Feedback";
 
-export default function LoginPage() {
+type AuthView = "login" | "register" | "forgot" | "reset";
+
+function LoginPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { session, sessionLoading, refreshSession, t } = useApp();
-  const [tab, setTab] = useState<"login" | "register">("login");
+
+  const urlMode = searchParams.get("mode");
+  const authNotice = searchParams.get("auth_notice");
+  const authError = searchParams.get("auth_error");
+
+  const [view, setView] = useState<AuthView>(() =>
+    urlMode === "reset" ? "reset" : "login"
+  );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [displayName, setDisplayName] = useState("Owner");
   const [loading, setLoading] = useState(false);
@@ -21,13 +32,39 @@ export default function LoginPage() {
 
   const mode = session?.mode ?? "supabase";
   const allowDemoLogin = Boolean(session?.allow_demo_login);
-  const effectiveError = error ?? (!sessionLoading ? session?.error ?? null : null);
+
+  const callbackError =
+    authError === "link_invalid"
+      ? t("Tautan konfirmasi atau atur ulang kata sandi tidak valid atau sudah kedaluwarsa.")
+      : null;
+  const callbackNotice =
+    authNotice === "pkce"
+      ? t("Jika tautan email dibuka pada browser atau perangkat berbeda, silakan masuk langsung dengan email dan kata sandi Anda.")
+      : null;
+
+  const effectiveError =
+    error ?? callbackError ?? (!sessionLoading ? session?.error ?? null : null);
+  const effectiveNotice = notice ?? callbackNotice;
 
   useEffect(() => {
-    if (!sessionLoading && session?.authenticated) {
+    if (urlMode === "reset") {
+      setView("reset");
+    }
+  }, [urlMode]);
+
+  useEffect(() => {
+    if (!sessionLoading && session?.authenticated && view !== "reset") {
       router.replace("/");
     }
-  }, [router, session, sessionLoading]);
+  }, [router, session, sessionLoading, view]);
+
+  const switchView = (next: AuthView) => {
+    setView(next);
+    setError(null);
+    setNotice(null);
+    setPassword("");
+    setConfirmPassword("");
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,9 +73,51 @@ export default function LoginPage() {
     setNotice(null);
 
     try {
-      const endpoint = tab === "login" ? "/api/auth/login" : "/api/auth/register";
+      if (view === "forgot") {
+        const res = await fetch("/api/auth/forgot-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setError(data.error || t("Gagal mengirim tautan atur ulang kata sandi."));
+          setLoading(false);
+          return;
+        }
+        setNotice(
+          data.message ||
+            t("Jika email terdaftar, tautan atur ulang kata sandi telah dikirim.")
+        );
+        setLoading(false);
+        return;
+      }
+
+      if (view === "reset") {
+        if (password !== confirmPassword) {
+          setError(t("Konfirmasi kata sandi tidak cocok."));
+          setLoading(false);
+          return;
+        }
+        const res = await fetch("/api/auth/reset-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setError(data.error || t("Gagal memperbarui kata sandi."));
+          setLoading(false);
+          return;
+        }
+        await refreshSession();
+        router.replace("/");
+        return;
+      }
+
+      const endpoint = view === "login" ? "/api/auth/login" : "/api/auth/register";
       const payload =
-        tab === "login"
+        view === "login"
           ? { email, password }
           : { email, password, display_name: displayName };
       const res = await fetch(endpoint, {
@@ -64,6 +143,9 @@ export default function LoginPage() {
       setLoading(false);
     }
   };
+
+  const resetNeedsSession =
+    view === "reset" && !sessionLoading && !session?.authenticated;
 
   return (
     <div className="min-h-dvh bg-background text-foreground">
@@ -95,138 +177,238 @@ export default function LoginPage() {
             </p>
           </div>
 
-          <div className="segment" role="group" aria-label={t("Masuk")}>
-            <button
-              type="button"
-              aria-pressed={tab === "login"}
-              onClick={() => {
-                setTab("login");
-                setError(null);
-              }}
-              className="option"
-            >
-              {t("Masuk")}
-            </button>
-            <button
-              type="button"
-              aria-pressed={tab === "register"}
-              onClick={() => {
-                setTab("register");
-                setError(null);
-              }}
-              className="option"
-            >
-              {t("Daftar")}
-            </button>
-          </div>
+          {(view === "login" || view === "register") && (
+            <div className="segment" role="group" aria-label={t("Masuk")}>
+              <button
+                type="button"
+                aria-pressed={view === "login"}
+                onClick={() => switchView("login")}
+                className="option"
+              >
+                {t("Masuk")}
+              </button>
+              <button
+                type="button"
+                aria-pressed={view === "register"}
+                onClick={() => switchView("register")}
+                className="option"
+              >
+                {t("Daftar")}
+              </button>
+            </div>
+          )}
+
+          {view === "forgot" && (
+            <div className="space-y-1">
+              <h2 className="text-base font-medium">{t("Atur ulang kata sandi")}</h2>
+              <p className="text-xs text-secondary">
+                {t("Masukkan email akun Anda untuk menerima tautan pembuatan kata sandi baru.")}
+              </p>
+            </div>
+          )}
+
+          {view === "reset" && (
+            <div className="space-y-1">
+              <h2 className="text-base font-medium">{t("Buat kata sandi baru")}</h2>
+              <p className="text-xs text-secondary">
+                {t("Gunakan minimal 8 karakter untuk mengamankan akun Anda.")}
+              </p>
+            </div>
+          )}
 
           {effectiveError && <InlineFeedback kind="error">{effectiveError}</InlineFeedback>}
-          {notice && <InlineFeedback kind="success">{notice}</InlineFeedback>}
+          {effectiveNotice && <InlineFeedback kind="success">{effectiveNotice}</InlineFeedback>}
 
-          <form onSubmit={submit} className="space-y-4">
-            {tab === "register" && (
-              <label className="field" htmlFor="login-display-name">
-                <span>{t("Nama tampilan")}</span>
-                <div className="relative">
-                  <User
-                    size={18}
-                    aria-hidden="true"
-                    className="pointer-events-none absolute left-4 top-3.5 text-secondary"
-                  />
-                  <input
-                    id="login-display-name"
-                    type="text"
-                    required
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    className="control pl-11"
-                  />
+          {resetNeedsSession ? (
+            <div className="space-y-3">
+              <InlineFeedback kind="error">
+                {t("Sesi pemulihan tidak aktif atau sudah kedaluwarsa. Minta tautan baru untuk mengatur kata sandi.")}
+              </InlineFeedback>
+              <button
+                type="button"
+                onClick={() => switchView("forgot")}
+                className="cta w-full"
+              >
+                {t("Minta tautan baru")}
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={submit} className="space-y-4">
+              {view === "register" && (
+                <label className="field" htmlFor="login-display-name">
+                  <span>{t("Nama tampilan")}</span>
+                  <div className="relative">
+                    <User
+                      size={18}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-4 top-3.5 text-secondary"
+                    />
+                    <input
+                      id="login-display-name"
+                      type="text"
+                      required
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      className="control pl-11"
+                    />
+                  </div>
+                </label>
+              )}
+
+              {(view === "login" || view === "register" || view === "forgot") && (
+                <label className="field" htmlFor="login-email">
+                  <span>{t("Email")}</span>
+                  <div className="relative">
+                    <Mail
+                      size={18}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-4 top-3.5 text-secondary"
+                    />
+                    <input
+                      id="login-email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="nama@email.com"
+                      className="control pl-11"
+                    />
+                  </div>
+                </label>
+              )}
+
+              {(view === "login" || view === "register" || view === "reset") && (
+                <div className="field">
+                  <label htmlFor="login-password">
+                    {view === "reset" ? t("Kata sandi baru") : t("Kata sandi")}
+                  </label>
+                  <div className="relative">
+                    <Lock
+                      size={18}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-4 top-3.5 text-secondary"
+                    />
+                    <input
+                      id="login-password"
+                      type={showPassword ? "text" : "password"}
+                      required
+                      minLength={view === "login" ? 6 : 8}
+                      autoComplete={
+                        view === "login" ? "current-password" : "new-password"
+                      }
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={
+                        view === "login"
+                          ? "Minimal 6 karakter"
+                          : "Minimal 8 karakter"
+                      }
+                      className="control pl-11 pr-12"
+                    />
+                    <button
+                      type="button"
+                      aria-label={
+                        showPassword
+                          ? "Sembunyikan kata sandi"
+                          : "Tampilkan kata sandi"
+                      }
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="round absolute right-1 top-1 size-10"
+                    >
+                      {showPassword ? (
+                        <EyeOff size={18} aria-hidden="true" />
+                      ) : (
+                        <Eye size={18} aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
                 </div>
-              </label>
-            )}
+              )}
 
-            <label className="field" htmlFor="login-email">
-              <span>{t("Email")}</span>
-              <div className="relative">
-                <Mail
-                  size={18}
-                  aria-hidden="true"
-                  className="pointer-events-none absolute left-4 top-3.5 text-secondary"
-                />
-                <input
-                  id="login-email"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="nama@email.com"
-                  className="control pl-11"
-                />
-              </div>
-            </label>
+              {view === "reset" && (
+                <div className="field">
+                  <label htmlFor="login-confirm-password">
+                    {t("Konfirmasi kata sandi baru")}
+                  </label>
+                  <div className="relative">
+                    <Lock
+                      size={18}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-4 top-3.5 text-secondary"
+                    />
+                    <input
+                      id="login-confirm-password"
+                      type={showPassword ? "text" : "password"}
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Minimal 8 karakter"
+                      className="control pl-11"
+                    />
+                  </div>
+                </div>
+              )}
 
-            <div className="field">
-              <label htmlFor="login-password">{t("Kata sandi")}</label>
-              <div className="relative">
-                <Lock
-                  size={18}
-                  aria-hidden="true"
-                  className="pointer-events-none absolute left-4 top-3.5 text-secondary"
-                />
-                <input
-                  id="login-password"
-                  type={showPassword ? "text" : "password"}
-                  required
-                  minLength={6}
-                  autoComplete={tab === "login" ? "current-password" : "new-password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimal 6 karakter"
-                  className="control pl-11 pr-12"
-                />
+              <button type="submit" disabled={loading} className="cta w-full">
+                {loading
+                  ? t("Memeriksa…")
+                  : view === "login"
+                    ? "Masuk ke Ledger"
+                    : view === "register"
+                      ? "Buat Akun"
+                      : view === "forgot"
+                        ? t("Kirim Tautan Reset")
+                        : t("Simpan Kata Sandi Baru")}
+              </button>
+            </form>
+          )}
+
+          {view === "login" && (
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => switchView("forgot")}
+                className="quiet w-full text-sm"
+              >
+                {t("Lupa kata sandi?")}
+              </button>
+              {allowDemoLogin && (
                 <button
                   type="button"
-                  aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
-                  onClick={() => setShowPassword((v) => !v)}
-                  className="round absolute right-1 top-1 size-10"
+                  onClick={() => {
+                    setEmail("demo@moneytracker.local");
+                    setPassword("DemoPass123!");
+                  }}
+                  className="quiet w-full"
                 >
-                  {showPassword ? (
-                    <EyeOff size={18} aria-hidden="true" />
-                  ) : (
-                    <Eye size={18} aria-hidden="true" />
-                  )}
+                  Isi Akun Demo Lokal (Dev/Test)
                 </button>
-              </div>
+              )}
             </div>
+          )}
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="cta w-full"
-            >
-              {loading
-                ? t("Memeriksa…")
-                : tab === "login"
-                  ? "Masuk ke Ledger"
-                  : "Buat Akun"}
-            </button>
-          </form>
-
-          {allowDemoLogin && tab === "login" && (
+          {view === "forgot" && (
             <button
               type="button"
-              onClick={() => {
-                setEmail("demo@moneytracker.local");
-                setPassword("DemoPass123!");
-              }}
-              className="quiet w-full"
+              onClick={() => switchView("login")}
+              className="quiet w-full text-sm"
             >
-              Isi Akun Demo Lokal (Dev/Test)
+              {t("Kembali ke Masuk")}
             </button>
           )}
         </section>
       </main>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<div className="min-h-dvh bg-background" />}>
+      <LoginPageContent />
+    </Suspense>
   );
 }
