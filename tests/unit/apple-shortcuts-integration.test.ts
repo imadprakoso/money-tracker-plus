@@ -2,34 +2,39 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   copyTextToClipboard,
   DEFAULT_SHORTCUT_TOKEN_LABEL,
-  OFFICIAL_SHORTCUT_CAPABILITIES,
-  OFFICIAL_SHORTCUT_INSTALL_STEPS,
+  OFFICIAL_APPLE_SHORTCUT_NAME,
   OFFICIAL_APPLE_SHORTCUT_URL,
   OFFICIAL_APPLE_SHORTCUT_VERSION,
+  OFFICIAL_SHORTCUT_CAPABILITIES,
+  OFFICIAL_SHORTCUT_INSTALL_STEPS,
+  OFFICIAL_SHORTCUT_RELEASE_NOTES,
 } from "@/lib/shortcuts/official-shortcut";
 import { translate } from "@/components/i18n/translations";
 
-describe("official Apple Shortcuts integration constants & helpers", () => {
+describe("official Apple Shortcuts integration constants & helpers (v1.1)", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it("uses the exact approved public iCloud Shortcut URL with no credentials or query params", () => {
+  it("uses the exact approved public v1.1 iCloud Shortcut URL with no credentials or query params", () => {
     expect(OFFICIAL_APPLE_SHORTCUT_URL).toBe(
-      "https://www.icloud.com/shortcuts/a17ae10469c44a82b90c68514d33ab81"
+      "https://www.icloud.com/shortcuts/9f9fdadb11ac4004b11150240a971673"
     );
     const parsed = new URL(OFFICIAL_APPLE_SHORTCUT_URL);
     expect(parsed.protocol).toBe("https:");
     expect(parsed.hostname).toBe("www.icloud.com");
     expect(parsed.search).toBe("");
     expect(parsed.hash).toBe("");
-    expect(OFFICIAL_APPLE_SHORTCUT_VERSION).toBe("v1.0.0");
+    expect(OFFICIAL_APPLE_SHORTCUT_VERSION).toBe("v1.1");
+    expect(OFFICIAL_APPLE_SHORTCUT_NAME).toBe("Money Tracker+ Public v1.1");
     expect(DEFAULT_SHORTCUT_TOKEN_LABEL).toBe("iPhone Shortcut");
   });
 
-  it("defines all 5 supported capabilities and 7 onboarding installation steps with EN translations", () => {
-    expect(OFFICIAL_SHORTCUT_CAPABILITIES).toHaveLength(5);
-    expect(OFFICIAL_SHORTCUT_INSTALL_STEPS).toHaveLength(7);
+  it("defines all 11 v1.1 capabilities, 8 installation steps, and 7 release note items with EN translations", () => {
+    expect(OFFICIAL_SHORTCUT_CAPABILITIES).toHaveLength(11);
+    expect(OFFICIAL_SHORTCUT_INSTALL_STEPS).toHaveLength(8);
+    expect(OFFICIAL_SHORTCUT_RELEASE_NOTES.version).toBe("v1.1");
+    expect(OFFICIAL_SHORTCUT_RELEASE_NOTES.changes).toHaveLength(7);
 
     for (const cap of OFFICIAL_SHORTCUT_CAPABILITIES) {
       expect(translate(cap, "en")).not.toBe(cap);
@@ -37,16 +42,20 @@ describe("official Apple Shortcuts integration constants & helpers", () => {
     for (const step of OFFICIAL_SHORTCUT_INSTALL_STEPS) {
       expect(translate(step, "en")).not.toBe(step);
     }
+    for (const change of OFFICIAL_SHORTCUT_RELEASE_NOTES.changes) {
+      expect(translate(change, "en")).not.toBe(change);
+    }
+    expect(translate(OFFICIAL_SHORTCUT_RELEASE_NOTES.releaseDate, "en")).toBe(
+      "December 25, 2026"
+    );
+    expect(translate(OFFICIAL_SHORTCUT_RELEASE_NOTES.title, "en")).toBe(
+      "Dynamic Accounts, Categories & Transfers"
+    );
+    expect(translate("Catatan Rilis", "en")).toBe("Release Notes");
     expect(translate("Dapatkan Apple Shortcut", "en")).toBe("Get Apple Shortcut");
     expect(translate("Panduan Pemasangan", "en")).toBe("Installation guide");
     expect(translate("Detail Teknis / Pengembang", "en")).toBe(
       "Advanced / Developer Details"
-    );
-    expect(translate("Langkah 1 — Buat token personal", "en")).toBe(
-      "Step 1 — Generate personal token"
-    );
-    expect(translate("Langkah 2 — Pasang Apple Shortcut", "en")).toBe(
-      "Step 2 — Install Apple Shortcut"
     );
   });
 

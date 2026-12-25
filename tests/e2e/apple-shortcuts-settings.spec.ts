@@ -4,7 +4,7 @@ import { test, expect } from "@playwright/test";
 
 const EVIDENCE_DIR = process.env.SHORTCUT_EVIDENCE_DIR || "";
 const APPROVED_SHORTCUT_URL =
-  "https://www.icloud.com/shortcuts/a17ae10469c44a82b90c68514d33ab81";
+  "https://www.icloud.com/shortcuts/9f9fdadb11ac4004b11150240a971673";
 
 async function setTheme(page: import("@playwright/test").Page, theme: "light" | "dark") {
   await page.evaluate((t) => {
@@ -58,12 +58,16 @@ test.describe("Official Apple Shortcuts integration panel (/settings)", () => {
       .getByRole("region", { name: /Integrasi & AI|Integrations & AI/ })
       .getByTestId("apple-shortcuts-panel");
     await expect(panel).toBeVisible();
-    await expect(panel).toContainText("v1.0.0");
+    await expect(panel).toContainText("v1.1");
     await expect(panel).toContainText("Pemasukan & pengeluaran manual");
-    await expect(panel).toContainText("Transfer antar akun");
+    await expect(panel).toContainText("Transfer dinamis antar akun");
+    await expect(panel).toContainText("Sinkronisasi akun otomatis");
+    await expect(panel).toContainText("Sinkronisasi kategori otomatis");
     await expect(panel).toContainText("Pindai struk kamera");
     await expect(panel).toContainText("Unggah foto galeri");
     await expect(panel).toContainText("Integrasi Share Sheet");
+    await expect(panel).toContainText("Masuk ke Tinjau Draf");
+    await expect(panel).toContainText("diambil secara dinamis");
 
     // Zero automatic token generation on mount
     expect(tokenPostCount).toBe(0);
@@ -121,9 +125,20 @@ test.describe("Official Apple Shortcuts integration panel (/settings)", () => {
     await expect(guideBtn).toHaveAttribute("aria-expanded", "false");
     await guideBtn.click();
     await expect(guideBtn).toHaveAttribute("aria-expanded", "true");
-    await expect(panel.locator("#apple-shortcut-guide ol li")).toHaveCount(7);
+    await expect(panel.locator("#apple-shortcut-guide ol li")).toHaveCount(8);
+    await expect(panel.locator("#apple-shortcut-guide")).toContainText("Pengaturan → Integrasi & AI → Apple Shortcuts");
     await expect(panel.locator("#apple-shortcut-guide")).toContainText("tanpa awalan Bearer");
+    await expect(panel.locator("#apple-shortcut-guide")).toContainText("Tinjau Draf");
     await expect(panel.locator("#apple-shortcut-guide")).toContainText("perangkat Apple");
+
+    // Release Notes expand/collapse
+    const notesBtn = panel.getByRole("button", { name: /Catatan Rilis — v1\.1/ });
+    await expect(notesBtn).toHaveAttribute("aria-expanded", "false");
+    await notesBtn.click();
+    await expect(notesBtn).toHaveAttribute("aria-expanded", "true");
+    await expect(panel.locator("#apple-shortcut-release-notes")).toContainText("25 Desember 2026");
+    await expect(panel.locator("#apple-shortcut-release-notes")).toContainText("Akun, Kategori & Transfer Dinamis");
+    await expect(panel.locator("#apple-shortcut-release-notes ul li")).toHaveCount(7);
 
     // Screenshot 1: Desktop Light (ID, guide expanded, NO raw token visible!)
     await panel.scrollIntoViewIfNeeded();
@@ -142,6 +157,9 @@ test.describe("Official Apple Shortcuts integration panel (/settings)", () => {
     await devBtn.click();
     await expect(devBtn).toHaveAttribute("aria-expanded", "true");
     await expect(panel.locator("#apple-shortcut-dev-details")).toContainText(
+      "GET /api/shortcut/options"
+    );
+    await expect(panel.locator("#apple-shortcut-dev-details")).toContainText(
       "POST /api/shortcut/ingest"
     );
     await devBtn.click();
@@ -151,6 +169,13 @@ test.describe("Official Apple Shortcuts integration panel (/settings)", () => {
     await page.getByRole("button", { name: "English", exact: true }).click();
     await expect(panel.getByRole("link", { name: "Get Apple Shortcut" })).toBeVisible();
     await expect(panel.getByRole("button", { name: "Installation guide" })).toBeVisible();
+    await expect(panel.getByRole("button", { name: /Release Notes — v1\.1/ })).toBeVisible();
+    await expect(panel.locator("#apple-shortcut-release-notes")).toContainText(
+      "Dynamic Accounts, Categories & Transfers"
+    );
+    await expect(panel.locator("#apple-shortcut-release-notes")).toContainText(
+      "December 25, 2026"
+    );
     await expect(
       panel.getByRole("button", { name: "Advanced / Developer Details" })
     ).toBeVisible();
