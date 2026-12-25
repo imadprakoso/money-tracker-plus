@@ -478,20 +478,21 @@ describe("P0-C1 Slice 3 — Supabase scoped dashboard read model", () => {
     // Drafts complete and ordered DESC
     expect(model.drafts.map((d) => d.id)).toEqual(["draft-1", "draft-2"]);
 
-    // Recent posted capped at 12 and ordered DESC
+    // Recent posted capped at 12 active (skips reversal recent-00) and ordered DESC
     expect(model.recent_posted.length).toBe(12);
-    expect(model.recent_posted[0].id).toBe("recent-00");
-    expect(model.recent_posted[11].id).toBe("recent-11");
+    expect(model.recent_posted[0].id).toBe("recent-01");
+    expect(model.recent_posted[11].id).toBe("recent-12");
 
-    // Linked original row (outside period!) included in bounded transaction_context
+    // Reversal recent-00 and its linked original are excluded from active recent_posted context
     const ctxIds = new Set(model.transaction_context.map((t) => t.id));
-    expect(ctxIds.has("orig-old-linked")).toBe(true);
-    expect(ctxIds.has("recent-00")).toBe(true);
+    expect(ctxIds.has("orig-old-linked")).toBe(false);
+    expect(ctxIds.has("recent-00")).toBe(false);
+    expect(ctxIds.has("recent-01")).toBe(true);
     expect(ctxIds.has("draft-1")).toBe(true);
     expect(ctxIds.has("draft-2")).toBe(true);
     expect(ctxIds.has("hist-0000")).toBe(false);
-    // Bounded: 2 drafts + 12 recent + 1 linked original = 15 unique rows
-    expect(model.transaction_context.length).toBe(15);
+    // Bounded: 2 drafts + 12 active recent = 14 unique rows
+    expect(model.transaction_context.length).toBe(14);
 
     // Split refs exclude foreign owner
     expect(model.split_category_refs.length).toBe(2);
@@ -712,11 +713,11 @@ describe("P0-C1 Slice 5 — GET /api/dashboard response_version 2", () => {
     expect(rawText).not.toContain("HIST_RECEIPT_SECRET");
     expect(rawText).not.toContain("HIST_EXT_SECRET");
 
-    // Linked original row from 2025-08 IS present in bounded transaction_context
+    // Historical reversal recent-00 and its linked original are excluded from active recent_posted context
     expect(
       json.transaction_context.some((t: { id: string }) => t.id === "orig-old-linked")
-    ).toBe(true);
-    expect(json.transaction_context.length).toBe(15);
+    ).toBe(false);
+    expect(json.transaction_context.length).toBe(14);
     expect(json.recent_posted.length).toBe(12);
     expect(json.drafts.length).toBe(2);
     expect(json.transaction_months).toEqual([
@@ -808,7 +809,7 @@ describe("P0-C1 Slice 6 — Filtered Dashboard compatibility fallback", () => {
       });
       const legacyRecent = filterTransactions(allTxs, {
         ...tc.filters,
-        status: "posted",
+        view: "active",
       }).slice(0, 12);
 
       expect(res.status).toBe(200);

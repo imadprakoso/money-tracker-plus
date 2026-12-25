@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, CalendarDays, ChevronDown, Plus, RotateCcw } from "lucide-react";
 import type { MonthlyReportSummary } from "@/domain/ledger";
+import { isActivePostedTransaction } from "@/domain/transaction-visibility";
 import type { Account, Category, CurrencyCode, Transaction } from "@/domain/types";
 import { getCurrentJakartaMonthKey } from "@/domain/dates";
 import { useApp } from "@/components/Providers";
@@ -143,7 +144,7 @@ export default function DashboardPage() {
 
     const bookDrafts = data.drafts.filter((d) => d.currency === bookCurrency);
     const bookRecent = data.recent_posted.filter(
-      (tx) => tx.currency === bookCurrency && !tx.reverses_transaction_id
+      (tx) => tx.currency === bookCurrency && isActivePostedTransaction(tx)
     );
 
     return {

@@ -247,6 +247,7 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
       },
     });
     expect(legacyRes.status()).toBe(201);
+    const { transaction: legacyDraft } = await legacyRes.json();
 
     const postedLegacyRes = await page.request.post("/api/transactions", {
       data: {
@@ -281,15 +282,17 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
 
     await page.goto("/transactions");
 
-    const receiptRow = page
+    // Draft receipt is excluded from the default Transaksi tab; posted legacy receipt stays visible without Struk:
+    await expect(page.getByText("KA Coffeeshop & Roastery")).toHaveCount(0);
+
+    const postedRow = page
       .getByRole("button")
-      .filter({ hasText: "KA Coffeeshop & Roastery" })
+      .filter({ hasText: "Kopi Posted Legacy" })
       .first();
-    await expect(receiptRow).toBeVisible();
-    await expect(receiptRow).not.toContainText("Struk:");
-    await expect(receiptRow).toContainText("Upload Struk");
-    await expect(receiptRow).toContainText(/Draft|Draf/i);
-    await expect(receiptRow).toContainText("45.000");
+    await expect(postedRow).toBeVisible();
+    await expect(postedRow).not.toContainText("Struk:");
+    await expect(postedRow).toContainText("Upload Struk");
+    await expect(postedRow).toContainText("35.000");
 
     const manualRow = page
       .getByRole("button")
@@ -298,8 +301,8 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
     await expect(manualRow).toBeVisible();
     await expect(manualRow).toContainText("25.000");
 
-    // Open legacy receipt detail modal — verify clean title, metadata, and no mutation on open
-    await receiptRow.click();
+    // Open legacy draft receipt detail modal via ?inspect= deep link — verify clean title, metadata, and no mutation on open
+    await page.goto(`/transactions?inspect=${legacyDraft.id}`);
     const modal = page.locator("dialog[open]");
     await expect(modal).toBeVisible();
     await expect(modal).toContainText("KA Coffeeshop & Roastery");

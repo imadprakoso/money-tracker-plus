@@ -52,8 +52,8 @@ test.describe("P0-C2 Slice 4 — /transactions server-side cursor pagination", (
     expect(voidRes.status()).toBe(201);
     const { reversal: offpageReversal } = await voidRes.json();
 
-    // Seed 44 more IDR posted transactions across 2026-11 and 2026-12 (total IDR >= 46 -> 3 pages)
-    for (let i = 1; i <= 44; i += 1) {
+    // Seed 46 more active IDR posted transactions across 2026-11 and 2026-12 (total active IDR >= 46 -> 3 pages)
+    for (let i = 1; i <= 46; i += 1) {
       const isDec = i <= 24;
       const day = String(isDec ? i : i - 24).padStart(2, "0");
       const month = isDec ? "12" : "11";
@@ -157,10 +157,11 @@ test.describe("P0-C2 Slice 4 — /transactions server-side cursor pagination", (
     page2Titles.push(...(await rowsP1.allTextContents()));
     expect(page2Titles.length).toBe(20);
 
-    // Page 3 (wait until page 3's oldest row renders so we don't snapshot stale page 2 DOM while loading)
+    // Page 3 (wait until page 3's oldest active row renders; voided offpageOrig stays hidden from default tab)
     await page.getByRole("button", { name: "Halaman berikutnya" }).click();
     await expect(page.getByText("Hal. 3/")).toBeVisible();
-    await expect(page.getByText("P0C2_OFFPAGE_ORIG", { exact: true })).toBeVisible();
+    await expect(page.getByText("P0C2_ROW_25", { exact: true })).toBeVisible();
+    await expect(page.getByText("P0C2_OFFPAGE_ORIG", { exact: true })).toHaveCount(0);
     await expect(rowsP1).toHaveCount(Math.min(20, totalExpected - 40));
     page3Titles.push(...(await rowsP1.allTextContents()));
     expect(page1Titles.length + page2Titles.length + page3Titles.length).toBe(
@@ -171,7 +172,7 @@ test.describe("P0-C2 Slice 4 — /transactions server-side cursor pagination", (
     seenIds.clear();
     await page.getByRole("button", { name: "Halaman sebelumnya" }).click();
     await expect(page.getByText("Hal. 2/")).toBeVisible();
-    await expect(page.getByText("P0C2_OFFPAGE_ORIG", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("P0C2_ROW_25", { exact: true })).toHaveCount(0);
     await expect(rowsP1.first()).toHaveText(page2Titles[0]);
 
     // Filter resets to page 1

@@ -16,6 +16,11 @@ import {
 } from "./dates";
 import { ConflictError, ValidationError } from "./errors";
 import { assertIntegerMinor } from "./money";
+import {
+  isActivePostedTransaction,
+  isAuditTrailTransaction,
+  type TransactionVisibilityView,
+} from "./transaction-visibility";
 
 export interface BalanceLedgerRow {
   id: string;
@@ -292,6 +297,7 @@ export interface TransactionFilters {
   categoryId?: string;
   type?: Transaction["type"];
   status?: Transaction["status"] | "voided";
+  view?: TransactionVisibilityView;
   tag?: string;
   search?: string;
 }
@@ -304,6 +310,8 @@ export function filterTransactions(
   return transactions
     .filter((tx) => {
       if (tx.deleted_at) return false;
+      if (filters.view === "active" && !isActivePostedTransaction(tx)) return false;
+      if (filters.view === "audit" && !isAuditTrailTransaction(tx)) return false;
       if (filters.startDate && tx.local_date < filters.startDate) return false;
       if (filters.endDate && tx.local_date > filters.endDate) return false;
       if (

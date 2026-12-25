@@ -945,6 +945,7 @@ export class LocalLedgerRepository implements LedgerRepository {
       categoryId: query.categoryId,
       type: query.type,
       status: query.status,
+      view: query.view,
       tag: query.tag,
       search: query.search,
     })
@@ -979,15 +980,10 @@ export class LocalLedgerRepository implements LedgerRepository {
   ): Promise<DashboardReadModel> {
     const store = this.readStore();
     const recentLimit = Math.max(0, Math.min(input.recentLimit ?? 12, 12));
-    const compareDesc = (a: Transaction, b: Transaction) => {
-      if (a.local_date !== b.local_date) return b.local_date.localeCompare(a.local_date);
-      if (a.occurred_at !== b.occurred_at) return b.occurred_at.localeCompare(a.occurred_at);
-      return a.id.localeCompare(b.id);
-    };
 
     const ownerTxs = store.transactions
       .filter((t) => t.owner_id === ownerId && !t.deleted_at)
-      .sort(compareDesc);
+      .sort(compareTransactionsDesc);
 
     const balanceLedgerRows = ownerTxs.map((t) => ({
       id: t.id,
@@ -1021,7 +1017,7 @@ export class LocalLedgerRepository implements LedgerRepository {
     );
     const drafts = ownerTxs.filter((t) => t.status === "draft");
     const recentPosted = ownerTxs
-      .filter((t) => t.status === "posted")
+      .filter((t) => t.status === "posted" && !t.voided_at && !t.reverses_transaction_id)
       .slice(0, recentLimit);
 
     const byId = new Map(ownerTxs.map((t) => [t.id, t]));

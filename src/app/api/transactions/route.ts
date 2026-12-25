@@ -93,6 +93,13 @@ export async function GET(req: NextRequest) {
   }
 
   const repo = await getRepository();
+  const viewRaw = sp.has("view") ? sp.get("view") ?? "" : undefined;
+  if (viewRaw !== undefined && viewRaw !== "active" && viewRaw !== "audit") {
+    return noStoreJson(
+      { error: "Parameter view tidak valid. Gunakan active atau audit." },
+      { status: 400 }
+    );
+  }
   const all = await repo.listTransactions(auth.user.id);
 
   const filtered = filterTransactions(all, {
@@ -102,6 +109,7 @@ export async function GET(req: NextRequest) {
     categoryId: sp.get("categoryId") || undefined,
     type: (sp.get("type") as "income" | "expense" | "transfer" | "adjustment") || undefined,
     status: (sp.get("status") as "draft" | "posted" | "voided") || undefined,
+    view: viewRaw,
     tag: sp.get("tag") || undefined,
     search: sp.get("search") || undefined,
   });

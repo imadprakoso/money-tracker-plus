@@ -188,7 +188,9 @@ test.describe("P0-C1 Slice 8 — Home and Accounts response_version 2 consumers"
     // (Local ensureDefaultUserData seeds demo IDR accounts too, so check BCA C1 specifically + v2 contract)
     await expect(page.getByText("BCA C1")).toBeVisible();
     await expect(page.getByText("Draft C1")).toBeVisible();
-    await expect(page.getByText("Salah Catat C1")).toBeVisible();
+    await expect(page.getByText("Bonus C1")).toBeVisible();
+    // Voided and reversal rows are excluded from Summary Latest Transactions
+    await expect(page.getByText("Salah Catat C1")).toHaveCount(0);
     await expect(page.getByText("Tabungan C1")).toBeVisible();
 
     expect(txGets).toBe(0);
@@ -200,8 +202,8 @@ test.describe("P0-C1 Slice 8 — Home and Accounts response_version 2 consumers"
     const monthSelect = page.locator("#month-select");
     await expect(monthSelect).toContainText(/Mei 2025|May 2025|2025-05/i);
 
-    // Original <-> Reversal navigation via bounded transaction_context
-    await page.getByRole("button").filter({ hasText: "Salah Catat C1" }).first().click();
+    // Original <-> Reversal navigation via /transactions?inspect= deep link
+    await page.goto(`/transactions?inspect=${voidOrig.id}`);
     const modal = page.locator("dialog[open]");
     await expect(modal).toBeVisible();
     await modal.getByRole("button", { name: new RegExp(`Lihat Transaksi Pembalik.*#${reversal.id.slice(0, 8)}`) }).click();

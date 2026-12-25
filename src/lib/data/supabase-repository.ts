@@ -806,9 +806,11 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       .eq("owner_id", ownerId)
       .eq("status", "posted")
       .is("deleted_at", null)
+      .is("voided_at", null)
+      .is("reverses_transaction_id", null)
       .order("local_date", { ascending: false })
       .order("occurred_at", { ascending: false })
-      .order("id", { ascending: true })
+      .order("id", { ascending: false })
       .limit(safeLimit);
 
     if (error) throw new Error(error.message);
@@ -941,6 +943,7 @@ export class SupabaseLedgerRepository implements LedgerRepository {
         categoryId: query.categoryId,
         type: query.type,
         status: query.status,
+        view: query.view,
         tag: query.tag,
         search: query.search,
       })
@@ -973,6 +976,7 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       buildTransactionPageOrFilter({
         cursor: includeCursor ? query.cursor : null,
         accountId: query.accountId,
+        view: query.view,
       });
 
     let countQuery = this.client
@@ -985,6 +989,17 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       .select("*, splits:transaction_splits(*)")
       .eq("owner_id", ownerId)
       .is("deleted_at", null);
+
+    if (query.view === "active") {
+      countQuery = countQuery
+        .eq("status", "posted")
+        .is("voided_at", null)
+        .is("reverses_transaction_id", null);
+      dataQuery = dataQuery
+        .eq("status", "posted")
+        .is("voided_at", null)
+        .is("reverses_transaction_id", null);
+    }
 
     if (query.currency) {
       countQuery = countQuery.eq("currency", query.currency);

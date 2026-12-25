@@ -20,7 +20,12 @@ import { Tile } from "@/components/ui/Tile";
 import { PrivateMoney, VisibilityButton } from "@/components/ui/VisibilityButton";
 import { resolveCategoryVisual } from "@/components/categories/category-icons";
 import { formatDateShort, formatInputSourceLabel } from "@/components/ui/formatters";
+import {
+  groupAuditTransactions,
+  type TransactionVisibilityView,
+} from "@/domain/transaction-visibility";
 import { TransactionDetailModal } from "@/components/transactions/TransactionDetailModal";
+import { AuditHistoryList } from "@/components/transactions/AuditHistoryList";
 import { getTransactionDisplayTitle } from "@/components/transactions/transaction-display";
 
 const PAGE_SIZE = 20;
@@ -45,6 +50,9 @@ export default function TransactionsPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const [activeTab, setActiveTab] = useState<TransactionVisibilityView>(() =>
+    searchParams.get("tab") === "audit" ? "audit" : "active"
+  );
   const [accountFilter, setAccountFilter] = useState(
     searchParams.get("accountId") || searchParams.get("account") || ""
   );
@@ -91,10 +99,13 @@ export default function TransactionsPage() {
   const urlInspect = searchParams.get("inspect");
   const urlAccountId = searchParams.get("accountId") || searchParams.get("account") || "";
   const urlCategoryId = searchParams.get("categoryId") || "";
+  const urlTab: TransactionVisibilityView =
+    searchParams.get("tab") === "audit" ? "audit" : "active";
   const prevUrlSyncRef = useRef({
     inspect: urlInspect,
     accountId: urlAccountId,
     categoryId: urlCategoryId,
+    tab: urlTab,
   });
   useEffect(() => {
     const prev = prevUrlSyncRef.current;
@@ -109,12 +120,17 @@ export default function TransactionsPage() {
       setCategoryFilter(urlCategoryId);
       setPageState({ currency, stack: [null] });
     }
+    if (prev.tab !== urlTab) {
+      setActiveTab(urlTab);
+      setPageState({ currency, stack: [null] });
+    }
     prevUrlSyncRef.current = {
       inspect: urlInspect,
       accountId: urlAccountId,
       categoryId: urlCategoryId,
+      tab: urlTab,
     };
-  }, [currency, urlAccountId, urlCategoryId, urlInspect]);
+  }, [currency, urlAccountId, urlCategoryId, urlInspect, urlTab]);
 
   const currentPage = cursorStack.length;
   const activeCursor = cursorStack[cursorStack.length - 1] ?? null;
@@ -181,6 +197,7 @@ export default function TransactionsPage() {
         p.set("pagination", "cursor");
         p.set("limit", String(PAGE_SIZE));
         p.set("currency", currency);
+        p.set("view", activeTab);
         if (cursorToken) p.set("cursor", cursorToken);
 
         const res = await fetch(`/api/transactions?${p.toString()}`, {
@@ -223,7 +240,7 @@ export default function TransactionsPage() {
         }
       }
     },
-    [badDateRange, buildFilterQuery, currency]
+    [activeTab, badDateRange, buildFilterQuery, currency]
   );
 
   useEffect(() => {
@@ -345,11 +362,31 @@ export default function TransactionsPage() {
     [categories]
   );
 
+  const auditGroups = useMemo(
+    () => (activeTab === "audit" ? groupAuditTransactions(transactions) : []),
+    [activeTab, transactions]
+  );
+
   const exportUrl = useMemo(() => {
     const p = new URLSearchParams(buildFilterQuery());
     p.set("currency", currency);
+    p.set("view", activeTab);
     return `/api/export/csv?${p.toString()}`;
-  }, [buildFilterQuery, currency]);
+  }, [activeTab, buildFilterQuery, currency]);
+
+  const switchTab = (nextTab: TransactionVisibilityView) => {
+    if (nextTab === activeTab) return;
+    setActiveTab(nextTab);
+    setPageState({ currency, stack: [null] });
+    setMsg(null);
+    setErr(null);
+    if (typeof window !== "undefined") {
+      const nextUrl = new URL(window.location.href);
+      if (nextTab === "audit") nextUrl.searchParams.set("tab", "audit");
+      else nextUrl.searchParams.delete("tab");
+      window.history.replaceState(null, "", nextUrl.toString());
+    }
+  };
 
   const resetFilters = () => {
     setAccountFilter("");
@@ -381,6 +418,35 @@ export default function TransactionsPage() {
         aria-label={t("Riwayat Transaksi")}
         className="panel min-w-0 p-5 sm:p-7"
       >
+        <div
+          role="tablist"
+          aria-label={t("Tampilan riwayat")}
+          className="segment mb-5 w-full sm:w-fit sm:min-w-[420px]"
+        >
+          <button
+            type="button"
+            role="tab"
+            id="tab-history-active"
+            aria-selected={activeTab === "active"}
+            aria-controls="panel-history-list"
+            onClick={() => switchTab("active")}
+            className="option min-h-11 px-4 py-2 text-center leading-tight whitespace-normal sm:whitespace-nowrap"
+          >
+            {t("Transaksi")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-history-audit"
+            aria-selected={activeTab === "audit"}
+            aria-controls="panel-history-list"
+            onClick={() => switchTab("audit")}
+            className="option min-h-11 px-4 py-2 text-center leading-tight whitespace-normal sm:whitespace-nowrap"
+          >
+            {t("Dibatalkan & Pembalik")}
+          </button>
+        </div>
+
         <div className="filter-grid grid grid-cols-2 gap-3 xl:grid-cols-4">
           <label className="field">
             <span>{t("Dari tanggal")}</span>
@@ -458,7 +524,11 @@ export default function TransactionsPage() {
             <p data-testid="transaction-count">
               {badDateRange
                 ? "Periksa rentang tanggal"
-                : `${totalCount} ${t("transaksi")}`}
+                : activeTab === "audit"
+                  ? totalPages > 1
+                    ? `${auditGroups.length} ${t("grup koreksi")} (${t("halaman ini")}) · ${totalCount} ${t("catatan")}`
+                    : `${auditGroups.length} ${t("grup koreksi")} · ${totalCount} ${t("catatan")}`
+                  : `${totalCount} ${t("transaksi")}`}
             </p>
             {activeFilterCount > 0 && (
               <span
@@ -502,6 +572,11 @@ export default function TransactionsPage() {
           </p>
         )}
 
+        <div
+          id="panel-history-list"
+          role="tabpanel"
+          aria-labelledby={activeTab === "audit" ? "tab-history-audit" : "tab-history-active"}
+        >
         {loading ? (
           <div className="space-y-4 py-5" aria-busy="true" aria-label={t("Memuat riwayat")}>
             {[0, 1, 2, 3, 4].map((i) => (
@@ -518,17 +593,36 @@ export default function TransactionsPage() {
         ) : transactions.length === 0 ? (
           <div className="py-10 text-center">
             <p className="mb-4 text-sm text-secondary">
-              {t("Tidak ada transaksi yang sesuai.")}
+              {activeTab === "audit"
+                ? t("Tidak ada transaksi dibatalkan atau pembalik yang sesuai.")
+                : t("Tidak ada transaksi yang sesuai.")}
             </p>
             <div className="flex flex-wrap justify-center gap-2">
               <button type="button" className="quiet" onClick={resetFilters}>
                 {t("Reset filter")}
               </button>
-              <Link href="/add" className="cta text-sm">
-                {t("Catat Transaksi")}
-              </Link>
+              {activeTab === "active" && (
+                <Link href="/add" className="cta text-sm">
+                  {t("Catat Transaksi")}
+                </Link>
+              )}
             </div>
           </div>
+        ) : activeTab === "audit" ? (
+          <AuditHistoryList
+            groups={auditGroups}
+            accMap={accMap}
+            catMap={catMap}
+            onSelectTransaction={(id) => {
+              setMsg(null);
+              setErr(null);
+              failedDetailIdsRef.current.delete(id);
+              setSelectedId(id);
+              if (!transactions.some((tx) => tx.id === id) && !detailCache[id]) {
+                void fetchTransactionById(id, true);
+              }
+            }}
+          />
         ) : (
           <ul className="divide-y">
             {transactions.map((tx, idx) => {
@@ -646,6 +740,7 @@ export default function TransactionsPage() {
             })}
           </ul>
         )}
+        </div>
 
         {totalCount > 0 && (totalPages > 1 || currentPage > 1) && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-sm text-secondary">
