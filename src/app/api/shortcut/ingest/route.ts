@@ -4,7 +4,7 @@ import { getAiProviderForUser } from "@/lib/ai";
 import { isAllowedProvider, isReceiptMimeSupported } from "@/lib/ai/registry";
 import { AiCapabilityUnsupportedError } from "@/lib/ai/types";
 import { AiUnavailableError, ConfigurationError } from "@/lib/config";
-import { hashToken, validateReceiptFile } from "@/lib/security";
+import { hashToken, MAX_RECEIPT_SIZE_BYTES, validateReceiptFile } from "@/lib/security";
 import { parseIdrAmount } from "@/domain/money";
 import {
   DEFAULT_TIMEZONE,
@@ -15,6 +15,88 @@ import {
 } from "@/domain/dates";
 import { detectPossibleDuplicate } from "@/domain/ledger";
 import type { InputSource, ReceiptExtractionPayload, TransactionType } from "@/domain/types";
+
+const MAX_MULTIPART_BODY_BYTES = MAX_RECEIPT_SIZE_BYTES + 256 * 1024;
+const MULTIPART_BOUNDARY_RE = /^[A-Za-z0-9'()+_,\-./:=?]{1,70}$/;
+
+function sniffMimeFromMagicBytes(b: Uint8Array): string | null {
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (b.length >= 4 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) {
+    return "image/png";
+  }
+  if (
+    b.length >= 12 &&
+    b[0] === 0x52 &&
+    b[1] === 0x49 &&
+    b[2] === 0x46 &&
+    b[3] === 0x46 &&
+    b[8] === 0x57 &&
+    b[9] === 0x45 &&
+    b[10] === 0x42 &&
+    b[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  if (b.length >= 4 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46) {
+    return "application/pdf";
+  }
+  return null;
+}
+
+/**
+ * Normalize camera/gallery MIME aliases (image/jpg -> image/jpeg) and only infer
+ * from magic bytes when the client omits MIME or sends application/octet-stream.
+ * Explicitly claimed mismatched types (e.g. image/png containing JPEG bytes) remain
+ * untouched so validateReceiptFile() continues rejecting spoofing.
+ */
+function resolveUploadedMimeType(claimedMime: string, bytes: Uint8Array): string {
+  const normalized = claimedMime.split(";")[0].trim().toLowerCase();
+  if (normalized === "image/jpg") return "image/jpeg";
+  if (!normalized || normalized === "application/octet-stream") {
+    return sniffMimeFromMagicBytes(bytes) ?? (normalized || "application/octet-stream");
+  }
+  return normalized;
+}
+
+/**
+ * Detect and parse raw multipart/form-data bytes even if the client accidentally
+ * sent a conflicting or missing Content-Type header (common in iOS Shortcuts).
+ */
+async function tryParseMultipartFallback(
+  rawBytes: Uint8Array
+): Promise<{ status: "not_multipart" } | { status: "too_large" } | { status: "invalid" } | { status: "ok"; form: FormData }> {
+  if (rawBytes.byteLength === 0) return { status: "not_multipart" };
+  const headText = new TextDecoder("latin1").decode(rawBytes.subarray(0, Math.min(rawBytes.byteLength, 512)));
+  if (!headText.startsWith("--")) return { status: "not_multipart" };
+  const lineEnd = headText.indexOf("\n");
+  if (lineEnd === -1) return { status: "not_multipart" };
+  const boundary = headText.slice(2, lineEnd).replace(/\r$/, "");
+  if (!MULTIPART_BOUNDARY_RE.test(boundary)) return { status: "not_multipart" };
+  if (!/content-disposition:\s*form-data/i.test(headText)) return { status: "not_multipart" };
+  if (rawBytes.byteLength > MAX_MULTIPART_BODY_BYTES) return { status: "too_large" };
+  try {
+    const form = await new Response(Buffer.from(rawBytes), {
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+    }).formData();
+    return { status: "ok", form };
+  } catch {
+    return { status: "invalid" };
+  }
+}
+
+function normalizeShortcutMode(raw: string, fallback: InputSource): InputSource {
+  if (
+    raw === "shortcut_text" ||
+    raw === "shortcut_voice" ||
+    raw === "shortcut_form" ||
+    raw === "shortcut_image"
+  ) {
+    return raw;
+  }
+  return fallback;
+}
 
 /**
  * Apple Shortcut secure ingestion endpoint.
@@ -65,7 +147,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const contentType = req.headers.get("content-type") || "";
+  const contentTypeLower = (req.headers.get("content-type") || "").toLowerCase();
   let idempotencyKey = req.headers.get("idempotency-key")?.trim() || null;
   let mode: InputSource = "shortcut_text";
   let text = "";
@@ -78,7 +160,95 @@ export async function POST(req: NextRequest) {
   let occurredAtHint: string | null = null;
   let fileObj: File | null = null;
 
-  if (contentType.includes("multipart/form-data")) {
+  interface ParsedTextFields {
+    mode: InputSource;
+    text: string;
+    idempotencyKey: string | null;
+    accountHint: string;
+    destAccountHint: string;
+    categoryHint: string;
+    localDateHint: string | null;
+    occurredAtHint: string | null;
+    explicitType: TransactionType | null;
+    amountHint: number | null;
+  }
+
+  const parseTextFormFields = (
+    getField: (key: string) => string | null,
+    defaultMode: InputSource
+  ): { error: NextResponse } | { data: ParsedTextFields } => {
+    const rawMode = getField("mode") ?? "";
+    const rawIdem = getField("idempotency_key")?.trim() || null;
+    const rawDate = getField("local_date")?.trim() ?? "";
+    const rawOccurredAt = getField("occurred_at")?.trim() ?? "";
+    const rawType = getField("type")?.trim() ?? "";
+    const rawAmtMinor = getField("amount_minor")?.trim() ?? "";
+    const rawAmt = getField("amount")?.trim() ?? "";
+    let parsedAmt: number | null = null;
+    if (rawAmtMinor) {
+      const parsedMinor = Number(rawAmtMinor);
+      if (!/^\d+$/.test(rawAmtMinor) || !Number.isSafeInteger(parsedMinor) || parsedMinor <= 0) {
+        return {
+          error: NextResponse.json(
+            { code: "missing_information", message: "amount_minor must be positive integer" },
+            { status: 400 }
+          ),
+        };
+      }
+      parsedAmt = parsedMinor;
+    } else if (rawAmt) {
+      parsedAmt = parseIdrAmount(rawAmt);
+    }
+    return {
+      data: {
+        text: getField("text") ?? "",
+        mode: normalizeShortcutMode(rawMode, defaultMode),
+        idempotencyKey: rawIdem,
+        accountHint: getField("account") ?? "",
+        destAccountHint: getField("destination_account") ?? "",
+        categoryHint: getField("category") ?? "",
+        localDateHint: /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : null,
+        occurredAtHint: rawOccurredAt || null,
+        explicitType:
+          rawType === "income" ||
+          rawType === "expense" ||
+          rawType === "transfer" ||
+          rawType === "adjustment"
+            ? rawType
+            : null,
+        amountHint: parsedAmt,
+      },
+    };
+  };
+
+  const assignParsedFields = (parsed: ParsedTextFields) => {
+    text = parsed.text;
+    mode = parsed.mode;
+    idempotencyKey = idempotencyKey || parsed.idempotencyKey;
+    accountHint = parsed.accountHint;
+    destAccountHint = parsed.destAccountHint;
+    categoryHint = parsed.categoryHint;
+    localDateHint = parsed.localDateHint;
+    occurredAtHint = parsed.occurredAtHint;
+    explicitType = parsed.explicitType;
+    amountHint = parsed.amountHint;
+  };
+
+  const parseFormData = (
+    form: FormData
+  ): { error: NextResponse } | { data: ParsedTextFields; file: File | null } => {
+    const maybeFile = form.get("file");
+    const file = maybeFile instanceof File && maybeFile.size > 0 ? maybeFile : null;
+    const getStr = (k: string): string | null => {
+      const v = form.get(k);
+      return typeof v === "string" ? v : null;
+    };
+    const res = parseTextFormFields(getStr, "shortcut_image");
+    if ("error" in res) return res;
+    return { data: res.data, file };
+  };
+
+  if (contentTypeLower.includes("multipart/form-data")) {
     const form = await req.formData().catch(() => null);
     if (!form) {
       return NextResponse.json(
@@ -86,86 +256,116 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    text = String(form.get("text") || "");
-    const rawMode = String(form.get("mode") || "shortcut_image");
-    mode =
-      rawMode === "shortcut_text" ||
-      rawMode === "shortcut_voice" ||
-      rawMode === "shortcut_form" ||
-      rawMode === "shortcut_image"
-        ? rawMode
-        : "shortcut_image";
-    idempotencyKey =
-      idempotencyKey || (form.get("idempotency_key") ? String(form.get("idempotency_key")) : null);
-    accountHint = String(form.get("account") || "");
-    destAccountHint = String(form.get("destination_account") || "");
-    categoryHint = String(form.get("category") || "");
-    const rawFormDate = form.get("local_date");
-    if (typeof rawFormDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawFormDate.trim())) {
-      localDateHint = rawFormDate.trim();
-    }
-    const rawFormOccurredAt = form.get("occurred_at");
-    if (typeof rawFormOccurredAt === "string" && rawFormOccurredAt.trim()) {
-      occurredAtHint = rawFormOccurredAt.trim();
-    }
-    const maybeFile = form.get("file");
-    if (maybeFile instanceof File) {
-      fileObj = maybeFile;
-    }
-  } else {
-    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-    if (!body || typeof body !== "object") {
+    const parsedForm = parseFormData(form);
+    if ("error" in parsedForm) return parsedForm.error;
+    fileObj = parsedForm.file;
+    assignParsedFields(parsedForm.data);
+  } else if (contentTypeLower.includes("application/x-www-form-urlencoded")) {
+    const rawText = await req.text().catch(() => "");
+    const params = new URLSearchParams(rawText);
+    const parsedParams = parseTextFormFields((k) => params.get(k), "shortcut_form");
+    if ("error" in parsedParams) return parsedParams.error;
+    assignParsedFields(parsedParams.data);
+    if (parsedParams.data.mode === "shortcut_image") {
       return NextResponse.json(
-        { code: "missing_information", message: "Invalid JSON payload." },
+        {
+          code: "missing_information",
+          message:
+            "Receipt image upload requires multipart/form-data with a binary 'file' field (in Apple Shortcuts, set the 'file' Form field type to File, not Text, and omit manual Content-Type header).",
+        },
         { status: 400 }
       );
     }
-    text = typeof body.text === "string" ? body.text : "";
-    const rawMode = typeof body.mode === "string" ? body.mode : "shortcut_text";
-    mode =
-      rawMode === "shortcut_voice" ||
-      rawMode === "shortcut_form" ||
-      rawMode === "shortcut_image"
-        ? rawMode
-        : "shortcut_text";
-    idempotencyKey =
-      idempotencyKey ||
-      (typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : null);
-    accountHint = typeof body.account === "string" ? body.account : "";
-    destAccountHint = typeof body.destination_account === "string" ? body.destination_account : "";
-    categoryHint = typeof body.category === "string" ? body.category : "";
-    localDateHint =
-      typeof body.local_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.local_date)
-        ? body.local_date
-        : null;
-    occurredAtHint =
-      typeof body.occurred_at === "string" && body.occurred_at.trim()
-        ? body.occurred_at.trim()
-        : null;
-    if (
-      body.type === "income" ||
-      body.type === "expense" ||
-      body.type === "transfer" ||
-      body.type === "adjustment"
-    ) {
-      explicitType = body.type;
+  } else {
+    const rawBytes = new Uint8Array(await req.arrayBuffer().catch(() => new ArrayBuffer(0)));
+    const mpFallback = await tryParseMultipartFallback(rawBytes);
+    if (mpFallback.status === "too_large") {
+      return NextResponse.json(
+        { code: "file_too_large", message: "Ukuran file maksimal 5 MB." },
+        { status: 413 }
+      );
     }
-    if (typeof body.amount_minor === "number") {
-      if (!Number.isSafeInteger(body.amount_minor) || body.amount_minor <= 0) {
+    if (mpFallback.status === "invalid") {
+      return NextResponse.json(
+        { code: "missing_information", message: "Invalid multipart form." },
+        { status: 400 }
+      );
+    }
+    if (mpFallback.status === "ok") {
+      const parsedForm = parseFormData(mpFallback.form);
+      if ("error" in parsedForm) return parsedForm.error;
+      fileObj = parsedForm.file;
+      assignParsedFields(parsedForm.data);
+    } else {
+      let body: Record<string, unknown> | null = null;
+      try {
+        const textBody = new TextDecoder("utf-8").decode(rawBytes);
+        const parsed = JSON.parse(textBody) as unknown;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          body = parsed as Record<string, unknown>;
+        }
+      } catch {
+        body = null;
+      }
+      if (!body) {
         return NextResponse.json(
-          { code: "missing_information", message: "amount_minor must be positive integer" },
+          { code: "missing_information", message: "Invalid JSON payload." },
           { status: 400 }
         );
       }
-      amountHint = body.amount_minor;
-    } else if (typeof body.amount === "string" || typeof body.amount === "number") {
-      amountHint = parseIdrAmount(body.amount);
+      text = typeof body.text === "string" ? body.text : "";
+      const rawMode = typeof body.mode === "string" ? body.mode : "shortcut_text";
+      mode = normalizeShortcutMode(rawMode, "shortcut_text");
+      idempotencyKey =
+        idempotencyKey ||
+        (typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : null);
+      accountHint = typeof body.account === "string" ? body.account : "";
+      destAccountHint =
+        typeof body.destination_account === "string" ? body.destination_account : "";
+      categoryHint = typeof body.category === "string" ? body.category : "";
+      localDateHint =
+        typeof body.local_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.local_date)
+          ? body.local_date
+          : null;
+      occurredAtHint =
+        typeof body.occurred_at === "string" && body.occurred_at.trim()
+          ? body.occurred_at.trim()
+          : null;
+      if (
+        body.type === "income" ||
+        body.type === "expense" ||
+        body.type === "transfer" ||
+        body.type === "adjustment"
+      ) {
+        explicitType = body.type;
+      }
+      if (typeof body.amount_minor === "number") {
+        if (!Number.isSafeInteger(body.amount_minor) || body.amount_minor <= 0) {
+          return NextResponse.json(
+            { code: "missing_information", message: "amount_minor must be positive integer" },
+            { status: 400 }
+          );
+        }
+        amountHint = body.amount_minor;
+      } else if (typeof body.amount === "string" || typeof body.amount === "number") {
+        amountHint = parseIdrAmount(body.amount);
+      }
     }
   }
 
   if (!idempotencyKey) {
     return NextResponse.json(
       { code: "missing_information", message: "Idempotency-Key header or field is required." },
+      { status: 400 }
+    );
+  }
+
+  if (mode === "shortcut_image" && !fileObj) {
+    return NextResponse.json(
+      {
+        code: "missing_information",
+        message: "Receipt image file is required for shortcut_image mode.",
+      },
       { status: 400 }
     );
   }
@@ -249,8 +449,9 @@ export async function POST(req: NextRequest) {
 
   if (fileObj) {
     const bytes = new Uint8Array(await fileObj.arrayBuffer());
+    const effectiveMime = resolveUploadedMimeType(fileObj.type, bytes);
     const validFile = validateReceiptFile({
-      mimeType: fileObj.type,
+      mimeType: effectiveMime,
       sizeBytes: fileObj.size,
       bytes,
     });
@@ -290,9 +491,9 @@ export async function POST(req: NextRequest) {
 
     if (
       isAllowedProvider(ai.providerName) &&
-      !isReceiptMimeSupported(ai.providerName, ai.modelName, fileObj.type)
+      !isReceiptMimeSupported(ai.providerName, ai.modelName, effectiveMime)
     ) {
-      const isPdf = fileObj.type.trim().toLowerCase() === "application/pdf";
+      const isPdf = effectiveMime === "application/pdf";
       return NextResponse.json(
         {
           code: isPdf ? "receipt_pdf_unsupported" : "receipt_mime_unsupported",
@@ -308,7 +509,7 @@ export async function POST(req: NextRequest) {
     try {
       extracted = await ai.extractReceipt({
         bytes,
-        mimeType: fileObj.type,
+        mimeType: effectiveMime,
         filename: fileObj.name || "shortcut-receipt.jpg",
         hintText: text,
         categories,
@@ -326,7 +527,7 @@ export async function POST(req: NextRequest) {
       );
     }
     pendingReceipt = {
-      mime_type: fileObj.type,
+      mime_type: effectiveMime,
       file_size_bytes: fileObj.size,
       original_filename: fileObj.name || "shortcut-receipt.jpg",
       bytes,
