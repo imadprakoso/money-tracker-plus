@@ -154,6 +154,43 @@ export function localDateToJakartaNoonIso(localDate: string): string {
 }
 
 /**
+ * Resolve occurred_at for ingested entries (Shortcut, Receipt upload, fallback):
+ * 1. Explicit valid ISO timestamp matching localDate in Asia/Jakarta
+ * 2. Extracted receipt HH:mm(:ss) combined with localDate in Asia/Jakarta
+ * 3. Current instant when localDate is today in Asia/Jakarta
+ * 4. Safe 12:00+07:00 noon anchor for historical dates without a known time
+ */
+export function resolveIngestedOccurredAt(params: {
+  localDate: string;
+  explicitOccurredAt?: string | null;
+  extractedTime?: string | null;
+  now?: Date;
+}): string {
+  const { localDate, explicitOccurredAt, extractedTime, now = new Date() } = params;
+  if (!isValidIsoDate(localDate)) {
+    throw new Error(`Invalid YYYY-MM-DD localDate: ${localDate}`);
+  }
+  const explicitTrimmed =
+    typeof explicitOccurredAt === "string" ? explicitOccurredAt.trim() : "";
+  if (
+    explicitTrimmed &&
+    isValidExplicitIsoTimestamp(explicitTrimmed) &&
+    toLocalDate(explicitTrimmed, DEFAULT_TIMEZONE) === localDate
+  ) {
+    return new Date(explicitTrimmed).toISOString();
+  }
+  const timeTrimmed = typeof extractedTime === "string" ? extractedTime.trim() : "";
+  const timeMatch = timeTrimmed.match(/^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/);
+  if (timeMatch) {
+    return localDateAndTimeToJakartaIso(localDate, `${timeMatch[1]}:${timeMatch[2]}`);
+  }
+  if (localDate === toLocalDate(now, DEFAULT_TIMEZONE)) {
+    return now.toISOString();
+  }
+  return localDateToJakartaNoonIso(localDate);
+}
+
+/**
  * Returns inclusive startDate and endDate (YYYY-MM-DD) for a monthKey (YYYY-MM).
  */
 export function getMonthDateBounds(monthKey: string): {
