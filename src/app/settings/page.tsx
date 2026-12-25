@@ -5,12 +5,8 @@ import Link from "next/link";
 import {
   ChevronRight,
   ClipboardList,
-  Copy,
   FileUp,
   Image as ImageIcon,
-  KeyRound,
-  RefreshCw,
-  ShieldAlert,
   Trash2,
 } from "lucide-react";
 import type {
@@ -27,28 +23,20 @@ import { VisibilityButton } from "@/components/ui/VisibilityButton";
 import { ThemeSwitch } from "@/components/Navigation";
 import { RegionalPreferences } from "@/components/settings/RegionalPreferences";
 import { AISettingsPanel } from "@/components/settings/AISettingsPanel";
+import {
+  AppleShortcutsPanel,
+  type ShortcutTokenItem,
+} from "@/components/settings/AppleShortcutsPanel";
 
 interface ReceiptListItem extends ReceiptUpload {
   linked_transaction_id: string | null;
   linked_transaction_status: TransactionStatus | null;
 }
 
-interface TokenItem {
-  id: string;
-  label: string;
-  token_prefix: string;
-  last_used_at: string | null;
-  revoked_at: string | null;
-  created_at: string;
-}
-
 export default function SettingsPage() {
   const { currency, hidden, refreshSession, t } = useApp();
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [tokens, setTokens] = useState<TokenItem[]>([]);
-  const [tokenLabel, setTokenLabel] = useState("iPhone 15 Pro Shortcut");
-  const [newlyCreatedToken, setNewlyCreatedToken] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [tokens, setTokens] = useState<ShortcutTokenItem[]>([]);
   const [displayName, setDisplayName] = useState("");
   const [cycleType, setCycleType] = useState<"calendar" | "payday">("calendar");
   const [paydayDay, setPaydayDay] = useState(25);
@@ -116,31 +104,6 @@ export default function SettingsPage() {
     } else {
       setErr("Gagal menyimpan profil.");
     }
-  };
-
-  const generateToken = async (rotateId?: string) => {
-    setErr(null);
-    const res = await fetch("/api/tokens", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        label: tokenLabel || "iPhone Shortcut",
-        rotate_token_id: rotateId,
-      }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (res.ok && json.raw_token) {
-      setNewlyCreatedToken(json.raw_token);
-      setCopied(false);
-      await loadSettings();
-    } else {
-      setErr("Gagal membuat token.");
-    }
-  };
-
-  const revokeToken = async (id: string) => {
-    const res = await fetch(`/api/tokens/${id}`, { method: "DELETE" });
-    if (res.ok) await loadSettings();
   };
 
   const deleteReceipt = async (id: string) => {
@@ -259,127 +222,11 @@ export default function SettingsPage() {
         <div className="panel divide-y px-5 sm:px-6">
           <AISettingsPanel />
 
-          <div className="space-y-4 py-5">
-            <div className="flex items-start gap-3">
-              <KeyRound
-                size={20}
-                className="mt-0.5 shrink-0 text-secondary"
-                aria-hidden="true"
-              />
-              <div>
-                <h3 className="font-medium">
-                  Token Personal {t("Apple Shortcut")}
-                </h3>
-                <p className="mt-1 text-sm text-secondary">
-                  Hanya hash SHA-256 yang disimpan di database. Token mentah hanya tampil sekali saat dibuat.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              <input
-                type="text"
-                aria-label="Label perangkat Shortcut"
-                value={tokenLabel}
-                onChange={(e) => setTokenLabel(e.target.value)}
-                placeholder="Label perangkat (mis. iPhone Shortcut)"
-                className="control min-w-[200px] flex-1"
-              />
-              <button
-                type="button"
-                onClick={() => generateToken()}
-                className="cta"
-              >
-                <KeyRound size={16} aria-hidden="true" />
-                <span>Buat Token Baru</span>
-              </button>
-            </div>
-
-            {newlyCreatedToken && (
-              <div className="space-y-2 rounded-2xl border bg-muted p-4 text-xs">
-                <div className="flex items-center gap-1.5 font-semibold text-[var(--warning)]">
-                  <ShieldAlert size={16} aria-hidden="true" />
-                  <span>Salin token ini sekarang — tidak akan ditampilkan lagi:</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <code className="flex-1 break-all rounded-xl border bg-card p-2.5 font-mono">
-                    {newlyCreatedToken}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(newlyCreatedToken).catch(() => {});
-                      setCopied(true);
-                    }}
-                    className="quiet"
-                  >
-                    <Copy size={14} aria-hidden="true" />
-                    <span>{copied ? "Tersalin" : "Salin"}</span>
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="divide-y">
-              {tokens.length === 0 ? (
-                <p className="py-2 text-xs text-secondary">Belum ada token aktif.</p>
-              ) : (
-                tokens.map((tok) => (
-                  <div
-                    key={tok.id}
-                    className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs"
-                  >
-                    <div>
-                      <p className="font-medium">
-                        {tok.label}{" "}
-                        <code className="text-secondary">
-                          ({tok.token_prefix}...)
-                        </code>
-                      </p>
-                      <p className="text-secondary">
-                        {tok.revoked_at
-                          ? `Dicabut pada ${tok.revoked_at.slice(0, 10)}`
-                          : tok.last_used_at
-                            ? `Terakhir dipakai ${tok.last_used_at.slice(0, 16).replace("T", " ")}`
-                            : "Belum pernah dipakai"}
-                      </p>
-                    </div>
-                    {!tok.revoked_at && (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => generateToken(tok.id)}
-                          className="quiet px-3 py-1.5 text-xs"
-                        >
-                          <RefreshCw size={14} aria-hidden="true" />
-                          <span>Rotate</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => revokeToken(tok.id)}
-                          className="quiet px-3 py-1.5 text-xs text-expense"
-                        >
-                          Cabut
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-
-            <div className="space-y-1 rounded-2xl bg-muted p-3 font-mono text-xs text-secondary">
-              <div>
-                POST /api/shortcut/ingest (atau Supabase Edge Function /functions/v1/shortcut-ingest)
-              </div>
-              <div>
-                Headers: Authorization: Bearer &lt;token&gt;, Idempotency-Key: &lt;UUID&gt;
-              </div>
-              <div>
-                JSON: {"{ \"mode\": \"shortcut_text\", \"text\": \"Kopi 25 ribu pakai BCA\" }"}
-              </div>
-            </div>
-          </div>
+          <AppleShortcutsPanel
+            tokens={tokens}
+            onTokensChanged={loadSettings}
+            onError={setErr}
+          />
 
           <div className="space-y-3 py-5">
             <div className="flex items-start gap-3">
