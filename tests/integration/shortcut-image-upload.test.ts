@@ -143,7 +143,14 @@ describe("POST /api/shortcut/ingest image upload parsing & security regressions"
     });
   }
 
-  function mockReceiptVision(merchant = "Indomaret Struk", totalMinor = 42500) {
+  function mockReceiptVision(
+    merchant = "Indomaret Struk",
+    totalMinor = 42500,
+    options?: {
+      payment_method_hint?: string | null;
+      suggested_category_name?: string | null;
+    }
+  ) {
     return vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
       new Response(
         JSON.stringify({
@@ -158,10 +165,10 @@ describe("POST /api/shortcut/ingest image upload parsing & security regressions"
                   tax_minor: 0,
                   service_charge_minor: 0,
                   discount_minor: 0,
-                  payment_method_hint: null,
+                  payment_method_hint: options?.payment_method_hint ?? null,
                   currency: "IDR",
                   receipt_number: null,
-                  suggested_category_name: null,
+                  suggested_category_name: options?.suggested_category_name ?? null,
                   line_items: [{ name: "Snack", quantity: 1, amount_minor: totalMinor }],
                   field_confidence: { merchant: 0.9, total_minor: 0.95 },
                   unresolved_fields: [],
@@ -571,5 +578,236 @@ describe("POST /api/shortcut/ingest image upload parsing & security regressions"
 
     expect(await repo.listTransactions(userAId)).toHaveLength(0);
     expect(await repo.listReceiptUploads(userAId)).toHaveLength(0);
+  });
+
+  describe("explicit account_id and category_id precedence over AI receipt hints", () => {
+    async function setupMultiAccountUser() {
+      const tokopediaAccount = await repo.createAccount(userAId, {
+        name: "Tokopedia Card",
+        type: "credit_card",
+        currency: "IDR",
+        opening_balance_minor: 0,
+      });
+      const briAccount = await repo.createAccount(userAId, {
+        name: "BRI",
+        type: "bank",
+        currency: "IDR",
+        opening_balance_minor: 500_000,
+      });
+      const foodCategory = await repo.createCategory(userAId, {
+        name: "Explicit Food",
+        kind: "expense",
+      });
+      const shoppingCategory = await repo.createCategory(userAId, {
+        name: "AI Shopping",
+        kind: "expense",
+      });
+      const userBAccount = (await repo.listAccounts(userBId, false))[0];
+      await saveDeepSeekFlash(userAId);
+      return { tokopediaAccount, briAccount, foodCategory, shoppingCategory, userBAccount };
+    }
+
+    function makeImageReq(params: {
+      token?: string;
+      idempotencyKey: string;
+      fields?: Record<string, string>;
+    }) {
+      const fd = new FormData();
+      fd.append("mode", "shortcut_image");
+      fd.append("file", new File([JPEG_BYTES], "receipt.jpg", { type: "image/jpeg" }));
+      for (const [k, v] of Object.entries(params.fields ?? {})) {
+        fd.append(k, v);
+      }
+      return new NextRequest("http://127.0.0.1:3100/api/shortcut/ingest", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${params.token ?? tokenA}`,
+          "Idempotency-Key": params.idempotencyKey,
+        },
+        body: fd,
+      });
+    }
+
+    it("lets explicit BRI account_id and explicit category_id win over conflicting AI hints", async () => {
+      const { briAccount, foodCategory, shoppingCategory } = await setupMultiAccountUser();
+      mockReceiptVision("Tokopedia Merchant", 75000, {
+        payment_method_hint: "Tokopedia Card",
+        suggested_category_name: shoppingCategory.name,
+      });
+
+      const res = await shortcutIngestRoute(
+        makeImageReq({
+          idempotencyKey: "explicit-bri-beats-ai-1",
+          fields: {
+            account_id: briAccount.id,
+            category_id: foodCategory.id,
+          },
+        })
+      );
+      expect(res.status).toBe(201);
+      const json = await res.json();
+      expect(json.status).toBe("draft");
+      expect(json.amount_minor).toBe(75000);
+
+      const saved = (await repo.listTransactions(userAId)).find(
+        (t) => t.id === json.transaction_id
+      );
+      expect(saved?.account_id).toBe(briAccount.id);
+      expect(saved?.category_id).toBe(foodCategory.id);
+
+      const receipts = await repo.listReceiptUploads(userAId);
+      expect(receipts).toHaveLength(1);
+      expect(receipts[0].extracted_payload?.payment_method_hint).toBe("Tokopedia Card");
+      expect(receipts[0].extracted_payload?.suggested_category_name).toBe(shoppingCategory.name);
+    });
+
+    it("keeps explicit account_id when AI returns no payment_method_hint", async () => {
+      const { briAccount } = await setupMultiAccountUser();
+      mockReceiptVision("Warung Makan", 32000, { payment_method_hint: null });
+
+      const res = await shortcutIngestRoute(
+        makeImageReq({
+          idempotencyKey: "explicit-bri-no-ai-hint-1",
+          fields: { account_id: briAccount.id },
+        })
+      );
+      expect(res.status).toBe(201);
+      const json = await res.json();
+      const saved = (await repo.listTransactions(userAId)).find(
+        (t) => t.id === json.transaction_id
+      );
+      expect(saved?.account_id).toBe(briAccount.id);
+    });
+
+    it("preserves AI account inference and default fallback when account_id is absent", async () => {
+      const { tokopediaAccount } = await setupMultiAccountUser();
+      const defaultAccount = (await repo.listAccounts(userAId, false))[0];
+      mockReceiptVision("Tokopedia Online", 99000, {
+        payment_method_hint: "Tokopedia Card",
+      });
+
+      const resAi = await shortcutIngestRoute(
+        makeImageReq({ idempotencyKey: "no-explicit-ai-infer-1" })
+      );
+      expect(resAi.status).toBe(201);
+      const aiJson = await resAi.json();
+      const aiSaved = (await repo.listTransactions(userAId)).find(
+        (t) => t.id === aiJson.transaction_id
+      );
+      expect(aiSaved?.account_id).toBe(tokopediaAccount.id);
+
+      vi.restoreAllMocks();
+      mockReceiptVision("Toko Tanpa Hint", 45000, {
+        payment_method_hint: null,
+      });
+      const resFallback = await shortcutIngestRoute(
+        makeImageReq({ idempotencyKey: "no-explicit-fallback-1" })
+      );
+      expect(resFallback.status).toBe(201);
+      const fbJson = await resFallback.json();
+      const fbSaved = (await repo.listTransactions(userAId)).find(
+        (t) => t.id === fbJson.transaction_id
+      );
+      expect(fbSaved?.account_id).toBe(defaultAccount.id);
+    });
+
+    it("rejects explicitly conflicting client-supplied account_id and account name", async () => {
+      const { briAccount } = await setupMultiAccountUser();
+      mockReceiptVision("Conflict Test", 50000, { payment_method_hint: "BRI" });
+
+      const res = await shortcutIngestRoute(
+        makeImageReq({
+          idempotencyKey: "explicit-client-conflict-1",
+          fields: {
+            account_id: briAccount.id,
+            account: "Tokopedia Card",
+          },
+        })
+      );
+      expect(res.status).toBe(400);
+      const json = await res.json();
+      expect(json.code).toBe("conflicting_reference");
+      expect(await repo.listTransactions(userAId)).toHaveLength(0);
+      expect(await repo.listReceiptUploads(userAId)).toHaveLength(0);
+    });
+
+    it("rejects malformed and nonexistent account_id even when AI returns a valid account hint", async () => {
+      await setupMultiAccountUser();
+      mockReceiptVision("Invalid ID Test", 25000, {
+        payment_method_hint: "Tokopedia Card",
+      });
+
+      const malformedRes = await shortcutIngestRoute(
+        makeImageReq({
+          idempotencyKey: "invalid-malformed-id-1",
+          fields: { account_id: "not-a-uuid" },
+        })
+      );
+      expect(malformedRes.status).toBe(400);
+      expect((await malformedRes.json()).code).toBe("invalid_reference");
+
+      const missingRes = await shortcutIngestRoute(
+        makeImageReq({
+          idempotencyKey: "invalid-missing-id-1",
+          fields: { account_id: "00000000-0000-4000-8000-000000000099" },
+        })
+      );
+      expect(missingRes.status).toBe(400);
+      expect((await missingRes.json()).code).toBe("invalid_reference");
+
+      expect(await repo.listTransactions(userAId)).toHaveLength(0);
+      expect(await repo.listReceiptUploads(userAId)).toHaveLength(0);
+    });
+
+    it("rejects cross-user account_id even when AI returns a valid account hint", async () => {
+      const { userBAccount } = await setupMultiAccountUser();
+      mockReceiptVision("Cross User Test", 60000, {
+        payment_method_hint: "Tokopedia Card",
+      });
+
+      const res = await shortcutIngestRoute(
+        makeImageReq({
+          idempotencyKey: "cross-user-id-1",
+          fields: { account_id: userBAccount.id },
+        })
+      );
+      expect(res.status).toBe(400);
+      expect((await res.json()).code).toBe("invalid_reference");
+      expect(await repo.listTransactions(userAId)).toHaveLength(0);
+      expect(await repo.listTransactions(userBId)).toHaveLength(0);
+      expect(await repo.listReceiptUploads(userAId)).toHaveLength(0);
+    });
+
+    it("preserves idempotency deduplication on shortcut_image with explicit account_id", async () => {
+      const { briAccount } = await setupMultiAccountUser();
+      const fetchSpy = mockReceiptVision("Idem BRI Test", 88000, {
+        payment_method_hint: "Tokopedia Card",
+      });
+
+      const res1 = await shortcutIngestRoute(
+        makeImageReq({
+          idempotencyKey: "explicit-bri-idem-1",
+          fields: { account_id: briAccount.id },
+        })
+      );
+      expect(res1.status).toBe(201);
+      const j1 = await res1.json();
+
+      const res2 = await shortcutIngestRoute(
+        makeImageReq({
+          idempotencyKey: "explicit-bri-idem-1",
+          fields: { account_id: briAccount.id },
+        })
+      );
+      expect(res2.status).toBe(200);
+      const j2 = await res2.json();
+      expect(j2.duplicate_retry).toBe(true);
+      expect(j2.transaction_id).toBe(j1.transaction_id);
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const txs = await repo.listTransactions(userAId);
+      expect(txs).toHaveLength(1);
+      expect(txs[0].account_id).toBe(briAccount.id);
+    });
   });
 });

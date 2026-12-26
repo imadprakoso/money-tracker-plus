@@ -565,10 +565,10 @@ export async function POST(req: NextRequest) {
     merchant = extracted.merchant;
     fieldConf = extracted.field_confidence;
     confidence = extracted.field_confidence.total_minor ?? null;
-    if (!categoryHint && extracted.suggested_category_name) {
+    if (!categoryIdHint && !categoryHint.trim() && extracted.suggested_category_name) {
       categoryHint = extracted.suggested_category_name;
     }
-    if (!accountHint && extracted.payment_method_hint) {
+    if (!accountIdHint && !accountHint.trim() && extracted.payment_method_hint) {
       accountHint = extracted.payment_method_hint;
     }
   }
