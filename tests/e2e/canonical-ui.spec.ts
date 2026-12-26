@@ -45,7 +45,8 @@ test.describe("Canonical UI Integration & KPI Geometry Gate", () => {
     await page.getByRole("button", { name: /Beli Kursi Ganda/i }).first().click();
     const dialog = page.locator("dialog[open]");
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "Edit" })).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Edit transaksi", exact: true })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Hapus" })).toHaveCount(0);
 
     await dialog.getByRole("button", { name: "Batalkan transaksi" }).click();
@@ -68,8 +69,10 @@ test.describe("Canonical UI Integration & KPI Geometry Gate", () => {
     await dialog.getByRole("button", { name: /Lihat Transaksi Pembalik/i }).click();
     await expect(dialog).toContainText("Pembalik");
     await expect(dialog.getByRole("button", { name: "Batalkan transaksi" })).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Edit transaksi", exact: true })).toHaveCount(0);
     await dialog.getByRole("button", { name: /Lihat Transaksi Asli/i }).click();
     await expect(dialog).toContainText("Dibatalkan");
+    await expect(dialog.getByRole("button", { name: "Edit transaksi", exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
 

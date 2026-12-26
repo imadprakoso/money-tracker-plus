@@ -18,7 +18,7 @@ describe("official Apple Shortcuts integration constants & helpers (v1.1)", () =
 
   it("uses the exact approved public v1.1 iCloud Shortcut URL with no credentials or query params", () => {
     expect(OFFICIAL_APPLE_SHORTCUT_URL).toBe(
-      "https://www.icloud.com/shortcuts/9f9fdadb11ac4004b11150240a971673"
+      "https://www.icloud.com/shortcuts/c492ec6c5026449b941ffbdbab3e2852"
     );
     const parsed = new URL(OFFICIAL_APPLE_SHORTCUT_URL);
     expect(parsed.protocol).toBe("https:");

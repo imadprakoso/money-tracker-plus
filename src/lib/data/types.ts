@@ -29,6 +29,11 @@ import type { BalanceLedgerRow, SplitCategoryRef } from "@/domain/ledger";
 import type { GlobalSearchResult } from "@/domain/search";
 import type { ReportSplitAmountRef } from "@/components/reports/report-engine";
 import type { ParsedTransactionPageQuery } from "./transaction-cursor";
+import type {
+  CorrectionStrategy,
+  CorrectTransactionInput,
+  EditableTransactionField,
+} from "@/domain/transaction-correction";
 import type { CanonicalIconId, PaletteColor } from "@/lib/visual-catalog";
 import type {
   AiConfigStatus,
@@ -196,6 +201,14 @@ export interface TransactionPageResult {
   has_more: boolean;
 }
 
+export interface CorrectTransactionResult {
+  transaction: Transaction;
+  deduplicated: boolean;
+  no_op: boolean;
+  strategy: CorrectionStrategy | "idempotent_replay";
+  changed_fields: EditableTransactionField[];
+}
+
 export interface LedgerRepository {
   readonly mode: "local" | "supabase";
 
@@ -299,6 +312,12 @@ export interface LedgerRepository {
     reason: string,
     actor?: string
   ): Promise<{ original: Transaction; reversal: Transaction }>;
+  correctTransaction(
+    ownerId: string,
+    txId: string,
+    input: CorrectTransactionInput,
+    actor?: string
+  ): Promise<CorrectTransactionResult>;
   softDeleteTransaction(ownerId: string, txId: string, actor?: string): Promise<boolean>;
 
   // Budgets & Savings Goals & Recurring

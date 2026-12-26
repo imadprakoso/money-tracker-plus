@@ -1,5 +1,5 @@
 export const OFFICIAL_APPLE_SHORTCUT_URL =
-  "https://www.icloud.com/shortcuts/9f9fdadb11ac4004b11150240a971673";
+  "https://www.icloud.com/shortcuts/c492ec6c5026449b941ffbdbab3e2852";
 
 export const OFFICIAL_APPLE_SHORTCUT_VERSION = "v1.1";
 
@@ -26,9 +26,9 @@ export const OFFICIAL_SHORTCUT_INSTALL_STEPS = [
   "Buat atau salin Token Personal di Pengaturan → Integrasi & AI → Apple Shortcuts.",
   "Unduh Money Tracker+ Public v1.1 melalui tombol Dapatkan Apple Shortcut.",
   "Buka shortcut tersebut di aplikasi Apple Shortcuts.",
-  "Tempel Token Personal Anda (tanpa awalan Bearer) saat diminta selama pemasangan.",
+  "Tempel Token Personal Anda (tanpa awalan Bearer) saat diminta, jika shortcut yang diimpor menyediakan pertanyaan pengaturan tersebut.",
   "Selesaikan proses pemasangan shortcut.",
-  "Jalankan satu transaksi uji coba melalui shortcut.",
+  "Jalankan shortcut, lengkapi izin Apple yang diperlukan, lalu coba satu transaksi uji.",
   "Tinjau transaksi yang masuk pada bagian Tinjau Draf di Money Tracker+.",
 ] as const;
 

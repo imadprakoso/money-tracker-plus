@@ -47,6 +47,11 @@ import {
   assertCanVoidTransaction,
   validateSavingsGoalTransition,
 } from "@/domain/ledger";
+import type {
+  CorrectTransactionInput,
+  CorrectionStrategy,
+  EditableTransactionField,
+} from "@/domain/transaction-correction";
 import { assertIntegerMinor } from "@/domain/money";
 import { normalizeTransactionProvenance } from "@/domain/provenance";
 import { filterTransactions, type BalanceLedgerRow, type SplitCategoryRef } from "@/domain/ledger";
@@ -67,6 +72,7 @@ import {
 } from "@/lib/visual-catalog";
 import type { ReportSplitAmountRef } from "@/components/reports/report-engine";
 import type {
+  CorrectTransactionResult,
   CreateAccountInput,
   CreateCategoryInput,
   CreateTransactionInput,
@@ -586,6 +592,13 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       void_reason: (row.void_reason as string | null | undefined) ?? null,
       reversal_transaction_id: (row.reversal_transaction_id as string | null | undefined) ?? null,
       reverses_transaction_id: (row.reverses_transaction_id as string | null | undefined) ?? null,
+      edited_at: (row.edited_at as string | null | undefined) ?? null,
+      edited_by: (row.edited_by as string | null | undefined) ?? null,
+      edit_count:
+        row.edit_count !== null && row.edit_count !== undefined
+          ? Number(row.edit_count)
+          : 0,
+      last_correction_key: (row.last_correction_key as string | null | undefined) ?? null,
       source_system: (row.source_system as string | null | undefined) ?? null,
       source_external_id: (row.source_external_id as string | null | undefined) ?? null,
       migration_batch_id: (row.migration_batch_id as string | null | undefined) ?? null,
@@ -1386,6 +1399,109 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       throw new Error("Voided transaction or reversal could not be loaded");
     }
     return { original, reversal };
+  }
+
+  async correctTransaction(
+    ownerId: string,
+    txId: string,
+    input: CorrectTransactionInput
+  ): Promise<CorrectTransactionResult> {
+    const patch: Record<string, unknown> = {};
+    if (input.amount_minor !== undefined) patch.amount_minor = input.amount_minor;
+    if (input.description !== undefined) patch.description = input.description;
+    if (input.account_id !== undefined) patch.account_id = input.account_id;
+    if (input.destination_account_id !== undefined) {
+      patch.destination_account_id = input.destination_account_id;
+    }
+    if (input.category_id !== undefined) patch.category_id = input.category_id;
+    if (input.local_date !== undefined) patch.local_date = input.local_date;
+    if (input.occurred_at !== undefined) patch.occurred_at = input.occurred_at;
+
+    const { data: rpcRes, error } = await this.client.rpc("correct_transaction_atomic", {
+      p_tx_id: txId,
+      p_patch: patch,
+      p_expected_edit_count:
+        input.expected_edit_count !== undefined ? input.expected_edit_count : null,
+      p_idempotency_key: input.idempotency_key?.trim() || null,
+      p_reason: input.reason?.trim() || null,
+    });
+
+    if (error) {
+      const msg = error.message || "";
+      if (msg.includes("TX_NOT_FOUND")) {
+        throw new NotFoundError("Transaksi tidak ditemukan.");
+      }
+      if (msg.includes("CONCURRENT_EDIT_CONFLICT")) {
+        throw new ConflictError(
+          "Transaksi telah diubah oleh permintaan lain. Muat ulang detail transaksi lalu coba lagi.",
+          "concurrent_edit_conflict"
+        );
+      }
+      if (msg.includes("CANNOT_EDIT_REVERSAL")) {
+        throw new ConflictError("Transaksi reversal tidak dapat diubah.", "cannot_edit_reversal");
+      }
+      if (msg.includes("CANNOT_EDIT_VOIDED")) {
+        throw new ConflictError(
+          "Transaksi yang sudah dibatalkan tidak dapat diubah.",
+          "cannot_edit_voided"
+        );
+      }
+      if (msg.includes("TX_NOT_POSTED")) {
+        throw new ConflictError(
+          "Hanya transaksi berstatus posted yang dapat dikoreksi melalui fitur ini.",
+          "cannot_correct_draft"
+        );
+      }
+      if (msg.includes("CANNOT_EDIT_ADJUSTMENT")) {
+        throw new ConflictError(
+          "Transaksi penyesuaian tidak dapat diedit secara langsung.",
+          "cannot_edit_adjustment"
+        );
+      }
+      if (msg.includes("SPLIT_FINANCIAL_EDIT_UNSUPPORTED")) {
+        throw new ValidationError(
+          "Transaksi dengan split tidak dapat mengubah nominal atau kategori secara langsung.",
+          "split_financial_edit_unsupported"
+        );
+      }
+      if (
+        msg.includes("INVALID_REFERENCE") ||
+        msg.includes("INVALID_AMOUNT") ||
+        msg.includes("INVALID_DATE") ||
+        msg.includes("INVALID_DESCRIPTION") ||
+        msg.includes("INVALID_PATCH") ||
+        msg.includes("INVALID_IDEMPOTENCY_KEY") ||
+        msg.includes("INVALID_REASON") ||
+        msg.includes("IMMUTABLE_FIELD_FORBIDDEN")
+      ) {
+        throw new ValidationError(msg, "invalid_correction");
+      }
+      if (msg.includes("UNAUTHORIZED")) {
+        throw new ForbiddenError("Authentication required");
+      }
+      throw new Error(msg);
+    }
+
+    const resObj = (rpcRes ?? {}) as {
+      transaction_id?: string;
+      deduplicated?: boolean;
+      no_op?: boolean;
+      strategy?: CorrectionStrategy | "idempotent_replay";
+      changed_fields?: EditableTransactionField[];
+    };
+
+    const updated = await this.getTransaction(ownerId, resObj.transaction_id ?? txId);
+    if (!updated) {
+      throw new Error("Corrected transaction could not be loaded");
+    }
+
+    return {
+      transaction: updated,
+      deduplicated: Boolean(resObj.deduplicated),
+      no_op: Boolean(resObj.no_op),
+      strategy: resObj.strategy ?? "metadata_only",
+      changed_fields: Array.isArray(resObj.changed_fields) ? resObj.changed_fields : [],
+    };
   }
 
   async softDeleteTransaction(ownerId: string, txId: string): Promise<boolean> {

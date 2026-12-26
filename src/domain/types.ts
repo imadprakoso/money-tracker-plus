@@ -123,6 +123,10 @@ export interface Transaction {
   void_reason?: string | null;
   reversal_transaction_id?: string | null;
   reverses_transaction_id?: string | null;
+  edited_at?: string | null;
+  edited_by?: string | null;
+  edit_count?: number;
+  last_correction_key?: string | null;
   created_at: string;
   updated_at: string;
 }

@@ -718,13 +718,21 @@ export default function TransactionsPage() {
                               : "text-expense"
                         }
                       />
-                      {(isDraft || isVoided || isReversal || isTransfer) && (
+                      {(isDraft ||
+                        isVoided ||
+                        isReversal ||
+                        isTransfer ||
+                        (tx.edit_count ?? 0) > 0 ||
+                        Boolean(tx.edited_at)) && (
                         <div className="flex flex-wrap justify-end gap-1">
                           {isDraft && <StatusChip status="draft" />}
                           {isVoided && <StatusChip status="voided" />}
                           {isReversal && <StatusChip status="reversal" />}
                           {isTransfer && !isDraft && !isVoided && !isReversal && (
                             <StatusChip status="transfer" />
+                          )}
+                          {((tx.edit_count ?? 0) > 0 || Boolean(tx.edited_at)) && (
+                            <StatusChip status="edited" />
                           )}
                         </div>
                       )}
@@ -809,7 +817,15 @@ export default function TransactionsPage() {
             setSelectedId(null);
             failedDetailIdsRef.current.clear();
             setDetailCache({});
-            await loadPage(activeCursor, currentPage);
+            await Promise.all([
+              loadPage(activeCursor, currentPage),
+              fetch("/api/accounts?includeArchived=true", { cache: "no-store" })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((j) => {
+                  if (j?.accounts && isMountedRef.current) setAccounts(j.accounts);
+                })
+                .catch(() => null),
+            ]);
           }}
           onClose={() => setSelectedId(null)}
         />
