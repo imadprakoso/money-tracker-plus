@@ -323,12 +323,19 @@ export default function DashboardPage() {
                                   : "text-expense"
                             }
                           />
-                          {(isVoided || isReversal || isTransfer) && (
+                          {(isVoided ||
+                            isReversal ||
+                            isTransfer ||
+                            (tx.edit_count ?? 0) > 0 ||
+                            Boolean(tx.edited_at)) && (
                             <div className="flex flex-wrap justify-end gap-1">
                               {isVoided && <StatusChip status="voided" />}
                               {isReversal && <StatusChip status="reversal" />}
                               {isTransfer && !isVoided && !isReversal && (
                                 <StatusChip status="transfer" />
+                              )}
+                              {((tx.edit_count ?? 0) > 0 || Boolean(tx.edited_at)) && (
+                                <StatusChip status="edited" />
                               )}
                             </div>
                           )}
@@ -362,7 +369,10 @@ export default function DashboardPage() {
           key={selectedTx.id}
           tx={selectedTx}
           allTransactions={transactionContext}
-          accounts={accountsList}
+          accounts={accountsList.map((acc) => {
+            const withBal = bookData?.bookAccounts.find((b) => b.id === acc.id);
+            return withBal ? { ...acc, current_balance_minor: withBal.current_balance_minor } : acc;
+          })}
           categories={data?.categories ?? []}
           onSelectTransaction={(id) => setSelectedTxId(id)}
           onMutated={async (message) => {

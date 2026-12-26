@@ -49,6 +49,11 @@ import {
   encodeTransactionCursor,
   isAfterTransactionCursor,
 } from "./transaction-cursor";
+import {
+  assertCanCorrectTransaction,
+  planTransactionCorrection,
+  type CorrectTransactionInput,
+} from "@/domain/transaction-correction";
 import { assertIntegerMinor } from "@/domain/money";
 import { normalizeTransactionProvenance } from "@/domain/provenance";
 import { ConfigurationError, isDemoAuthEnabled, isProduction } from "@/lib/config";
@@ -66,6 +71,7 @@ import {
 } from "@/lib/security";
 import type {
   AiProviderConfigRecord,
+  CorrectTransactionResult,
   CreateAccountInput,
   CreateCategoryInput,
   CreateTransactionInput,
@@ -1297,6 +1303,10 @@ export class LocalLedgerRepository implements LedgerRepository {
         tags: input.tags ?? [],
         splits,
         deleted_at: null,
+        edited_at: null,
+        edited_by: null,
+        edit_count: 0,
+        last_correction_key: null,
         created_at: ts,
         updated_at: ts,
       };
@@ -1545,6 +1555,10 @@ export class LocalLedgerRepository implements LedgerRepository {
         void_reason: null,
         reversal_transaction_id: null,
         reverses_transaction_id: prev.id,
+        edited_at: null,
+        edited_by: null,
+        edit_count: 0,
+        last_correction_key: null,
         idempotency_key: null,
         external_id: null,
         source_system: null,
@@ -1607,6 +1621,159 @@ export class LocalLedgerRepository implements LedgerRepository {
 
       this.writeStore(store);
       return { original: originalUpdated, reversal };
+    });
+  }
+
+  async correctTransaction(
+    ownerId: string,
+    txId: string,
+    input: CorrectTransactionInput,
+    actor = ownerId
+  ): Promise<CorrectTransactionResult> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const idx = store.transactions.findIndex(
+        (t) => t.owner_id === ownerId && t.id === txId && !t.deleted_at
+      );
+      if (idx < 0) {
+        throw new NotFoundError("Transaksi tidak ditemukan.");
+      }
+      const prev = store.transactions[idx];
+      const idemKey = input.idempotency_key?.trim() || null;
+      const reason = input.reason?.trim() || null;
+
+      if (idemKey && idemKey.length > 128) {
+        throw new ValidationError(
+          "Idempotency-Key maksimal 128 karakter.",
+          "invalid_idempotency_key"
+        );
+      }
+      if (reason && reason.length > 300) {
+        throw new ValidationError(
+          "Alasan koreksi maksimal 300 karakter.",
+          "invalid_reason"
+        );
+      }
+
+      // Idempotency check BEFORE status/version checks so retries never double-apply
+      if (
+        idemKey &&
+        (prev.last_correction_key === idemKey ||
+          store.audit_logs.some(
+            (log) =>
+              log.owner_id === ownerId &&
+              log.entity_id === prev.id &&
+              (log.entity_type === "transactions" || log.entity_type === "transaction") &&
+              log.action === "edit" &&
+              (log.metadata as Record<string, unknown> | null)
+                ?.correction_idempotency_key === idemKey
+          ))
+      ) {
+        return {
+          transaction: prev,
+          deduplicated: true,
+          no_op: false,
+          strategy: "idempotent_replay",
+          changed_fields: [],
+        };
+      }
+
+      assertCanCorrectTransaction(prev);
+
+      const currentEditCount = prev.edit_count ?? 0;
+      if (
+        input.expected_edit_count !== undefined &&
+        currentEditCount !== input.expected_edit_count
+      ) {
+        throw new ConflictError(
+          "Transaksi telah diubah oleh permintaan lain. Muat ulang detail transaksi lalu coba lagi.",
+          "concurrent_edit_conflict"
+        );
+      }
+      if (
+        input.expected_updated_at !== undefined &&
+        prev.updated_at !== input.expected_updated_at
+      ) {
+        throw new ConflictError(
+          "Transaksi telah diubah oleh permintaan lain. Muat ulang detail transaksi lalu coba lagi.",
+          "concurrent_edit_conflict"
+        );
+      }
+
+      const plan = planTransactionCorrection({
+        original: prev,
+        input,
+        accounts: store.accounts.filter((a) => a.owner_id === ownerId),
+        categories: store.categories.filter((c) => c.owner_id === ownerId),
+      });
+
+      if (plan.no_op) {
+        return {
+          transaction: prev,
+          deduplicated: false,
+          no_op: true,
+          strategy: plan.strategy,
+          changed_fields: [],
+        };
+      }
+
+      const ts = nowIso();
+      const nextEditCount = currentEditCount + 1;
+      const updated: Transaction = {
+        ...prev,
+        amount_minor: plan.next_values.amount_minor,
+        description: plan.next_values.description,
+        account_id: plan.next_values.account_id,
+        destination_account_id: plan.next_values.destination_account_id,
+        category_id: plan.next_values.category_id,
+        category_name_snapshot: plan.next_values.category_name_snapshot,
+        local_date: plan.next_values.local_date,
+        occurred_at: plan.next_values.occurred_at,
+        edited_at: ts,
+        edited_by: actor,
+        edit_count: nextEditCount,
+        last_correction_key: idemKey ?? prev.last_correction_key ?? null,
+        updated_at: ts,
+      };
+
+      store.transactions[idx] = updated;
+      const auditMeta: Record<string, unknown> = {
+        original_transaction_id: prev.id,
+        correction_strategy: plan.strategy,
+        changed_fields: plan.changed_fields,
+        before_values: plan.before_values,
+        after_values: plan.after_values,
+        financial_impact: plan.financial_impact.accounts.map((acc) => ({
+          account_id: acc.account_id,
+          delta_minor: acc.delta_minor,
+        })),
+        edit_version: nextEditCount,
+      };
+      if (idemKey) {
+        auditMeta.correction_idempotency_key = idemKey;
+      }
+
+      this.appendAudit(
+        store,
+        ownerId,
+        "transactions",
+        prev.id,
+        "edit",
+        actor,
+        auditMeta,
+        prev as unknown as Record<string, unknown>,
+        updated as unknown as Record<string, unknown>,
+        reason
+      );
+
+      this.writeStore(store);
+      return {
+        transaction: updated,
+        deduplicated: false,
+        no_op: false,
+        strategy: plan.strategy,
+        changed_fields: plan.changed_fields,
+      };
     });
   }
 
@@ -2464,7 +2631,13 @@ export class LocalLedgerRepository implements LedgerRepository {
     return store.audit_logs
       .filter((l) => {
         if (l.owner_id !== ownerId) return false;
-        if (filters?.entityType && l.entity_type !== filters.entityType) return false;
+        if (filters?.entityType) {
+          const matchesExact = l.entity_type === filters.entityType;
+          const matchesTxAlias =
+            (filters.entityType === "transactions" && l.entity_type === "transaction") ||
+            (filters.entityType === "transaction" && l.entity_type === "transactions");
+          if (!matchesExact && !matchesTxAlias) return false;
+        }
         if (filters?.entityId && l.entity_id !== filters.entityId) return false;
         return true;
       })

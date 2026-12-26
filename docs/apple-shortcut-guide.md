@@ -4,7 +4,7 @@
 
 - **Version**: `v1.1`
 - **Release Date**: December 25, 2026
-- **Download URL**: https://www.icloud.com/shortcuts/9f9fdadb11ac4004b11150240a971673
+- **Download URL**: https://www.icloud.com/shortcuts/c492ec6c5026449b941ffbdbab3e2852
 - **Compatibility**: Requires a compatible Apple device with the Apple Shortcuts app. This integration is independent and not endorsed or certified by Apple.
 
 > **Security Rule**: Only store a revocable **Personal API Token** created in **Settings → Integrations & AI → Apple Shortcuts** (`/settings`). Never place `SUPABASE_SERVICE_ROLE_KEY`, `GEMINI_API_KEY`, or real user tokens in shared Shortcuts, docs, or examples.
@@ -29,11 +29,11 @@ Accounts and categories are retrieved dynamically when the relevant workflow run
 
 1. Sign in to Money Tracker+.
 2. Generate or obtain a Personal API Token from **Settings → Integrations & AI → Apple Shortcuts**.
-3. Download **Money Tracker+ Public v1.1**: https://www.icloud.com/shortcuts/9f9fdadb11ac4004b11150240a971673.
+3. Download **Money Tracker+ Public v1.1**: https://www.icloud.com/shortcuts/c492ec6c5026449b941ffbdbab3e2852.
 4. Open the Shortcut in Apple Shortcuts.
-5. Enter the Personal API Token (without the `Bearer ` prefix) when prompted during setup.
+5. Enter the Personal API Token (without the `Bearer ` prefix) during setup, if the imported Shortcut provides that setup question.
 6. Complete installation.
-7. Run a test transaction.
+7. Run the Shortcut, complete any required Apple permissions, and run a test transaction.
 8. Review the submitted transaction in Money Tracker+ **Summary → Review drafts**.
 
 ### Release Notes — v1.1 (December 25, 2026)

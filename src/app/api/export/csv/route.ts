@@ -79,6 +79,8 @@ export async function GET(req: NextRequest) {
         "description",
         "notes",
         "input_source",
+        "edited_at",
+        "edit_count",
         "voided_at",
         "void_reason",
         "reversal_transaction_id",
@@ -100,6 +102,8 @@ export async function GET(req: NextRequest) {
         tx.description,
         tx.notes,
         tx.input_source,
+        tx.edited_at ?? "",
+        tx.edit_count ?? 0,
         tx.voided_at ?? "",
         tx.void_reason ?? "",
         tx.reversal_transaction_id ?? "",
@@ -117,37 +121,61 @@ export async function GET(req: NextRequest) {
     });
   }
 
+  const includeEditTrace = viewFilter === "active";
+  const headers = includeEditTrace
+    ? [
+        "id",
+        "local_date",
+        "type",
+        "status",
+        "account",
+        "destination_account",
+        "category",
+        "amount_minor",
+        "currency",
+        "merchant",
+        "description",
+        "notes",
+        "input_source",
+        "edited_at",
+        "edit_count",
+      ]
+    : [
+        "id",
+        "local_date",
+        "type",
+        "status",
+        "account",
+        "destination_account",
+        "category",
+        "amount_minor",
+        "currency",
+        "merchant",
+        "description",
+        "notes",
+        "input_source",
+      ];
+
   const csv = serializeCsv(
-    [
-      "id",
-      "local_date",
-      "type",
-      "status",
-      "account",
-      "destination_account",
-      "category",
-      "amount_minor",
-      "currency",
-      "merchant",
-      "description",
-      "notes",
-      "input_source",
-    ],
-    filtered.map((tx) => [
-      tx.id,
-      tx.local_date,
-      tx.type,
-      tx.status,
-      accMap.get(tx.account_id) ?? tx.account_id,
-      tx.destination_account_id ? accMap.get(tx.destination_account_id) ?? "" : "",
-      tx.category_id ? catMap.get(tx.category_id) ?? tx.category_name_snapshot ?? "" : "",
-      tx.amount_minor,
-      tx.currency,
-      tx.merchant ?? "",
-      tx.description,
-      tx.notes,
-      tx.input_source,
-    ])
+    headers,
+    filtered.map((tx) => {
+      const base = [
+        tx.id,
+        tx.local_date,
+        tx.type,
+        tx.status,
+        accMap.get(tx.account_id) ?? tx.account_id,
+        tx.destination_account_id ? accMap.get(tx.destination_account_id) ?? "" : "",
+        tx.category_id ? catMap.get(tx.category_id) ?? tx.category_name_snapshot ?? "" : "",
+        tx.amount_minor,
+        tx.currency,
+        tx.merchant ?? "",
+        tx.description,
+        tx.notes,
+        tx.input_source,
+      ];
+      return includeEditTrace ? [...base, tx.edited_at ?? "", tx.edit_count ?? 0] : base;
+    })
   );
 
   const filename =

@@ -6,6 +6,7 @@ import {
   Ban,
   CheckCircle2,
   FileClock,
+  Pencil,
   RotateCcw,
 } from "lucide-react";
 import { useApp } from "@/components/Providers";
@@ -16,6 +17,7 @@ const STATUS_CONFIG = {
   voided: { label: "Dibatalkan", icon: Ban, tone: "text-expense" },
   reversal: { label: "Pembalik", icon: RotateCcw, tone: "text-secondary" },
   transfer: { label: "Transfer", icon: ArrowLeftRight, tone: "text-secondary" },
+  edited: { label: "Diedit", icon: Pencil, tone: "text-secondary" },
 } as const;
 
 export type TransactionStatusVisual = keyof typeof STATUS_CONFIG;

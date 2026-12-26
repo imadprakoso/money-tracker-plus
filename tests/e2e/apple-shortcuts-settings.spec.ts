@@ -4,7 +4,7 @@ import { test, expect } from "@playwright/test";
 
 const EVIDENCE_DIR = process.env.SHORTCUT_EVIDENCE_DIR || "";
 const APPROVED_SHORTCUT_URL =
-  "https://www.icloud.com/shortcuts/9f9fdadb11ac4004b11150240a971673";
+  "https://www.icloud.com/shortcuts/c492ec6c5026449b941ffbdbab3e2852";
 
 async function setTheme(page: import("@playwright/test").Page, theme: "light" | "dark") {
   await page.evaluate((t) => {
