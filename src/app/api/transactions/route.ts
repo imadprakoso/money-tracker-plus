@@ -83,6 +83,7 @@ export async function GET(req: NextRequest) {
         page: {
           limit: query.limit,
           total_count: result.total_count,
+          draft_count: result.draft_count ?? 0,
           next_cursor: result.next_cursor,
           has_more: result.has_more,
         },
@@ -94,9 +95,14 @@ export async function GET(req: NextRequest) {
 
   const repo = await getRepository();
   const viewRaw = sp.has("view") ? sp.get("view") ?? "" : undefined;
-  if (viewRaw !== undefined && viewRaw !== "active" && viewRaw !== "audit") {
+  if (
+    viewRaw !== undefined &&
+    viewRaw !== "active" &&
+    viewRaw !== "drafts" &&
+    viewRaw !== "audit"
+  ) {
     return noStoreJson(
-      { error: "Parameter view tidak valid. Gunakan active atau audit." },
+      { error: "Parameter view tidak valid. Gunakan active, drafts, atau audit." },
       { status: 400 }
     );
   }

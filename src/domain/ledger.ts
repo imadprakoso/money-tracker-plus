@@ -19,6 +19,7 @@ import { assertIntegerMinor } from "./money";
 import {
   isActivePostedTransaction,
   isAuditTrailTransaction,
+  isPendingDraftTransaction,
   type TransactionVisibilityView,
 } from "./transaction-visibility";
 
@@ -311,6 +312,7 @@ export function filterTransactions(
     .filter((tx) => {
       if (tx.deleted_at) return false;
       if (filters.view === "active" && !isActivePostedTransaction(tx)) return false;
+      if (filters.view === "drafts" && !isPendingDraftTransaction(tx)) return false;
       if (filters.view === "audit" && !isAuditTrailTransaction(tx)) return false;
       if (filters.startDate && tx.local_date < filters.startDate) return false;
       if (filters.endDate && tx.local_date > filters.endDate) return false;

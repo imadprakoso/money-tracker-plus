@@ -2,7 +2,7 @@ import type { CurrencyCode, Transaction } from "./types";
 import { compareTransactionsNewestFirst } from "./dates";
 import { getAccountDeltaMinor } from "./ledger";
 
-export type TransactionVisibilityView = "active" | "audit";
+export type TransactionVisibilityView = "active" | "drafts" | "audit";
 
 export type AuditEntryKind = "paired" | "unpaired_voided" | "unpaired_reversal";
 
@@ -40,6 +40,21 @@ export function isActivePostedTransaction(
   return (
     !tx.deleted_at &&
     tx.status === "posted" &&
+    !tx.voided_at &&
+    !tx.reverses_transaction_id
+  );
+}
+
+/**
+ * Pending, unconfirmed drafts shown in the Drafts tab and Summary Review drafts card.
+ * Never affects account balances, P&L totals, or posted CSV exports.
+ */
+export function isPendingDraftTransaction(
+  tx: Pick<Transaction, "deleted_at" | "status" | "voided_at" | "reverses_transaction_id">
+): boolean {
+  return (
+    !tx.deleted_at &&
+    tx.status === "draft" &&
     !tx.voided_at &&
     !tx.reverses_transaction_id
   );

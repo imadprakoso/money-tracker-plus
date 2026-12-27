@@ -13,7 +13,7 @@ const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 const VALID_CURRENCIES = new Set<string>(["IDR", "USD", "SGD", "JPY"]);
 const VALID_TYPES = new Set<string>(["income", "expense", "transfer", "adjustment"]);
 const VALID_STATUSES = new Set<string>(["draft", "posted", "voided"]);
-const VALID_VIEWS = new Set<string>(["active", "audit"]);
+const VALID_VIEWS = new Set<string>(["active", "drafts", "audit"]);
 
 export interface TransactionCursorPayload {
   local_date: string;
@@ -228,7 +228,7 @@ export function parseTransactionPageQuery(
     const viewRaw = sp.get("view") ?? "";
     if (!VALID_VIEWS.has(viewRaw)) {
       throw new ValidationError(
-        "Parameter view tidak valid. Gunakan active atau audit.",
+        "Parameter view tidak valid. Gunakan active, drafts, atau audit.",
         "invalid_view"
       );
     }

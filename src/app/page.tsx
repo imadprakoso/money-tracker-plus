@@ -93,16 +93,24 @@ export default function DashboardPage() {
   const confirmDraft = async (txId: string) => {
     setActionBusyId(txId);
     setFeedback(null);
+    setErrorMsg(null);
     try {
-      const res = await fetch(`/api/transactions/${txId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "posted" }),
+      const res = await fetch(`/api/transactions/${txId}/post`, {
+        method: "POST",
       });
+      const json = await res.json().catch(() => ({}));
       if (res.ok) {
         setFeedback("Draf berhasil diposting.");
         await loadDashboard(month);
+      } else {
+        setErrorMsg(
+          typeof json.error === "string"
+            ? json.error
+            : "Gagal memposting draft."
+        );
       }
+    } catch {
+      setErrorMsg("Gagal memposting draft.");
     } finally {
       setActionBusyId(null);
     }
@@ -235,6 +243,7 @@ export default function DashboardPage() {
           <DraftReviewStrip
             drafts={bookData.bookDrafts}
             busyId={actionBusyId}
+            onSelect={(id) => setSelectedTxId(id)}
             onPost={confirmDraft}
             onDelete={deleteDraft}
           />

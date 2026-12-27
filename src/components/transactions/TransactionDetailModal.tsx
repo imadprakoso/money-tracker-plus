@@ -72,6 +72,7 @@ export function TransactionDetailModal({
   accounts,
   categories,
   readOnly = false,
+  initialMode = "view",
   onSelectTransaction,
   onMutated,
   onClose,
@@ -81,12 +82,16 @@ export function TransactionDetailModal({
   accounts: AccountBalanceCandidate[];
   categories: Category[];
   readOnly?: boolean;
+  initialMode?: "view" | "edit";
   onSelectTransaction: (id: string) => void;
   onMutated: (message: string) => Promise<void>;
   onClose: () => void;
 }) {
   const { language, t } = useApp();
-  const [mode, setMode] = useState<"view" | "edit" | "correct" | "void" | "delete" | "post">("view");
+  const isDraftInit = tx.status === "draft";
+  const [mode, setMode] = useState<"view" | "edit" | "correct" | "void" | "delete" | "post">(
+    initialMode === "edit" && isDraftInit && !readOnly ? "edit" : "view"
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -99,6 +104,7 @@ export function TransactionDetailModal({
   );
 
   // Draft & Posted edit form fields
+  const [editType, setEditType] = useState<Transaction["type"]>(tx.type);
   const [editAmount, setEditAmount] = useState(initialAmountStr);
   const [editDate, setEditDate] = useState(tx.local_date);
   const [editTime, setEditTime] = useState(initialTime);
@@ -108,6 +114,7 @@ export function TransactionDetailModal({
   );
   const [editCategoryId, setEditCategoryId] = useState(tx.category_id ?? "");
   const [editDesc, setEditDesc] = useState(initialDesc);
+  const [editNotes, setEditNotes] = useState(tx.notes ?? "");
   const [editReason, setEditReason] = useState("");
 
   // Stable idempotency key per distinct correction payload so retries never double-apply
@@ -288,6 +295,7 @@ export function TransactionDetailModal({
   ]);
 
   const resetEditFields = () => {
+    setEditType(tx.type);
     setEditAmount(initialAmountStr);
     setEditDate(tx.local_date);
     setEditTime(initialTime);
@@ -295,6 +303,7 @@ export function TransactionDetailModal({
     setEditDestAccountId(tx.destination_account_id ?? "");
     setEditCategoryId(tx.category_id ?? "");
     setEditDesc(initialDesc);
+    setEditNotes(tx.notes ?? "");
     setEditReason("");
     setError(null);
     setConfirmDiscard(false);
@@ -348,19 +357,46 @@ export function TransactionDetailModal({
     setMode("view");
   };
 
-  const handleSaveDraftEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
+  const buildDraftPatch = (): { error: string } | { patch: Record<string, unknown> } => {
     const parsedAmt = parseAmountInputToMinor(editAmount, tx.currency);
-    if (!parsedAmt) {
-      setError("Nominal tidak valid.");
-      return;
+    if (!parsedAmt || parsedAmt <= 0) {
+      return { error: "Nominal tidak valid." };
     }
     let nextOccurredAt: string;
     try {
       nextOccurredAt = localDateAndTimeToJakartaIso(editDate, editTime);
     } catch {
-      setError("Tanggal atau waktu transaksi tidak valid.");
+      return { error: "Tanggal atau waktu transaksi tidak valid." };
+    }
+    const nextIsTransfer = editType === "transfer";
+    if (nextIsTransfer && (!editDestAccountId || editDestAccountId === editAccountId)) {
+      return { error: "Akun asal dan akun tujuan harus berbeda." };
+    }
+    if (editType === "adjustment" && !editDesc.trim() && !editNotes.trim()) {
+      return { error: "Alasan penyesuaian wajib diisi pada deskripsi atau catatan." };
+    }
+    return {
+      patch: {
+        type: editType,
+        local_date: editDate,
+        occurred_at: nextOccurredAt,
+        amount_minor: parsedAmt,
+        description: editDesc,
+        notes: editNotes,
+        account_id: editAccountId,
+        destination_account_id: nextIsTransfer ? editDestAccountId : null,
+        category_id: nextIsTransfer ? null : editCategoryId || null,
+      },
+    };
+  };
+
+  const handleSaveDraftEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    setError(null);
+    const built = buildDraftPatch();
+    if ("error" in built) {
+      setError(built.error);
       return;
     }
     setBusy(true);
@@ -368,14 +404,7 @@ export function TransactionDetailModal({
       const res = await fetch(`/api/transactions/${tx.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          local_date: editDate,
-          occurred_at: nextOccurredAt,
-          amount_minor: parsedAmt,
-          description: editDesc,
-          account_id: editAccountId,
-          category_id: isTransfer ? null : editCategoryId || null,
-        }),
+        body: JSON.stringify(built.patch),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -387,6 +416,49 @@ export function TransactionDetailModal({
         return;
       }
       await onMutated("Draf diperbarui.");
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveAndPostDraft = async () => {
+    if (busy) return;
+    setError(null);
+    const built = buildDraftPatch();
+    if ("error" in built) {
+      setError(built.error);
+      return;
+    }
+    setBusy(true);
+    try {
+      const saveRes = await fetch(`/api/transactions/${tx.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(built.patch),
+      });
+      const saveJson = await saveRes.json().catch(() => ({}));
+      if (!saveRes.ok) {
+        setError(
+          typeof saveJson.error === "string"
+            ? saveJson.error
+            : "Gagal menyimpan perubahan draft."
+        );
+        return;
+      }
+      const postRes = await fetch(`/api/transactions/${tx.id}/post`, {
+        method: "POST",
+      });
+      const postJson = await postRes.json().catch(() => ({}));
+      if (!postRes.ok) {
+        setError(
+          typeof postJson.error === "string"
+            ? postJson.error
+            : "Gagal memposting draft."
+        );
+        return;
+      }
+      await onMutated("Draf berhasil diposting.");
       onClose();
     } finally {
       setBusy(false);
@@ -949,6 +1021,57 @@ export function TransactionDetailModal({
         </form>
       ) : mode === "edit" ? (
         <form onSubmit={handleSaveDraftEdit} className="space-y-4">
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-2xl border border-line bg-muted/40 p-3.5 text-xs">
+            <div>
+              <dt className="text-secondary">{t("Sumber")}</dt>
+              <dd className="font-medium text-foreground">
+                {t(formatInputSourceLabel(tx.input_source))}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-secondary">{t("Mata Uang")}</dt>
+              <dd className="font-medium text-foreground tabular-nums">{tx.currency}</dd>
+            </div>
+            {tx.receipt_id && (
+              <div className="col-span-2">
+                <dt className="text-secondary">{t("Lampiran struk")}</dt>
+                <dd className="font-medium text-foreground">{t("Terlampir")}</dd>
+              </div>
+            )}
+          </dl>
+
+          <label className="field">
+            <span>{t("Jenis transaksi")}</span>
+            <select
+              value={editType}
+              onChange={(e) => {
+                const nextType = e.target.value as Transaction["type"];
+                setEditType(nextType);
+                if (nextType === "transfer") {
+                  setEditCategoryId("");
+                  if (!editDestAccountId || editDestAccountId === editAccountId) {
+                    const alt = eligibleAccounts.find((a) => a.id !== editAccountId);
+                    setEditDestAccountId(alt?.id ?? "");
+                  }
+                } else {
+                  setEditDestAccountId("");
+                  const currentCat = categories.find((c) => c.id === editCategoryId);
+                  if (currentCat && nextType !== "adjustment" && currentCat.kind !== nextType) {
+                    setEditCategoryId("");
+                  }
+                }
+              }}
+              className="control"
+            >
+              <option value="expense">{t("Pengeluaran")}</option>
+              <option value="income">{t("Pemasukan")}</option>
+              <option value="transfer">{t("Transfer")}</option>
+              {tx.type === "adjustment" && (
+                <option value="adjustment">{t("Penyesuaian")}</option>
+              )}
+            </select>
+          </label>
+
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <label className="field">
               <span>{t("Tanggal")}</span>
@@ -971,6 +1094,7 @@ export function TransactionDetailModal({
               />
             </label>
           </div>
+
           <label className="field">
             <span>
               {t("Nominal")} ({tx.currency})
@@ -984,56 +1108,106 @@ export function TransactionDetailModal({
               required
             />
           </label>
-          <label className="field">
-            <span>{t("Akun")}</span>
-            <select
-              value={editAccountId}
-              onChange={(e) => setEditAccountId(e.target.value)}
-              className="control"
-            >
-              {accounts
-                .filter(
-                  (a) =>
-                    a.currency === tx.currency &&
-                    (!a.is_archived || a.id === editAccountId)
-                )
-                .map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-            </select>
-          </label>
-          {!isTransfer && (
-            <label className="field">
-              <span>{t("Kategori")}</span>
-              <select
-                value={editCategoryId}
-                onChange={(e) => setEditCategoryId(e.target.value)}
-                className="control"
-              >
-                <option value="">{t("Lainnya")}</option>
-                {categories
-                  .filter(
-                    (c) => c.kind === (tx.type === "income" ? "income" : "expense")
-                  )
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {t(c.name)}
+
+          {editType === "transfer" ? (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <label className="field">
+                <span>{t("Akun asal")}</span>
+                <select
+                  value={editAccountId}
+                  onChange={(e) => setEditAccountId(e.target.value)}
+                  className="control"
+                >
+                  {eligibleAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
                     </option>
                   ))}
-              </select>
-            </label>
+                </select>
+              </label>
+              <label className="field">
+                <span>{t("Akun tujuan")}</span>
+                <select
+                  value={editDestAccountId}
+                  onChange={(e) => setEditDestAccountId(e.target.value)}
+                  className="control"
+                >
+                  <option value="">{t("Pilih akun tujuan")}</option>
+                  {eligibleAccounts.map((a) => (
+                    <option
+                      key={a.id}
+                      value={a.id}
+                      disabled={a.id === editAccountId}
+                    >
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          ) : (
+            <>
+              <label className="field">
+                <span>{t("Akun")}</span>
+                <select
+                  value={editAccountId}
+                  onChange={(e) => setEditAccountId(e.target.value)}
+                  className="control"
+                >
+                  {eligibleAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>{t("Kategori")}</span>
+                <select
+                  value={editCategoryId}
+                  onChange={(e) => setEditCategoryId(e.target.value)}
+                  className="control"
+                >
+                  <option value="">{t("Lainnya")}</option>
+                  {categories
+                    .filter(
+                      (c) =>
+                        c.kind === (editType === "income" ? "income" : "expense") &&
+                        (!c.is_archived || c.id === editCategoryId)
+                    )
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {t(c.name)}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            </>
           )}
+
           <label className="field">
-            <span>{t("Catatan")}</span>
+            <span>{t("Deskripsi")}</span>
             <input
               type="text"
+              maxLength={240}
               value={editDesc}
+              placeholder={tx.merchant ?? undefined}
               onChange={(e) => setEditDesc(e.target.value)}
               className="control"
             />
           </label>
+
+          <label className="field">
+            <span>{t("Catatan tambahan")}</span>
+            <textarea
+              rows={2}
+              maxLength={1000}
+              value={editNotes}
+              onChange={(e) => setEditNotes(e.target.value)}
+              className="control h-auto py-2.5"
+            />
+          </label>
+
           <div className="flex flex-wrap justify-end gap-2 pt-2">
             <button
               type="button"
@@ -1043,8 +1217,16 @@ export function TransactionDetailModal({
             >
               {t("Batal")}
             </button>
-            <button type="submit" className="cta" disabled={busy}>
-              {t("Simpan")}
+            <button type="submit" className="quiet" disabled={busy}>
+              {busy ? t("Menyimpan…") : t("Simpan Draf")}
+            </button>
+            <button
+              type="button"
+              className="cta"
+              onClick={() => void handleSaveAndPostDraft()}
+              disabled={busy}
+            >
+              {t("Posting Transaksi")}
             </button>
           </div>
         </form>

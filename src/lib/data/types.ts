@@ -197,6 +197,7 @@ export type TransactionPageQuery = ParsedTransactionPageQuery;
 export interface TransactionPageResult {
   transactions: Transaction[];
   total_count: number;
+  draft_count?: number;
   next_cursor: string | null;
   has_more: boolean;
 }
@@ -306,6 +307,11 @@ export interface LedgerRepository {
     txId: string,
     actor?: string
   ): Promise<Transaction | null>;
+  postDraftIfPending(
+    ownerId: string,
+    txId: string,
+    actor?: string
+  ): Promise<{ transaction: Transaction; already_posted: boolean } | null>;
   voidTransaction(
     ownerId: string,
     txId: string,
