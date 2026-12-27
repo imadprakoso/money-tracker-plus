@@ -52,6 +52,8 @@ import type {
   CorrectionStrategy,
   EditableTransactionField,
 } from "@/domain/transaction-correction";
+import { validateDraftForPosting } from "@/domain/draft-review";
+import { isPendingDraftTransaction } from "@/domain/transaction-visibility";
 import { assertIntegerMinor } from "@/domain/money";
 import { normalizeTransactionProvenance } from "@/domain/provenance";
 import { filterTransactions, type BalanceLedgerRow, type SplitCategoryRef } from "@/domain/ledger";
@@ -949,6 +951,11 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       // Explicit exact compatibility fallback for split-category union, tags, or free-text search.
       // Preserves exact canonical filterTransactions() semantics and deterministic cursor ordering.
       const all = await this.listTransactions(ownerId);
+      const draftCount = all.filter(
+        (t) =>
+          isPendingDraftTransaction(t) &&
+          (!query.currency ? true : t.currency === query.currency)
+      ).length;
       const filtered = filterTransactions(all, {
         startDate: query.startDate,
         endDate: query.endDate,
@@ -973,6 +980,7 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       return {
         transactions: pageRows,
         total_count: filtered.length,
+        draft_count: draftCount,
         has_more: hasMore,
         next_cursor:
           hasMore && last
@@ -1012,6 +1020,27 @@ export class SupabaseLedgerRepository implements LedgerRepository {
         .eq("status", "posted")
         .is("voided_at", null)
         .is("reverses_transaction_id", null);
+    } else if (query.view === "drafts") {
+      countQuery = countQuery
+        .eq("status", "draft")
+        .is("voided_at", null)
+        .is("reverses_transaction_id", null);
+      dataQuery = dataQuery
+        .eq("status", "draft")
+        .is("voided_at", null)
+        .is("reverses_transaction_id", null);
+    }
+
+    let draftCountQuery = this.client
+      .from("transactions")
+      .select("id", { count: "exact", head: true })
+      .eq("owner_id", ownerId)
+      .eq("status", "draft")
+      .is("deleted_at", null)
+      .is("voided_at", null)
+      .is("reverses_transaction_id", null);
+    if (query.currency) {
+      draftCountQuery = draftCountQuery.eq("currency", query.currency);
     }
 
     if (query.currency) {
@@ -1048,9 +1077,14 @@ export class SupabaseLedgerRepository implements LedgerRepository {
       .order("id", { ascending: false })
       .limit(query.limit + 1);
 
-    const [countRes, dataRes] = await Promise.all([countQuery, orderedDataQuery]);
+    const [countRes, dataRes, draftCountRes] = await Promise.all([
+      countQuery,
+      orderedDataQuery,
+      draftCountQuery,
+    ]);
     if (countRes.error) throw new Error(countRes.error.message);
     if (dataRes.error) throw new Error(dataRes.error.message);
+    if (draftCountRes.error) throw new Error(draftCountRes.error.message);
 
     if (countRes.count === null) {
       throw new Error("gagal menghitung total transaksi");
@@ -1062,6 +1096,7 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     return {
       transactions: pageRows,
       total_count: countRes.count,
+      draft_count: draftCountRes.count ?? 0,
       has_more: hasMore,
       next_cursor:
         hasMore && last
@@ -1229,12 +1264,41 @@ export class SupabaseLedgerRepository implements LedgerRepository {
     }
 
     const nextAccountId = input.account_id ?? prev.account_id;
+    const srcAcc = await this.getAccount(ownerId, nextAccountId);
+    if (!srcAcc) {
+      throw new ValidationError("Account not found or unauthorized", "invalid_account");
+    }
+    if (srcAcc.currency !== prev.currency) {
+      throw new ValidationError("Mata uang akun tidak sesuai dengan draf.", "currency_mismatch");
+    }
+    if (srcAcc.is_archived && srcAcc.id !== prev.account_id) {
+      throw new ValidationError("Akun yang diarsipkan tidak dapat dipilih.", "archived_account");
+    }
+
     const nextDestId =
       input.destination_account_id !== undefined
         ? input.destination_account_id
         : prev.destination_account_id;
-    if (nextType === "transfer" && (!nextDestId || nextDestId === nextAccountId)) {
-      throw new ValidationError("Transfer requires a distinct destination account");
+    if (nextType === "transfer") {
+      if (!nextDestId || nextDestId === nextAccountId) {
+        throw new ValidationError("Transfer requires a distinct destination account");
+      }
+      const destAcc = await this.getAccount(ownerId, nextDestId);
+      if (!destAcc) {
+        throw new ValidationError("Destination account not found or unauthorized", "invalid_transfer_destination");
+      }
+      if (destAcc.currency !== prev.currency) {
+        throw new ValidationError(
+          "Akun tujuan transfer harus menggunakan mata uang yang sama.",
+          "currency_mismatch"
+        );
+      }
+      if (destAcc.is_archived && destAcc.id !== prev.destination_account_id) {
+        throw new ValidationError(
+          "Akun tujuan yang diarsipkan tidak dapat dipilih.",
+          "archived_account"
+        );
+      }
     }
 
     const nextAmount =
@@ -1278,6 +1342,21 @@ export class SupabaseLedgerRepository implements LedgerRepository {
         } else {
           const cat = await this.getCategory(ownerId, input.category_id);
           if (!cat) throw new ValidationError("Category not found or unauthorized");
+          if (
+            (nextType === "expense" || nextType === "income") &&
+            cat.kind !== nextType
+          ) {
+            throw new ValidationError(
+              `Kategori "${cat.name}" tidak sesuai dengan jenis transaksi ${nextType}.`,
+              "category_kind_mismatch"
+            );
+          }
+          if (cat.is_archived && cat.id !== prev.category_id) {
+            throw new ValidationError(
+              "Kategori yang diarsipkan tidak dapat dipilih.",
+              "archived_category"
+            );
+          }
           patch.category_name_snapshot = cat.name;
         }
       }
@@ -1339,14 +1418,55 @@ export class SupabaseLedgerRepository implements LedgerRepository {
   }
 
   async postDraft(ownerId: string, txId: string): Promise<Transaction | null> {
+    const res = await this.postDraftIfPending(ownerId, txId);
+    return res ? res.transaction : null;
+  }
+
+  async postDraftIfPending(
+    ownerId: string,
+    txId: string
+  ): Promise<{ transaction: Transaction; already_posted: boolean } | null> {
     const prev = await this.getTransaction(ownerId, txId);
     if (!prev) return null;
     assertCanPostTransaction(prev);
-    const { data, error } = await this.client.rpc("post_draft_atomic", {
-      p_tx_id: txId,
-    });
-    if (error || !data) return null;
-    return this.getTransaction(ownerId, txId);
+    if (prev.status === "posted") {
+      return { transaction: prev, already_posted: true };
+    }
+
+    const [accounts, categories] = await Promise.all([
+      this.listAccounts(ownerId, true),
+      this.listCategories(ownerId, true),
+    ]);
+    validateDraftForPosting({ tx: prev, accounts, categories });
+
+    // Conditional atomic transition ensures concurrent requests cannot double-post
+    const { data: updatedRow, error } = await this.client
+      .from("transactions")
+      .update({ status: "posted" })
+      .eq("owner_id", ownerId)
+      .eq("id", txId)
+      .eq("status", "draft")
+      .is("deleted_at", null)
+      .is("voided_at", null)
+      .is("reverses_transaction_id", null)
+      .select("id")
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    const current = await this.getTransaction(ownerId, txId);
+    if (!current) return null;
+    if (!updatedRow) {
+      assertCanPostTransaction(current);
+      if (current.status === "posted") {
+        return { transaction: current, already_posted: true };
+      }
+      throw new ConflictError("Draf tidak lagi dalam status pending.", "stale_draft");
+    }
+
+    return { transaction: current, already_posted: false };
   }
 
   async voidTransaction(

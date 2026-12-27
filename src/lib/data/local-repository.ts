@@ -54,6 +54,8 @@ import {
   planTransactionCorrection,
   type CorrectTransactionInput,
 } from "@/domain/transaction-correction";
+import { validateDraftForPosting } from "@/domain/draft-review";
+import { isPendingDraftTransaction } from "@/domain/transaction-visibility";
 import { assertIntegerMinor } from "@/domain/money";
 import { normalizeTransactionProvenance } from "@/domain/provenance";
 import { ConfigurationError, isDemoAuthEnabled, isProduction } from "@/lib/config";
@@ -944,6 +946,11 @@ export class LocalLedgerRepository implements LedgerRepository {
   ): Promise<TransactionPageResult> {
     const store = this.readStore();
     const ownerTxs = store.transactions.filter((t) => t.owner_id === ownerId && !t.deleted_at);
+    const draftCount = ownerTxs.filter(
+      (t) =>
+        isPendingDraftTransaction(t) &&
+        (!query.currency ? true : t.currency === query.currency)
+    ).length;
     const filtered = filterTransactions(ownerTxs, {
       startDate: query.startDate,
       endDate: query.endDate,
@@ -968,6 +975,7 @@ export class LocalLedgerRepository implements LedgerRepository {
     return {
       transactions: pageRows,
       total_count: filtered.length,
+      draft_count: draftCount,
       has_more: hasMore,
       next_cursor:
         hasMore && last
@@ -1364,6 +1372,12 @@ export class LocalLedgerRepository implements LedgerRepository {
         (a) => a.id === nextAccountId && a.owner_id === ownerId
       );
       if (!acc) throw new Error("Account not found or unauthorized");
+      if (acc.currency !== prev.currency) {
+        throw new ValidationError("Mata uang akun tidak sesuai dengan draf.", "currency_mismatch");
+      }
+      if (acc.is_archived && acc.id !== prev.account_id) {
+        throw new ValidationError("Akun yang diarsipkan tidak dapat dipilih.", "archived_account");
+      }
 
       let nextDestId =
         input.destination_account_id !== undefined
@@ -1379,6 +1393,18 @@ export class LocalLedgerRepository implements LedgerRepository {
           (a) => a.id === nextDestId && a.owner_id === ownerId
         );
         if (!destAcc) throw new Error("Destination account not found or unauthorized");
+        if (destAcc.currency !== prev.currency) {
+          throw new ValidationError(
+            "Akun tujuan transfer harus menggunakan mata uang yang sama.",
+            "currency_mismatch"
+          );
+        }
+        if (destAcc.is_archived && destAcc.id !== prev.destination_account_id) {
+          throw new ValidationError(
+            "Akun tujuan yang diarsipkan tidak dapat dipilih.",
+            "archived_account"
+          );
+        }
         nextTransferGroup = nextTransferGroup ?? crypto.randomUUID();
       } else {
         nextDestId = null;
@@ -1396,6 +1422,21 @@ export class LocalLedgerRepository implements LedgerRepository {
           (c) => c.id === nextCatId && c.owner_id === ownerId
         );
         if (!cat) throw new Error("Category not found or unauthorized");
+        if (
+          (nextType === "expense" || nextType === "income") &&
+          cat.kind !== nextType
+        ) {
+          throw new ValidationError(
+            `Kategori "${cat.name}" tidak sesuai dengan jenis transaksi ${nextType}.`,
+            "category_kind_mismatch"
+          );
+        }
+        if (cat.is_archived && cat.id !== prev.category_id) {
+          throw new ValidationError(
+            "Kategori yang diarsipkan tidak dapat dipilih.",
+            "archived_category"
+          );
+        }
         nextCatSnap = cat.name;
       } else {
         nextCatSnap = null;
@@ -1491,6 +1532,15 @@ export class LocalLedgerRepository implements LedgerRepository {
     txId: string,
     actor = ownerId
   ): Promise<Transaction | null> {
+    const res = await this.postDraftIfPending(ownerId, txId, actor);
+    return res ? res.transaction : null;
+  }
+
+  async postDraftIfPending(
+    ownerId: string,
+    txId: string,
+    actor = ownerId
+  ): Promise<{ transaction: Transaction; already_posted: boolean } | null> {
     return this.withLock(() => {
       const store = this.readStore();
       const idx = store.transactions.findIndex(
@@ -1501,8 +1551,15 @@ export class LocalLedgerRepository implements LedgerRepository {
       assertCanPostTransaction(prev);
       // Idempotent guard: already posted -> return unchanged without extra audit write
       if (prev.status === "posted") {
-        return prev;
+        return { transaction: prev, already_posted: true };
       }
+
+      validateDraftForPosting({
+        tx: prev,
+        accounts: store.accounts.filter((a) => a.owner_id === ownerId),
+        categories: store.categories.filter((c) => c.owner_id === ownerId),
+      });
+
       const updated: Transaction = {
         ...prev,
         status: "posted",
@@ -1521,7 +1578,7 @@ export class LocalLedgerRepository implements LedgerRepository {
         updated as unknown as Record<string, unknown>
       );
       this.writeStore(store);
-      return updated;
+      return { transaction: updated, already_posted: false };
     });
   }
 

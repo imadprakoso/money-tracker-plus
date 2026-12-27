@@ -201,7 +201,7 @@ test.describe("Transaction time & deterministic newest-first ordering", () => {
     await expect(draftDialog).toContainText("10.25 WIB");
     await draftDialog.getByRole("button", { name: "Edit" }).click();
     await draftDialog.locator('input[type="date"]').fill("2026-12-23");
-    await draftDialog.getByRole("button", { name: "Simpan" }).click();
+    await draftDialog.getByRole("button", { name: "Simpan Draf" }).click();
     await expect(draftDialog).not.toBeVisible();
 
     await page.goto(`/transactions?inspect=${draftId}`);
@@ -210,7 +210,7 @@ test.describe("Transaction time & deterministic newest-first ordering", () => {
 
     await page.getByRole("dialog").getByRole("button", { name: "Edit" }).click();
     await page.getByRole("dialog").locator('input[type="time"]').fill("16:40");
-    await page.getByRole("dialog").getByRole("button", { name: "Simpan" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Simpan Draf" }).click();
     await expect(page.getByRole("dialog")).not.toBeVisible();
 
     await page.goto(`/transactions?inspect=${draftId}`);

@@ -11,7 +11,7 @@ import type {
 import type { Category, CurrencyCode, Transaction } from "@/domain/types";
 import { useApp } from "@/components/Providers";
 import { PrivateMoney } from "@/components/ui/VisibilityButton";
-import { formatDateShort } from "@/components/ui/formatters";
+import { formatDateShort, formatInputSourceLabel } from "@/components/ui/formatters";
 import {
   resolveTargetVisual,
   type PaletteColor,
@@ -59,11 +59,13 @@ function ProgressBar({
 export function DraftReviewStrip({
   drafts,
   busyId,
+  onSelect,
   onPost,
   onDelete,
 }: {
   drafts: Transaction[];
   busyId: string | null;
+  onSelect?: (id: string) => void;
   onPost: (id: string) => void;
   onDelete: (id: string) => void;
 }) {
@@ -87,7 +89,7 @@ export function DraftReviewStrip({
           </div>
         </div>
         <Link
-          href="/transactions"
+          href="/transactions?view=drafts"
           className="text-xs font-medium text-primary hover:underline"
         >
           {t("Lihat Semua")}
@@ -100,17 +102,22 @@ export function DraftReviewStrip({
             key={tx.id}
             className="flex flex-wrap items-center justify-between gap-3 py-3"
           >
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-medium">
+            <button
+              type="button"
+              onClick={() => onSelect?.(tx.id)}
+              className="group min-w-0 flex-1 text-left focus-visible:outline focus-visible:outline-primary"
+            >
+              <p className="truncate font-medium group-hover:text-primary">
                 {getTransactionDisplayTitle(tx, {
                   fallback: "Draft Transaksi",
                 })}
               </p>
               <p className="text-xs text-secondary tabular-nums">
-                {formatDateShort(tx.local_date, language)} · {tx.input_source} ·{" "}
+                {formatDateShort(tx.local_date, language)} ·{" "}
+                {t(formatInputSourceLabel(tx.input_source))} ·{" "}
                 <PrivateMoney minor={tx.amount_minor} currency={tx.currency} />
               </p>
-            </div>
+            </button>
             <div className="flex shrink-0 items-center gap-2">
               <button
                 type="button"

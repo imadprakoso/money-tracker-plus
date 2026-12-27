@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeftRight,
   ChevronLeft,
@@ -24,8 +24,16 @@ import {
   groupAuditTransactions,
   type TransactionVisibilityView,
 } from "@/domain/transaction-visibility";
+import {
+  parseTransactionsTab,
+  reconcileDraftSelection,
+  type BulkDraftDeleteResponse,
+  type BulkDraftPostResponse,
+} from "@/domain/draft-review";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { TransactionDetailModal } from "@/components/transactions/TransactionDetailModal";
 import { AuditHistoryList } from "@/components/transactions/AuditHistoryList";
+import { DraftsList } from "@/components/transactions/DraftsList";
 import { getTransactionDisplayTitle } from "@/components/transactions/transaction-display";
 
 const PAGE_SIZE = 20;
@@ -36,12 +44,14 @@ interface TransactionsPageResponse {
   page?: {
     limit: number;
     total_count: number;
+    draft_count?: number;
     next_cursor: string | null;
     has_more: boolean;
   };
 }
 
 export default function TransactionsPage() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const { currency, hidden, language, t } = useApp();
 
@@ -51,8 +61,14 @@ export default function TransactionsPage() {
   const [loading, setLoading] = useState(true);
 
   const [activeTab, setActiveTab] = useState<TransactionVisibilityView>(() =>
-    searchParams.get("tab") === "audit" ? "audit" : "active"
+    parseTransactionsTab({
+      view: searchParams.get("view"),
+      tab: searchParams.get("tab"),
+    })
   );
+  const [draftCount, setDraftCount] = useState(0);
+
+  // Filters for Posted Transactions & Voided/Reversals tabs
   const [accountFilter, setAccountFilter] = useState(
     searchParams.get("accountId") || searchParams.get("account") || ""
   );
@@ -61,6 +77,29 @@ export default function TransactionsPage() {
   );
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
+
+  // Independent filters for Drafts tab
+  const [draftSearch, setDraftSearch] = useState("");
+  const [draftType, setDraftType] = useState("");
+  const [draftAccountFilter, setDraftAccountFilter] = useState("");
+  const [draftCategoryFilter, setDraftCategoryFilter] = useState("");
+  const [draftStartDate, setDraftStartDate] = useState("");
+  const [draftEndDate, setDraftEndDate] = useState("");
+
+  // Draft multi-selection & bulk action states
+  const [selectedDraftIds, setSelectedDraftIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [draftBusyId, setDraftBusyId] = useState<string | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [confirmDraftAction, setConfirmDraftAction] = useState<
+    | null
+    | { kind: "bulk_post"; ids: string[] }
+    | { kind: "bulk_delete"; ids: string[] }
+    | { kind: "single_post"; id: string }
+    | { kind: "single_delete"; id: string }
+  >(null);
+  const [detailInitialMode, setDetailInitialMode] = useState<"view" | "edit">("view");
 
   // Cursor stack bound to the active currency so switching books never fires a cross-currency cursor request
   const [pageState, setPageState] = useState<{
@@ -99,8 +138,10 @@ export default function TransactionsPage() {
   const urlInspect = searchParams.get("inspect");
   const urlAccountId = searchParams.get("accountId") || searchParams.get("account") || "";
   const urlCategoryId = searchParams.get("categoryId") || "";
-  const urlTab: TransactionVisibilityView =
-    searchParams.get("tab") === "audit" ? "audit" : "active";
+  const urlTab: TransactionVisibilityView = parseTransactionsTab({
+    view: searchParams.get("view"),
+    tab: searchParams.get("tab"),
+  });
   const prevUrlSyncRef = useRef({
     inspect: urlInspect,
     accountId: urlAccountId,
@@ -110,6 +151,7 @@ export default function TransactionsPage() {
   useEffect(() => {
     const prev = prevUrlSyncRef.current;
     if (prev.inspect !== urlInspect && urlInspect) {
+      setDetailInitialMode("view");
       setSelectedId(urlInspect);
     }
     if (prev.accountId !== urlAccountId) {
@@ -122,6 +164,7 @@ export default function TransactionsPage() {
     }
     if (prev.tab !== urlTab) {
       setActiveTab(urlTab);
+      setSelectedDraftIds(new Set());
       setPageState({ currency, stack: [null] });
     }
     prevUrlSyncRef.current = {
@@ -134,16 +177,42 @@ export default function TransactionsPage() {
 
   const currentPage = cursorStack.length;
   const activeCursor = cursorStack[cursorStack.length - 1] ?? null;
-  const badDateRange = Boolean(startDate && endDate && startDate > endDate);
+  const isDraftsTab = activeTab === "drafts";
+  const badDateRange = isDraftsTab
+    ? Boolean(draftStartDate && draftEndDate && draftStartDate > draftEndDate)
+    : Boolean(startDate && endDate && startDate > endDate);
 
   const buildFilterQuery = useCallback(() => {
     const p = new URLSearchParams();
-    if (accountFilter) p.set("accountId", accountFilter);
-    if (categoryFilter) p.set("categoryId", categoryFilter);
-    if (startDate) p.set("startDate", startDate);
-    if (endDate) p.set("endDate", endDate);
+    if (isDraftsTab) {
+      if (draftAccountFilter) p.set("accountId", draftAccountFilter);
+      if (draftCategoryFilter && draftType !== "transfer") {
+        p.set("categoryId", draftCategoryFilter);
+      }
+      if (draftType) p.set("type", draftType);
+      if (draftStartDate) p.set("startDate", draftStartDate);
+      if (draftEndDate) p.set("endDate", draftEndDate);
+      if (draftSearch.trim()) p.set("search", draftSearch.trim());
+    } else {
+      if (accountFilter) p.set("accountId", accountFilter);
+      if (categoryFilter) p.set("categoryId", categoryFilter);
+      if (startDate) p.set("startDate", startDate);
+      if (endDate) p.set("endDate", endDate);
+    }
     return p.toString();
-  }, [accountFilter, categoryFilter, startDate, endDate]);
+  }, [
+    accountFilter,
+    categoryFilter,
+    draftAccountFilter,
+    draftCategoryFilter,
+    draftEndDate,
+    draftSearch,
+    draftStartDate,
+    draftType,
+    endDate,
+    isDraftsTab,
+    startDate,
+  ]);
 
   // Load account & category metadata once on mount
   useEffect(() => {
@@ -223,8 +292,17 @@ export default function TransactionsPage() {
         }
         setTransactions(rows);
         setTotalCount(body.page?.total_count ?? rows.length);
+        if (typeof body.page?.draft_count === "number") {
+          setDraftCount(body.page.draft_count);
+        }
         setNextCursor(body.page?.next_cursor ?? null);
         setHasMore(Boolean(body.page?.has_more));
+        if (activeTab === "drafts") {
+          const visibleIds = rows.map((r) => r.id);
+          setSelectedDraftIds((prev) => reconcileDraftSelection(prev, visibleIds));
+        } else {
+          setSelectedDraftIds((prev) => (prev.size > 0 ? new Set() : prev));
+        }
       } catch (error) {
         if (
           (error instanceof DOMException && error.name === "AbortError") ||
@@ -252,7 +330,10 @@ export default function TransactionsPage() {
   }, [activeCursor, currentPage, loadPage]);
 
   // Reset pagination whenever filters change via explicit handlers
-  const resetToFirstPage = () => setPageState({ currency, stack: [null] });
+  const resetToFirstPage = () => {
+    setSelectedDraftIds(new Set());
+    setPageState({ currency, stack: [null] });
+  };
 
   const fetchTransactionById = useCallback(async (txId: string, clearSelectionOnFail = false) => {
     if (!txId || inflightDetailIdsRef.current.has(txId) || failedDetailIdsRef.current.has(txId)) {
@@ -339,10 +420,15 @@ export default function TransactionsPage() {
     }
   }, [detailCache, fetchTransactionById, selectedId, transactions]);
 
-  const activeFilterCount =
-    (startDate || endDate ? 1 : 0) +
-    (categoryFilter ? 1 : 0) +
-    (accountFilter ? 1 : 0);
+  const activeFilterCount = isDraftsTab
+    ? (draftStartDate || draftEndDate ? 1 : 0) +
+      (draftCategoryFilter && draftType !== "transfer" ? 1 : 0) +
+      (draftAccountFilter ? 1 : 0) +
+      (draftType ? 1 : 0) +
+      (draftSearch.trim() ? 1 : 0)
+    : (startDate || endDate ? 1 : 0) +
+      (categoryFilter ? 1 : 0) +
+      (accountFilter ? 1 : 0);
 
   const bookAccounts = useMemo(
     () => accounts.filter((a) => a.currency === currency),
@@ -377,23 +463,165 @@ export default function TransactionsPage() {
   const switchTab = (nextTab: TransactionVisibilityView) => {
     if (nextTab === activeTab) return;
     setActiveTab(nextTab);
+    setSelectedDraftIds(new Set());
     setPageState({ currency, stack: [null] });
     setMsg(null);
     setErr(null);
     if (typeof window !== "undefined") {
       const nextUrl = new URL(window.location.href);
-      if (nextTab === "audit") nextUrl.searchParams.set("tab", "audit");
-      else nextUrl.searchParams.delete("tab");
-      window.history.replaceState(null, "", nextUrl.toString());
+      nextUrl.searchParams.delete("tab");
+      if (nextTab === "active") nextUrl.searchParams.delete("view");
+      else nextUrl.searchParams.set("view", nextTab);
+      const href = `${nextUrl.pathname}${nextUrl.search}`;
+      router.push(href, { scroll: false });
     }
   };
 
   const resetFilters = () => {
-    setAccountFilter("");
-    setCategoryFilter("");
-    setStartDate("");
-    setEndDate("");
+    if (isDraftsTab) {
+      setDraftSearch("");
+      setDraftType("");
+      setDraftAccountFilter("");
+      setDraftCategoryFilter("");
+      setDraftStartDate("");
+      setDraftEndDate("");
+    } else {
+      setAccountFilter("");
+      setCategoryFilter("");
+      setStartDate("");
+      setEndDate("");
+    }
     resetToFirstPage();
+  };
+
+  const refreshAfterDraftMutation = async (feedbackMessage: string | null, errorMessage?: string | null) => {
+    if (feedbackMessage) setMsg(feedbackMessage);
+    if (errorMessage) setErr(errorMessage);
+    failedDetailIdsRef.current.clear();
+    setDetailCache({});
+    await Promise.all([
+      loadPage(activeCursor, currentPage),
+      fetch("/api/accounts?includeArchived=true", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          if (j?.accounts && isMountedRef.current) setAccounts(j.accounts);
+        })
+        .catch(() => null),
+    ]);
+  };
+
+  const executeConfirmedDraftAction = async () => {
+    if (!confirmDraftAction) return;
+    const action = confirmDraftAction;
+    setMsg(null);
+    setErr(null);
+
+    if (action.kind === "single_post") {
+      setDraftBusyId(action.id);
+      try {
+        const res = await fetch(`/api/transactions/${action.id}/post`, { method: "POST" });
+        const json = await res.json().catch(() => ({}));
+        setConfirmDraftAction(null);
+        if (!res.ok) {
+          setErr(typeof json.error === "string" ? json.error : "Gagal memposting draft.");
+          return;
+        }
+        await refreshAfterDraftMutation("Draf berhasil diposting.");
+      } catch {
+        setConfirmDraftAction(null);
+        setErr("Gagal memposting draft.");
+      } finally {
+        setDraftBusyId(null);
+      }
+      return;
+    }
+
+    if (action.kind === "single_delete") {
+      setDraftBusyId(action.id);
+      try {
+        const res = await fetch(`/api/transactions/${action.id}`, { method: "DELETE" });
+        const json = await res.json().catch(() => ({}));
+        setConfirmDraftAction(null);
+        if (!res.ok) {
+          setErr(typeof json.error === "string" ? json.error : "Gagal menghapus draft.");
+          return;
+        }
+        setSelectedDraftIds((prev) => {
+          const next = new Set(prev);
+          next.delete(action.id);
+          return next;
+        });
+        await refreshAfterDraftMutation("Draf dihapus.");
+      } catch {
+        setConfirmDraftAction(null);
+        setErr("Gagal menghapus draft.");
+      } finally {
+        setDraftBusyId(null);
+      }
+      return;
+    }
+
+    if (action.kind === "bulk_post") {
+      setBulkBusy(true);
+      try {
+        const res = await fetch("/api/transactions/drafts/bulk-post", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: action.ids }),
+        });
+        const json = (await res.json().catch(() => null)) as BulkDraftPostResponse | null;
+        setConfirmDraftAction(null);
+        if (!res.ok || !json) {
+          setErr("Gagal memposting draf terpilih.");
+          return;
+        }
+        const okCount = json.posted_count;
+        const issueCount = json.failed_count + json.already_posted_count;
+        const summary =
+          issueCount > 0
+            ? `${okCount} draf berhasil diposting. ${issueCount} draf memerlukan perbaikan.`
+            : `${okCount} draf berhasil diposting.`;
+        const firstErr = json.results.find((r) => !r.ok)?.error ?? null;
+        setSelectedDraftIds(new Set());
+        await refreshAfterDraftMutation(okCount > 0 ? summary : null, issueCount > 0 ? (okCount === 0 ? firstErr || summary : summary) : null);
+      } catch {
+        setConfirmDraftAction(null);
+        setErr("Gagal memposting draf terpilih.");
+      } finally {
+        setBulkBusy(false);
+      }
+      return;
+    }
+
+    if (action.kind === "bulk_delete") {
+      setBulkBusy(true);
+      try {
+        const res = await fetch("/api/transactions/drafts/bulk-delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ids: action.ids }),
+        });
+        const json = (await res.json().catch(() => null)) as BulkDraftDeleteResponse | null;
+        setConfirmDraftAction(null);
+        if (!res.ok || !json) {
+          setErr("Gagal menghapus draf terpilih.");
+          return;
+        }
+        const okCount = json.deleted_count;
+        const failCount = json.failed_count;
+        const summary =
+          failCount > 0
+            ? `${okCount} draf dihapus. ${failCount} draf gagal dihapus.`
+            : `${okCount} draf dihapus.`;
+        setSelectedDraftIds(new Set());
+        await refreshAfterDraftMutation(okCount > 0 ? summary : null, failCount > 0 ? summary : null);
+      } catch {
+        setConfirmDraftAction(null);
+        setErr("Gagal menghapus draf terpilih.");
+      } finally {
+        setBulkBusy(false);
+      }
+    }
   };
 
   return (
@@ -421,7 +649,7 @@ export default function TransactionsPage() {
         <div
           role="tablist"
           aria-label={t("Tampilan riwayat")}
-          className="segment mb-5 w-full sm:w-fit sm:min-w-[420px]"
+          className="segment mb-5 grid w-full grid-cols-3 sm:inline-grid sm:w-fit sm:min-w-[500px]"
         >
           <button
             type="button"
@@ -430,9 +658,20 @@ export default function TransactionsPage() {
             aria-selected={activeTab === "active"}
             aria-controls="panel-history-list"
             onClick={() => switchTab("active")}
-            className="option min-h-11 px-4 py-2 text-center leading-tight whitespace-normal sm:whitespace-nowrap"
+            className="option min-h-11 px-2 py-2 text-center text-xs leading-tight whitespace-normal sm:px-4 sm:text-sm sm:whitespace-nowrap"
           >
             {t("Transaksi")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-history-drafts"
+            aria-selected={activeTab === "drafts"}
+            aria-controls="panel-history-list"
+            onClick={() => switchTab("drafts")}
+            className="option min-h-11 px-2 py-2 text-center text-xs leading-tight whitespace-normal sm:px-4 sm:text-sm sm:whitespace-nowrap"
+          >
+            {t("Draf")} ({draftCount})
           </button>
           <button
             type="button"
@@ -441,83 +680,194 @@ export default function TransactionsPage() {
             aria-selected={activeTab === "audit"}
             aria-controls="panel-history-list"
             onClick={() => switchTab("audit")}
-            className="option min-h-11 px-4 py-2 text-center leading-tight whitespace-normal sm:whitespace-nowrap"
+            className="option min-h-11 px-2 py-2 text-center text-xs leading-tight whitespace-normal sm:px-4 sm:text-sm sm:whitespace-nowrap"
           >
             {t("Dibatalkan & Pembalik")}
           </button>
         </div>
 
-        <div className="filter-grid grid grid-cols-2 gap-3 xl:grid-cols-4">
-          <label className="field">
-            <span>{t("Dari tanggal")}</span>
-            <input
-              type="date"
-              aria-label={t("Dari tanggal")}
-              value={startDate}
-              onChange={(e) => {
-                setStartDate(e.target.value);
-                resetToFirstPage();
-              }}
-              className="control"
-            />
-          </label>
+        {isDraftsTab ? (
+          <div className="filter-grid grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <label className="field">
+              <span>{t("Cari deskripsi")}</span>
+              <input
+                type="search"
+                aria-label={t("Cari deskripsi")}
+                value={draftSearch}
+                onChange={(e) => {
+                  setDraftSearch(e.target.value);
+                  resetToFirstPage();
+                }}
+                placeholder={t("Cari deskripsi draf…")}
+                className="control"
+              />
+            </label>
 
-          <label className="field">
-            <span>{t("Sampai tanggal")}</span>
-            <input
-              type="date"
-              aria-label={t("Sampai tanggal")}
-              min={startDate || undefined}
-              value={endDate}
-              onChange={(e) => {
-                setEndDate(e.target.value);
-                resetToFirstPage();
-              }}
-              className="control"
-            />
-          </label>
+            <label className="field">
+              <span>{t("Jenis transaksi")}</span>
+              <select
+                aria-label={t("Jenis transaksi")}
+                value={draftType}
+                onChange={(e) => {
+                  setDraftType(e.target.value);
+                  if (e.target.value === "transfer") setDraftCategoryFilter("");
+                  resetToFirstPage();
+                }}
+                className="control"
+              >
+                <option value="">{t("Semua jenis")}</option>
+                <option value="expense">{t("Pengeluaran")}</option>
+                <option value="income">{t("Pemasukan")}</option>
+                <option value="transfer">{t("Transfer")}</option>
+              </select>
+            </label>
 
-          <label className="field">
-            <span>{t("Kategori")}</span>
-            <select
-              aria-label={t("Kategori")}
-              value={categoryFilter}
-              onChange={(e) => {
-                setCategoryFilter(e.target.value);
-                resetToFirstPage();
-              }}
-              className="control"
-            >
-              <option value="">{t("Semua kategori")}</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {t(c.name)}
-                  {c.is_archived ? " (arsip)" : ""}
-                </option>
-              ))}
-            </select>
-          </label>
+            <label className="field">
+              <span>{t("Akun")}</span>
+              <select
+                aria-label={t("Akun")}
+                value={draftAccountFilter}
+                onChange={(e) => {
+                  setDraftAccountFilter(e.target.value);
+                  resetToFirstPage();
+                }}
+                className="control"
+              >
+                <option value="">{t("Semua akun")}</option>
+                {bookAccounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </label>
 
-          <label className="field">
-            <span>{t("Akun")}</span>
-            <select
-              aria-label={t("Akun")}
-              value={accountFilter}
-              onChange={(e) => {
-                setAccountFilter(e.target.value);
-                resetToFirstPage();
-              }}
-              className="control"
-            >
-              <option value="">{t("Semua akun")}</option>
-              {bookAccounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
+            <label className="field">
+              <span>{t("Kategori")}</span>
+              <select
+                aria-label={t("Kategori")}
+                value={draftCategoryFilter}
+                disabled={draftType === "transfer"}
+                onChange={(e) => {
+                  setDraftCategoryFilter(e.target.value);
+                  resetToFirstPage();
+                }}
+                className="control"
+              >
+                <option value="">{t("Semua kategori")}</option>
+                {categories
+                  .filter((c) => !draftType || draftType === "transfer" || c.kind === draftType)
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {t(c.name)}
+                      {c.is_archived ? " (arsip)" : ""}
+                    </option>
+                  ))}
+              </select>
+            </label>
+
+            <label className="field">
+              <span>{t("Dari tanggal")}</span>
+              <input
+                type="date"
+                aria-label={t("Dari tanggal")}
+                value={draftStartDate}
+                onChange={(e) => {
+                  setDraftStartDate(e.target.value);
+                  resetToFirstPage();
+                }}
+                className="control"
+              />
+            </label>
+
+            <label className="field">
+              <span>{t("Sampai tanggal")}</span>
+              <input
+                type="date"
+                aria-label={t("Sampai tanggal")}
+                min={draftStartDate || undefined}
+                value={draftEndDate}
+                onChange={(e) => {
+                  setDraftEndDate(e.target.value);
+                  resetToFirstPage();
+                }}
+                className="control"
+              />
+            </label>
+          </div>
+        ) : (
+          <div className="filter-grid grid grid-cols-2 gap-3 xl:grid-cols-4">
+            <label className="field">
+              <span>{t("Dari tanggal")}</span>
+              <input
+                type="date"
+                aria-label={t("Dari tanggal")}
+                value={startDate}
+                onChange={(e) => {
+                  setStartDate(e.target.value);
+                  resetToFirstPage();
+                }}
+                className="control"
+              />
+            </label>
+
+            <label className="field">
+              <span>{t("Sampai tanggal")}</span>
+              <input
+                type="date"
+                aria-label={t("Sampai tanggal")}
+                min={startDate || undefined}
+                value={endDate}
+                onChange={(e) => {
+                  setEndDate(e.target.value);
+                  resetToFirstPage();
+                }}
+                className="control"
+              />
+            </label>
+
+            <label className="field">
+              <span>{t("Kategori")}</span>
+              <select
+                aria-label={t("Kategori")}
+                value={categoryFilter}
+                onChange={(e) => {
+                  setCategoryFilter(e.target.value);
+                  resetToFirstPage();
+                }}
+                className="control"
+              >
+                <option value="">{t("Semua kategori")}</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {t(c.name)}
+                    {c.is_archived ? " (arsip)" : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="field">
+              <span>{t("Akun")}</span>
+              <select
+                aria-label={t("Akun")}
+                value={accountFilter}
+                onChange={(e) => {
+                  setAccountFilter(e.target.value);
+                  resetToFirstPage();
+                }}
+                className="control"
+              >
+                <option value="">{t("Semua akun")}</option>
+                {bookAccounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-b pb-3 text-sm text-secondary">
           <div className="flex flex-wrap items-center gap-2">
@@ -528,7 +878,9 @@ export default function TransactionsPage() {
                   ? totalPages > 1
                     ? `${auditGroups.length} ${t("grup koreksi")} (${t("halaman ini")}) · ${totalCount} ${t("catatan")}`
                     : `${auditGroups.length} ${t("grup koreksi")} · ${totalCount} ${t("catatan")}`
-                  : `${totalCount} ${t("transaksi")}`}
+                  : activeTab === "drafts"
+                    ? `${totalCount} ${t("draf")}`
+                    : `${totalCount} ${t("transaksi")}`}
             </p>
             {activeFilterCount > 0 && (
               <span
@@ -548,25 +900,27 @@ export default function TransactionsPage() {
               <RotateCcw size={16} aria-hidden="true" />
               <span>{t("Reset filter")}</span>
             </button>
-            {hidden || totalCount === 0 ? (
-              <button
-                type="button"
-                className="quiet min-h-11 px-3"
-                disabled
-              >
-                <Download size={16} aria-hidden="true" />
-                <span>{t("Ekspor CSV")}</span>
-              </button>
-            ) : (
-              <a href={exportUrl} className="quiet min-h-11 px-3">
-                <Download size={16} aria-hidden="true" />
-                <span>{t("Ekspor CSV")}</span>
-              </a>
+            {!isDraftsTab && (
+              hidden || totalCount === 0 ? (
+                <button
+                  type="button"
+                  className="quiet min-h-11 px-3"
+                  disabled
+                >
+                  <Download size={16} aria-hidden="true" />
+                  <span>{t("Ekspor CSV")}</span>
+                </button>
+              ) : (
+                <a href={exportUrl} className="quiet min-h-11 px-3">
+                  <Download size={16} aria-hidden="true" />
+                  <span>{t("Ekspor CSV")}</span>
+                </a>
+              )
             )}
           </div>
         </div>
 
-        {hidden && (
+        {hidden && !isDraftsTab && (
           <p className="mt-3 text-xs text-secondary">
             {t("Tampilkan nominal untuk mengekspor CSV.")}
           </p>
@@ -575,7 +929,13 @@ export default function TransactionsPage() {
         <div
           id="panel-history-list"
           role="tabpanel"
-          aria-labelledby={activeTab === "audit" ? "tab-history-audit" : "tab-history-active"}
+          aria-labelledby={
+            activeTab === "audit"
+              ? "tab-history-audit"
+              : activeTab === "drafts"
+                ? "tab-history-drafts"
+                : "tab-history-active"
+          }
         >
         {loading ? (
           <div className="space-y-4 py-5" aria-busy="true" aria-label={t("Memuat riwayat")}>
@@ -595,7 +955,9 @@ export default function TransactionsPage() {
             <p className="mb-4 text-sm text-secondary">
               {activeTab === "audit"
                 ? t("Tidak ada transaksi dibatalkan atau pembalik yang sesuai.")
-                : t("Tidak ada transaksi yang sesuai.")}
+                : activeTab === "drafts"
+                  ? t("Tidak ada draf yang sesuai.")
+                  : t("Tidak ada transaksi yang sesuai.")}
             </p>
             <div className="flex flex-wrap justify-center gap-2">
               <button type="button" className="quiet" onClick={resetFilters}>
@@ -608,6 +970,52 @@ export default function TransactionsPage() {
               )}
             </div>
           </div>
+        ) : activeTab === "drafts" ? (
+          <DraftsList
+            drafts={transactions}
+            accMap={accMap}
+            catMap={catMap}
+            selectedIds={selectedDraftIds}
+            busyId={draftBusyId}
+            bulkBusy={bulkBusy}
+            onToggleOne={(id) =>
+              setSelectedDraftIds((prev) => {
+                const next = new Set(prev);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                return next;
+              })
+            }
+            onToggleAllVisible={() => {
+              const visibleIds = transactions.map((d) => d.id);
+              const allChecked =
+                visibleIds.length > 0 && visibleIds.every((id) => selectedDraftIds.has(id));
+              setSelectedDraftIds(allChecked ? new Set() : new Set(visibleIds));
+            }}
+            onClearSelection={() => setSelectedDraftIds(new Set())}
+            onRequestBulkPost={() => {
+              const ids = transactions.map((d) => d.id).filter((id) => selectedDraftIds.has(id));
+              if (ids.length > 0) setConfirmDraftAction({ kind: "bulk_post", ids });
+            }}
+            onRequestBulkDelete={() => {
+              const ids = transactions.map((d) => d.id).filter((id) => selectedDraftIds.has(id));
+              if (ids.length > 0) setConfirmDraftAction({ kind: "bulk_delete", ids });
+            }}
+            onOpenDetail={(id) => {
+              setMsg(null);
+              setErr(null);
+              setDetailInitialMode("view");
+              setSelectedId(id);
+            }}
+            onEditDraft={(id) => {
+              setMsg(null);
+              setErr(null);
+              setDetailInitialMode("edit");
+              setSelectedId(id);
+            }}
+            onRequestPostOne={(id) => setConfirmDraftAction({ kind: "single_post", id })}
+            onRequestDeleteOne={(id) => setConfirmDraftAction({ kind: "single_delete", id })}
+          />
         ) : activeTab === "audit" ? (
           <AuditHistoryList
             groups={auditGroups}
@@ -800,34 +1208,71 @@ export default function TransactionsPage() {
 
       {selectedTx && (
         <TransactionDetailModal
-          key={selectedTx.id}
+          key={`${selectedTx.id}-${detailInitialMode}`}
           tx={selectedTx}
           allTransactions={modalTransactions}
           accounts={accounts}
           categories={categories}
+          initialMode={detailInitialMode}
           onSelectTransaction={(id) => {
             failedDetailIdsRef.current.delete(id);
+            setDetailInitialMode("view");
             setSelectedId(id);
             if (!transactions.some((tx) => tx.id === id) && !detailCache[id]) {
               void fetchTransactionById(id, true);
             }
           }}
           onMutated={async (message) => {
-            setMsg(message);
             setSelectedId(null);
-            failedDetailIdsRef.current.clear();
-            setDetailCache({});
-            await Promise.all([
-              loadPage(activeCursor, currentPage),
-              fetch("/api/accounts?includeArchived=true", { cache: "no-store" })
-                .then((r) => (r.ok ? r.json() : null))
-                .then((j) => {
-                  if (j?.accounts && isMountedRef.current) setAccounts(j.accounts);
-                })
-                .catch(() => null),
-            ]);
+            setDetailInitialMode("view");
+            setSelectedDraftIds(new Set());
+            await refreshAfterDraftMutation(message);
           }}
-          onClose={() => setSelectedId(null)}
+          onClose={() => {
+            setSelectedId(null);
+            setDetailInitialMode("view");
+          }}
+        />
+      )}
+
+      {confirmDraftAction && (
+        <ConfirmDialog
+          title={
+            confirmDraftAction.kind === "bulk_post"
+              ? `${t("Posting Draf Terpilih?")} (${confirmDraftAction.ids.length})`
+              : confirmDraftAction.kind === "bulk_delete"
+                ? `${t("Hapus Draf Terpilih?")} (${confirmDraftAction.ids.length})`
+                : confirmDraftAction.kind === "single_post"
+                  ? "Posting Draf"
+                  : "Hapus Draf?"
+          }
+          message={
+            confirmDraftAction.kind === "bulk_post"
+              ? t("Posting akan mencatat draf terpilih ke buku kas serta memperbarui saldo akun dan laporan keuangan.")
+              : confirmDraftAction.kind === "bulk_delete"
+                ? t("Draf terpilih yang belum diposting akan dihapus. Saldo akun tidak berubah dan tidak ada pembalik yang dibuat.")
+                : confirmDraftAction.kind === "single_post"
+                  ? "Posting akan mencatat transaksi ke buku kas dan memperbarui saldo akun."
+                  : "Draf yang belum diposting akan dihapus. Saldo akun tidak berubah."
+          }
+          confirmLabel={
+            confirmDraftAction.kind === "bulk_post"
+              ? "Posting Terpilih"
+              : confirmDraftAction.kind === "bulk_delete"
+                ? "Hapus Terpilih"
+                : confirmDraftAction.kind === "single_post"
+                  ? "Posting"
+                  : "Hapus Draf"
+          }
+          destructive={
+            confirmDraftAction.kind === "bulk_delete" ||
+            confirmDraftAction.kind === "single_delete"
+          }
+          busy={bulkBusy || draftBusyId !== null}
+          onConfirm={() => void executeConfirmedDraftAction()}
+          onCancel={() => {
+            if (!bulkBusy && draftBusyId === null) setConfirmDraftAction(null);
+          }}
         />
       )}
     </div>
