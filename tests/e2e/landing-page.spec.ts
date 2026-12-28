@@ -114,19 +114,19 @@ test.describe("DuitPlus Public Landing Page V1", () => {
     const officialLink = sc.getByRole("link", { name: /Unduh Apple Shortcut/i });
     await expect(officialLink).toHaveAttribute("href", OFFICIAL_APPLE_SHORTCUT_URL);
 
-    // 4. AI Receipt Scan simulation: user selects BRI Demo -> simulates -> verifies draft
+    // 4. AI Receipt Scan V2 simulation: user selects BRI Demo -> simulates -> verifies draft
     const receipt = page.locator("#scan-struk");
     await receipt.scrollIntoViewIfNeeded();
-    await receipt.locator("#receipt-demo-account").selectOption("BRI Demo");
-    await receipt.getByRole("button", { name: "Simulasikan Scan" }).click();
+    await receipt.getByTestId("receipt-account-option-BRI Demo").click();
+    await receipt.getByTestId("receipt-scan-start").click();
     await expect(receipt.getByTestId("receipt-draft-preview")).toBeVisible({
-      timeout: 5000,
+      timeout: 15_000,
     });
     await expect(receipt.getByTestId("receipt-merchant")).toContainText("Coffee House");
     await expect(receipt.getByTestId("receipt-amount")).toContainText("Rp60.000");
     await expect(receipt.getByTestId("receipt-account")).toContainText("BRI Demo");
-    await receipt.getByRole("button", { name: "Ulangi Simulasi" }).click();
-    await expect(receipt.getByRole("button", { name: "Simulasikan Scan" })).toBeVisible();
+    await receipt.getByTestId("receipt-reset").click();
+    await expect(receipt.getByTestId("receipt-scan-start")).toBeVisible();
 
     // Capture Financial Insights screenshot (verify bar chart fills render crisply)
     const insights = page.locator("#wawasan");
