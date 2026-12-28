@@ -116,8 +116,8 @@ export const FAQ_ITEMS: FAQItem[] = [
       en: "What is DuitPlus?",
     },
     answer: {
-      id: "DuitPlus adalah aplikasi web pencatatan keuangan pribadi berbasis buku kas (ledger) dengan saldo integer, manajemen banyak akun, pemindaian struk berbantuan AI, laporan bulanan, dan integrasi Apple Shortcuts.",
-      en: "DuitPlus is a ledger-based personal finance web app with integer balances, multi-account management, AI-assisted receipt scanning, monthly reports, and Apple Shortcuts integration.",
+      id: "DuitPlus adalah aplikasi web pencatatan keuangan pribadi yang rapi dan akurat. Kamu dapat mengelola banyak akun, memindai foto struk berbantuan AI, melihat laporan bulanan, serta menghubungkan Apple Shortcuts.",
+      en: "DuitPlus is a clean, accurate personal finance web app. You can manage multiple accounts, scan receipt photos with AI assistance, review monthly reports, and connect Apple Shortcuts.",
     },
   },
   {
@@ -127,8 +127,8 @@ export const FAQ_ITEMS: FAQItem[] = [
       en: "Can I use DuitPlus on iPhone?",
     },
     answer: {
-      id: "Ya. DuitPlus dapat diakses langsung melalui Safari atau browser modern di iPhone sebagai aplikasi web responsif, dan dapat ditambahkan ke Layar Utama. Untuk pencatatan cepat, Anda juga dapat menghubungkan Apple Shortcuts resmi.",
-      en: "Yes. DuitPlus works directly in Safari and modern mobile browsers on iPhone as a responsive web app that can be added to your Home Screen. For quick logging, you can also connect the official Apple Shortcut.",
+      id: "Ya. DuitPlus adalah aplikasi web responsif yang bisa dibuka langsung melalui Safari atau browser modern di iPhone, dan dapat ditambahkan ke Layar Utama. Untuk pencatatan cepat, kamu juga bisa memasang integrasi Apple Shortcuts terpisah.",
+      en: "Yes. DuitPlus is a responsive web app (not a native iOS app) that works directly in Safari and modern mobile browsers on iPhone and can be added to your Home Screen. For quick logging, you can connect the separate Apple Shortcuts integration.",
     },
   },
   {
@@ -138,7 +138,7 @@ export const FAQ_ITEMS: FAQItem[] = [
       en: "How do I use Apple Shortcuts?",
     },
     answer: {
-      id: "Masuk ke Pengaturan → Integrasi & AI → Apple Shortcuts di dalam DuitPlus, buat Token Personal, lalu pasang shortcut resmi v1.1 dan tempel token tersebut saat diminta. Akun dan kategori Anda disinkronkan secara otomatis.",
+      id: "Masuk ke Pengaturan → Integrasi & AI → Apple Shortcuts di dalam DuitPlus, buat Token Personal, lalu pasang shortcut resmi v1.1 dan tempel token tersebut saat diminta. Daftar akun dan kategori akan menyesuaikan otomatis.",
       en: "Open Settings → Integrations & AI → Apple Shortcuts in DuitPlus, generate a Personal API Token, then install the official v1.1 Shortcut and paste the token when prompted. Your accounts and categories sync automatically.",
     },
   },
@@ -149,8 +149,8 @@ export const FAQ_ITEMS: FAQItem[] = [
       en: "Can DuitPlus record transactions from receipt photos?",
     },
     answer: {
-      id: "Ya. Anda dapat memfoto atau mengunggah gambar struk melalui web maupun Apple Shortcuts. Hasil ekstraksi disimpan sebagai draf untuk Anda periksa terlebih dahulu, dan pilihan akun Anda selalu diprioritaskan.",
-      en: "Yes. You can snap or upload receipt photos on the web or via Apple Shortcuts. Extracted details are saved as a draft for your review first, and your explicit account selection always takes precedence.",
+      id: "Ya. Kamu dapat memfoto atau mengunggah gambar struk melalui web maupun Apple Shortcuts. Hasil pembacaan AI disimpan sebagai draf agar bisa kamu periksa terlebih dahulu, dan akun yang kamu pilih selalu diprioritaskan.",
+      en: "Yes. You can snap or upload receipt photos on the web or via Apple Shortcuts. AI-extracted details are saved as a draft for your review first, and your explicit account selection always takes precedence.",
     },
   },
   {
@@ -160,8 +160,8 @@ export const FAQ_ITEMS: FAQItem[] = [
       en: "Do draft transactions immediately affect balances?",
     },
     answer: {
-      id: "Tidak. Semua draf yang menunggu tinjauan terpisah dari buku kas aktif dan tidak memengaruhi saldo akun maupun laporan keuangan sampai Anda meninjau dan mempostingnya.",
-      en: "No. Pending drafts stay separated from the active ledger and do not affect account balances or financial reports until you review and post them.",
+      id: "Tidak. Semua draf yang menunggu tinjauan disimpan terpisah dari catatan aktif dan tidak memengaruhi saldo akun maupun laporan keuangan sampai kamu meninjau dan mempostingnya.",
+      en: "No. Pending drafts stay separated from active records and do not affect account balances or financial reports until you review and post them.",
     },
   },
   {
@@ -171,7 +171,7 @@ export const FAQ_ITEMS: FAQItem[] = [
       en: "Can I manage multiple accounts?",
     },
     answer: {
-      id: "Ya. Anda dapat mengelola akun bank, tabungan, dompet tunai, dompet digital, hingga kartu kredit dalam satu tampilan, lengkap dengan transfer antar akun, buku mata uang (IDR & USD), serta rekonsiliasi saldo.",
+      id: "Ya. Kamu dapat mengelola akun bank, tabungan, dompet tunai, dompet digital, hingga kartu kredit dalam satu tempat, lengkap dengan transfer antar akun, buku mata uang (IDR & USD), serta pencocokan saldo.",
       en: "Yes. You can manage bank accounts, savings, cash, digital wallets, and credit cards in one place, complete with inter-account transfers, currency books (IDR & USD), and balance reconciliation.",
     },
   },
@@ -182,8 +182,8 @@ export const FAQ_ITEMS: FAQItem[] = [
       en: "Can I use DuitPlus on a computer?",
     },
     answer: {
-      id: "Ya. DuitPlus dirancang responsif untuk desktop, tablet, dan ponsel melalui browser modern. Tampilan desktop memberikan ruang lega untuk meninjau draf massal, laporan keuangan, rekonsiliasi, dan impor CSV.",
-      en: "Yes. DuitPlus is designed responsively for desktop, tablet, and mobile browsers. Desktop gives you a spacious workspace for bulk draft review, financial reports, reconciliation, and CSV import.",
+      id: "Ya. DuitPlus dapat diakses nyaman melalui desktop, tablet, dan ponsel lewat browser modern. Layar desktop memberi ruang lega untuk meninjau draf sekaligus banyak, melihat laporan, mencocokkan saldo, dan impor CSV.",
+      en: "Yes. DuitPlus works comfortably on desktop, tablet, and mobile browsers. Desktop gives you a spacious workspace for bulk draft review, financial reports, balance reconciliation, and CSV import.",
     },
   },
   {
@@ -193,7 +193,7 @@ export const FAQ_ITEMS: FAQItem[] = [
       en: "How do I get started with DuitPlus?",
     },
     answer: {
-      id: "Klik Mulai Sekarang untuk membuat akun baru dengan email Anda, konfirmasi email, lalu tambahkan akun keuangan pertama Anda. Setelah itu Anda dapat mencatat transaksi manual, mengunggah struk, atau menghubungkan Apple Shortcuts.",
+      id: "Klik Mulai Sekarang untuk membuat akun dengan emailmu, konfirmasi email, lalu tambahkan akun keuangan pertamamu. Setelah itu kamu bisa langsung mencatat manual, mengunggah struk, atau menghubungkan Apple Shortcuts.",
       en: "Click Get Started to create an account with your email, verify your address, and add your first financial account. From there you can log manual entries, scan receipts, or connect Apple Shortcuts.",
     },
   },

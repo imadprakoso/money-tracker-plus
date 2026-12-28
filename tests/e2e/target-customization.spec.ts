@@ -17,7 +17,7 @@ async function resolveCssColorToRgb(page: Page, varName: string): Promise<string
 async function loginDemo(page: Page) {
   await page.goto("/login");
   await page.getByRole("button", { name: /Isi Akun Demo Lokal/i }).click();
-  await page.getByRole("button", { name: "Masuk ke Ledger" }).click();
+  await page.getByRole("button", { name: "Masuk ke DuitPlus" }).click();
   await page.waitForURL("**/");
   await expect(page.getByTestId("kpi-total-balance")).toBeVisible();
 }

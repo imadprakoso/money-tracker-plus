@@ -516,6 +516,80 @@
   border-color: color-mix(in srgb, var(--card-border) 62%, transparent);
 }
 
+.landing-section-tinted {
+  background-color: color-mix(in srgb, var(--muted) 42%, var(--background));
+  border-top: 1px solid color-mix(in srgb, var(--card-border) 42%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--card-border) 42%, transparent);
+}
+
+.landing-card {
+  border-radius: 24px;
+  border: 1px solid color-mix(in srgb, var(--card-border) 64%, transparent);
+  background-color: var(--card);
+  box-shadow: 0 2px 10px -4px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.03);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root.dark .landing-card {
+  box-shadow: 0 14px 36px -18px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .landing-card-interactive:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--foreground) 22%, var(--card-border));
+    box-shadow: 0 14px 32px -18px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.05);
+  }
+}
+
+.landing-graphite-cta {
+  background: linear-gradient(155deg, #27272b 0%, #17171a 60%, #141416 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #f5f5f7;
+  box-shadow: 0 32px 72px -28px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+:root.dark .landing-graphite-cta {
+  background: linear-gradient(155deg, #2e2e33 0%, #222226 58%, #1c1c20 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 36px 80px -28px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.landing-cta-inverse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 9999px;
+  background-color: #f5f5f7;
+  color: #17171a;
+  font-weight: 500;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+}
+
+.landing-cta-inverse:hover {
+  background-color: #ffffff;
+}
+
+.landing-cta-ghost-dark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background-color: rgba(255, 255, 255, 0.06);
+  color: #f5f5f7;
+  font-weight: 500;
+}
+
+.landing-cta-ghost-dark:hover {
+  background-color: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
 .report-block {
   min-width: 0;
   padding: clamp(16px, 2vw, 28px);

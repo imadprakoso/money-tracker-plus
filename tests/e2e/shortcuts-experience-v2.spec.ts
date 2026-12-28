@@ -211,9 +211,10 @@ test.describe("Apple Shortcuts Experience V2", () => {
       await page.setViewportSize({ width: vw, height: vw >= 1024 ? 900 : 844 });
       await page.evaluate(() => {
         const el = document.querySelector("#cara-kerja") as HTMLElement | null;
-        if (el) window.scrollTo(0, Math.max(0, el.offsetTop - 72));
+        if (el) window.scrollTo({ top: Math.max(0, el.offsetTop - 72), behavior: "instant" });
       });
-      await page.waitForTimeout(200);
+      await sc.getByTestId("shortcut-stage-0").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(250);
 
       const frameBoxes: Array<{ stage: number; x: number; y: number; width: number; height: number }> = [];
       const screenBoxes: Array<{ stage: number; x: number; y: number; width: number; height: number }> = [];

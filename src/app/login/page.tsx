@@ -7,13 +7,14 @@ import { Eye, EyeOff, Lock, Mail, User } from "lucide-react";
 import { useApp } from "@/components/Providers";
 import { BrandMark, CompactThemeSwitch } from "@/components/Navigation";
 import { InlineFeedback } from "@/components/ui/Feedback";
+import { pickLang } from "@/lib/landing/demo-data";
 
 type AuthView = "login" | "register" | "forgot" | "reset";
 
 function LoginPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { session, sessionLoading, refreshSession, t } = useApp();
+  const { session, sessionLoading, refreshSession, language, setLanguage, t } = useApp();
 
   const urlMode = searchParams.get("mode");
   const authNotice = searchParams.get("auth_notice");
@@ -135,7 +136,12 @@ function LoginPageContent() {
         return;
       }
       if (data.needs_confirmation) {
-        setNotice("Akun dibuat. Cek email konfirmasi dari Supabase sebelum login.");
+        setNotice(
+          pickLang(language, {
+            id: "Akun dibuat. Cek email konfirmasi Anda sebelum masuk.",
+            en: "Account created. Check your confirmation email before signing in.",
+          })
+        );
         setLoading(false);
         return;
       }
@@ -156,31 +162,72 @@ function LoginPageContent() {
         className="sticky top-0 z-20 border-b backdrop-blur-xl"
         style={{
           backgroundColor: "color-mix(in srgb, var(--background) 88%, transparent)",
-          borderColor: "color-mix(in srgb, var(--card-border) 42%, transparent)",
+          borderColor: "color-mix(in srgb, var(--card-border) 50%, transparent)",
         }}
       >
-        <div className="mx-auto flex h-16 max-w-[1340px] items-center justify-between px-4 sm:px-8 xl:px-12">
+        <div className="mx-auto flex h-16 max-w-[1160px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
           <Link
             href="/"
-            className="flex items-center gap-3 rounded-xl focus-visible:outline-offset-4"
+            className="flex items-center gap-2.5 rounded-xl focus-visible:outline-offset-4"
             aria-label="DuitPlus"
           >
             <BrandMark />
-            <span className="font-semibold tracking-tight">Money Tracker+</span>
+            <span className="text-[16px] font-semibold tracking-[-0.025em] text-foreground">
+              DuitPlus
+            </span>
           </Link>
-          <CompactThemeSwitch />
+          <div className="flex items-center gap-2">
+            <div
+              role="group"
+              aria-label={pickLang(language, { id: "Bahasa", en: "Language" })}
+              className="inline-flex items-center rounded-full border landing-border-hairline landing-surface-soft p-0.5 text-[11px] font-medium"
+            >
+              <button
+                type="button"
+                onClick={() => setLanguage("id")}
+                aria-pressed={language === "id"}
+                className={`min-h-7 min-w-8 rounded-full px-2.5 transition-colors ${
+                  language === "id"
+                    ? "bg-card text-foreground shadow-sm"
+                    : "text-secondary hover:text-foreground"
+                }`}
+              >
+                ID
+              </button>
+              <button
+                type="button"
+                onClick={() => setLanguage("en")}
+                aria-pressed={language === "en"}
+                className={`min-h-7 min-w-8 rounded-full px-2.5 transition-colors ${
+                  language === "en"
+                    ? "bg-card text-foreground shadow-sm"
+                    : "text-secondary hover:text-foreground"
+                }`}
+              >
+                EN
+              </button>
+            </div>
+            <CompactThemeSwitch />
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto flex min-h-[calc(100dvh-65px)] max-w-md items-center px-4 py-10 sm:px-6">
-        <section className="panel w-full space-y-6 p-6 sm:p-8">
+      <main className="mx-auto flex min-h-[calc(100dvh-65px)] max-w-[440px] items-center px-4 py-10 sm:px-6">
+        <section className="landing-card w-full space-y-6 p-6 sm:p-8">
           <div className="space-y-2">
-            <p className="inline-flex items-center rounded-full bg-muted px-3 py-1 text-xs font-medium text-secondary">
-              {mode === "supabase" ? "Supabase Auth" : "Local Dev Mode"}
-            </p>
-            <h1 className="text-[24px] font-medium tracking-tight">Money Tracker+</h1>
-            <p className="text-sm leading-6 text-secondary">
-              Buku kas pribadi dengan saldo integer, draf yang dapat ditinjau, dan riwayat audit.
+            {mode !== "supabase" && (
+              <p className="inline-flex items-center rounded-full border landing-border-hairline landing-surface-soft px-3 py-1 text-[11px] font-medium text-secondary">
+                Local Dev Mode
+              </p>
+            )}
+            <h1 className="text-[28px] font-semibold leading-[1.12] tracking-[-0.03em] text-foreground">
+              DuitPlus
+            </h1>
+            <p className="text-sm leading-relaxed text-secondary">
+              {pickLang(language, {
+                id: "Catat transaksi, kelola akun, dan pahami keuanganmu di satu tempat.",
+                en: "Track transactions, manage accounts, and understand your finances in one place.",
+              })}
             </p>
           </div>
 
@@ -363,9 +410,15 @@ function LoginPageContent() {
                 {loading
                   ? t("Memeriksa…")
                   : view === "login"
-                    ? "Masuk ke Ledger"
+                    ? pickLang(language, {
+                        id: "Masuk ke DuitPlus",
+                        en: "Sign in to DuitPlus",
+                      })
                     : view === "register"
-                      ? "Buat Akun"
+                      ? pickLang(language, {
+                          id: "Buat Akun",
+                          en: "Create Account",
+                        })
                       : view === "forgot"
                         ? t("Kirim Tautan Reset")
                         : t("Simpan Kata Sandi Baru")}

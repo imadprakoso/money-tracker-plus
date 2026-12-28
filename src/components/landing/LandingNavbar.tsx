@@ -42,18 +42,21 @@ export function LandingNavbar() {
 
   return (
     <header
-      className={`sticky top-0 z-40 transition-[background-color,border-color,backdrop-filter] duration-200 ${
+      className={`sticky top-0 z-40 transition-[background-color,border-color,backdrop-filter,box-shadow] duration-200 ${
         scrolled || menuOpen ? "border-b backdrop-blur-xl" : "border-b border-transparent"
       }`}
       style={{
         backgroundColor:
           scrolled || menuOpen
-            ? "color-mix(in srgb, var(--background) 86%, transparent)"
-            : "transparent",
+            ? "color-mix(in srgb, var(--background) 88%, transparent)"
+            : "color-mix(in srgb, var(--background) 72%, transparent)",
         borderColor:
           scrolled || menuOpen
-            ? "color-mix(in srgb, var(--card-border) 50%, transparent)"
+            ? "color-mix(in srgb, var(--card-border) 55%, transparent)"
             : "transparent",
+        boxShadow: scrolled
+          ? "0 6px 24px -18px rgba(0, 0, 0, 0.22)"
+          : "none",
       }}
     >
       <div className="mx-auto flex h-16 w-full max-w-[1160px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
@@ -62,20 +65,20 @@ export function LandingNavbar() {
           className="inline-flex shrink-0 items-center gap-2.5 rounded-xl focus-visible:outline-offset-4"
         >
           <DuitPlusMark />
-          <span className="text-[17px] font-semibold tracking-[-0.02em] text-foreground">
+          <span className="text-[16px] font-semibold tracking-[-0.025em] text-foreground">
             DuitPlus
           </span>
         </a>
 
         <nav
           aria-label={pickLang(language, { id: "Navigasi utama", en: "Primary navigation" })}
-          className="hidden items-center gap-1 md:flex"
+          className="hidden items-center gap-0.5 md:flex"
         >
           {navItems.map((item) => (
             <a
               key={item.href}
               href={item.href}
-              className="rounded-full px-3.5 py-2 text-sm font-medium text-secondary hover:bg-muted hover:text-foreground"
+              className="rounded-full px-3.5 py-2 text-[13px] font-medium text-secondary transition-colors hover:bg-muted hover:text-foreground"
             >
               {pickLang(language, item.label)}
             </a>
@@ -86,13 +89,13 @@ export function LandingNavbar() {
           <div
             role="group"
             aria-label={pickLang(language, { id: "Bahasa", en: "Language" })}
-            className="inline-flex items-center rounded-full border landing-border-hairline landing-surface-soft p-0.5 text-xs font-medium"
+            className="inline-flex items-center rounded-full border landing-border-hairline landing-surface-soft p-0.5 text-[11px] font-medium"
           >
             <button
               type="button"
               onClick={() => setLanguage("id")}
               aria-pressed={language === "id"}
-              className={`min-h-8 min-w-9 rounded-full px-2.5 transition-colors ${
+              className={`min-h-7 min-w-8 rounded-full px-2.5 transition-colors ${
                 language === "id"
                   ? "bg-card text-foreground shadow-sm"
                   : "text-secondary hover:text-foreground"
@@ -104,7 +107,7 @@ export function LandingNavbar() {
               type="button"
               onClick={() => setLanguage("en")}
               aria-pressed={language === "en"}
-              className={`min-h-8 min-w-9 rounded-full px-2.5 transition-colors ${
+              className={`min-h-7 min-w-8 rounded-full px-2.5 transition-colors ${
                 language === "en"
                   ? "bg-card text-foreground shadow-sm"
                   : "text-secondary hover:text-foreground"
@@ -121,20 +124,20 @@ export function LandingNavbar() {
               id: theme === "dark" ? "Gunakan tema terang" : "Gunakan tema gelap",
               en: theme === "dark" ? "Switch to light theme" : "Switch to dark theme",
             })}
-            className="inline-grid size-9 place-items-center rounded-full border landing-border-hairline bg-card text-foreground hover:bg-muted"
+            className="inline-grid size-8 place-items-center rounded-full border landing-border-hairline bg-card text-secondary hover:bg-muted hover:text-foreground"
           >
-            <ThemeIcon size={17} aria-hidden="true" />
+            <ThemeIcon size={15} aria-hidden="true" />
           </button>
 
           <Link
             href="/login"
-            className="rounded-full px-3.5 py-2 text-sm font-medium text-secondary hover:bg-muted hover:text-foreground"
+            className="rounded-full px-3 py-2 text-[13px] font-medium text-secondary hover:bg-muted hover:text-foreground"
           >
             {pickLang(language, { id: "Masuk", en: "Sign In" })}
           </Link>
           <Link
             href="/login?mode=register"
-            className="cta min-h-10 px-4 py-2 text-sm"
+            className="cta min-h-9 px-4 py-1.5 text-[13px] font-medium"
           >
             {pickLang(language, { id: "Mulai Sekarang", en: "Get Started" })}
           </Link>
@@ -143,7 +146,7 @@ export function LandingNavbar() {
         <div className="flex items-center gap-2 md:hidden">
           <Link
             href="/login?mode=register"
-            className="cta min-h-9 px-3.5 py-1.5 text-xs sm:text-sm"
+            className="cta min-h-10 px-4 py-1.5 text-xs font-medium sm:text-sm"
           >
             {pickLang(language, { id: "Mulai", en: "Start" })}
           </Link>
@@ -156,7 +159,7 @@ export function LandingNavbar() {
               en: menuOpen ? "Close navigation menu" : "Open navigation menu",
             })}
             onClick={() => setMenuOpen((prev) => !prev)}
-            className="inline-grid size-10 shrink-0 place-items-center rounded-full border landing-border-hairline bg-card text-foreground"
+            className="inline-grid size-11 shrink-0 place-items-center rounded-full border landing-border-hairline bg-card text-foreground"
           >
             {menuOpen ? <X size={19} aria-hidden="true" /> : <Menu size={19} aria-hidden="true" />}
           </button>

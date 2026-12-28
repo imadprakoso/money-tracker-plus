@@ -14,7 +14,7 @@ export function MotionReveal({
   children,
   delay = 0,
   className = "",
-  y = 16,
+  y = 12,
 }: MotionRevealProps) {
   const prefersReduced = useReducedMotion();
 
@@ -24,12 +24,12 @@ export function MotionReveal({
 
   return (
     <m.div
-      initial={{ opacity: 0, y }}
+      initial={{ opacity: 1, y: Math.min(y, 12) }}
       whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.14 }}
+      viewport={{ once: true, amount: 0.08 }}
       transition={{
-        duration: 0.56,
-        delay,
+        duration: 0.36,
+        delay: Math.min(delay, 0.14),
         ease: [0.22, 1, 0.36, 1],
       }}
       className={className}
