@@ -39,7 +39,7 @@ export function PageSkeleton() {
   );
 }
 
-export function AppShell({ children }: { children: ReactNode }) {
+export function AuthenticatedShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { session, sessionLoading, t } = useApp();
@@ -49,10 +49,6 @@ export function AppShell({ children }: { children: ReactNode }) {
       router.replace("/login");
     }
   }, [pathname, router, session, sessionLoading]);
-
-  if (pathname === "/login") {
-    return <>{children}</>;
-  }
 
   const shouldRenderChildren = sessionLoading || Boolean(session?.authenticated);
 
@@ -100,4 +96,14 @@ export function AppShell({ children }: { children: ReactNode }) {
       </main>
     </>
   );
+}
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+
+  if (pathname === "/login" || pathname === "/") {
+    return <>{children}</>;
+  }
+
+  return <AuthenticatedShell>{children}</AuthenticatedShell>;
 }
