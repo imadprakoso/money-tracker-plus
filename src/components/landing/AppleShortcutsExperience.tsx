@@ -131,7 +131,7 @@ export function AppleShortcutsExperience() {
         {/* 2. Bespoke smartphone showcase (desktop col 2 spanning rows 1-2, mobile order 2) */}
         <MotionReveal
           delay={0.08}
-          className="order-2 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:justify-self-center"
+          className="order-2 flex w-full justify-center lg:col-start-2 lg:row-span-2 lg:row-start-1"
         >
           <ShortcutsPhoneStage
             stage={state.stage}
