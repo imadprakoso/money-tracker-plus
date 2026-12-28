@@ -22,6 +22,7 @@ import { getTransactionDisplayTitle } from "@/components/transactions/transactio
 
 interface DraftsListProps {
   drafts: Transaction[];
+  totalCount: number;
   accMap: Map<string, string>;
   catMap: Map<string, Category>;
   selectedIds: Set<string>;
@@ -40,6 +41,7 @@ interface DraftsListProps {
 
 export function DraftsList({
   drafts,
+  totalCount,
   accMap,
   catMap,
   selectedIds,
@@ -65,16 +67,20 @@ export function DraftsList({
     selectedOnPageCount > 0 && selectedOnPageCount < visibleIds.length;
 
   return (
-    <div className="space-y-4 pt-4" data-testid="drafts-list">
-      {/* Info notice */}
-      <p className="flex items-center gap-2 rounded-2xl border border-line bg-muted/40 px-3.5 py-2.5 text-xs text-secondary">
-        <FileClock size={15} className="shrink-0 text-[var(--warning)]" aria-hidden="true" />
+    <div className="space-y-2.5 sm:space-y-3" data-testid="drafts-list">
+      {/* Compact informational notice */}
+      <p className="flex items-center gap-1.5 text-xs text-secondary">
+        <FileClock
+          size={14}
+          className="shrink-0 text-[var(--warning)]"
+          aria-hidden="true"
+        />
         <span>{t("Draf menunggu tinjauan, belum memengaruhi saldo.")}</span>
       </p>
 
-      {/* Select-all header & contextual bulk action bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-muted/30 px-3 py-2">
-        <label className="inline-flex min-h-9 cursor-pointer items-center gap-2.5 text-xs font-medium text-foreground">
+      {/* Compact draft count, select-all & contextual bulk toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3 text-sm text-secondary">
+        <label className="inline-flex min-h-9 cursor-pointer items-center gap-2.5 text-xs font-medium text-foreground sm:text-sm">
           <input
             type="checkbox"
             checked={allVisibleSelected}
@@ -93,10 +99,10 @@ export function DraftsList({
           </span>
         </label>
 
-        {selectedOnPageCount > 0 && (
+        {selectedOnPageCount > 0 ? (
           <div
             data-testid="bulk-draft-toolbar"
-            className="flex flex-wrap items-center gap-2"
+            className="flex flex-wrap items-center gap-1.5 sm:gap-2"
           >
             <button
               type="button"
@@ -120,11 +126,18 @@ export function DraftsList({
               type="button"
               disabled={bulkBusy}
               onClick={onClearSelection}
-              className="quiet min-h-9 px-3 py-1.5 text-xs"
+              className="quiet min-h-9 px-2.5 py-1.5 text-xs"
             >
               {t("Batal pilih")}
             </button>
           </div>
+        ) : (
+          <p
+            data-testid="transaction-count"
+            className="text-xs text-secondary sm:text-sm"
+          >
+            {totalCount} {t("draf")}
+          </p>
         )}
       </div>
 
@@ -142,13 +155,6 @@ export function DraftsList({
             ? accMap.get(tx.destination_account_id) || "—"
             : null;
           const isTransfer = tx.type === "transfer";
-          const typeLabel = isTransfer
-            ? "Transfer"
-            : tx.type === "income"
-              ? "Pemasukan"
-              : tx.type === "expense"
-                ? "Pengeluaran"
-                : "Penyesuaian";
           const signedMinor =
             tx.type === "income"
               ? tx.amount_minor
@@ -168,12 +174,12 @@ export function DraftsList({
             <li
               key={tx.id}
               data-testid="draft-row"
-              className="transaction-enter py-3.5"
+              className="transaction-enter py-3.5 sm:py-4"
               style={{ "--item-index": Math.min(idx, 4) } as React.CSSProperties}
             >
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-3">
-                <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
-                  <label className="grid size-9 shrink-0 cursor-pointer place-items-center">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+                <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+                  <label className="grid size-8 shrink-0 cursor-pointer place-items-center sm:size-9">
                     <input
                       type="checkbox"
                       checked={isChecked}
@@ -187,29 +193,31 @@ export function DraftsList({
                   <button
                     type="button"
                     onClick={() => onOpenDetail(tx.id)}
-                    className="group flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden text-left sm:gap-3.5"
+                    className="group flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden text-left sm:gap-4"
                   >
                     <Tile
                       circle
                       icon={isTransfer ? ArrowLeftRight : visual.icon}
                       color={isTransfer ? "muted-foreground" : visual.color}
                     />
-                    <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="min-w-0 flex-1">
                       <p className="truncate font-medium group-hover:text-primary">
                         {title}
                       </p>
-                      <p className="truncate text-xs text-secondary">
-                        {formatDateShort(tx.local_date, language)} · {t(typeLabel)} ·{" "}
+                      <p className="mt-0.5 truncate text-xs text-secondary sm:text-sm">
+                        {formatDateShort(tx.local_date, language)} ·{" "}
                         {t(formatInputSourceLabel(tx.input_source))}
                       </p>
-                      <p className="truncate text-xs text-secondary">
+                      <p className="truncate text-xs text-secondary md:hidden">
                         {accountLine}
-                        {!isTransfer && (cat?.name || tx.category_name_snapshot)
-                          ? ` · ${t(cat?.name ?? tx.category_name_snapshot ?? "")}`
-                          : ""}
                       </p>
                     </div>
-                    <div className="min-w-0 max-w-[38%] shrink-0 space-y-1 text-right text-sm sm:min-w-[110px] sm:text-base">
+                    <span className="hidden w-[22%] min-w-0 items-center text-sm text-secondary md:flex">
+                      <span className="truncate" title={accountLine}>
+                        {accountLine}
+                      </span>
+                    </span>
+                    <div className="min-w-0 max-w-[40%] shrink-0 space-y-1 text-right text-sm sm:min-w-[116px] sm:text-base">
                       <PrivateMoney
                         minor={isTransfer ? tx.amount_minor : signedMinor}
                         currency={tx.currency}
@@ -230,7 +238,7 @@ export function DraftsList({
                 </div>
 
                 {/* Per-row quick actions */}
-                <div className="flex shrink-0 items-center justify-end gap-1.5 pl-11 sm:pl-0">
+                <div className="flex shrink-0 items-center justify-end gap-1.5 pl-10 sm:pl-0">
                   <button
                     type="button"
                     disabled={isRowBusy}

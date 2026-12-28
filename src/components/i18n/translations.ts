@@ -462,6 +462,7 @@ const EN_DICT: Record<string, string> = {
   "Posting akan mencatat draf terpilih ke buku kas serta memperbarui saldo akun dan laporan keuangan.": "Posting will record the selected drafts in the ledger and update account balances and financial reports.",
   "Draf terpilih yang belum diposting akan dihapus. Saldo akun tidak berubah dan tidak ada pembalik yang dibuat.": "Selected pending drafts will be deleted. Account balances will not change and no reversal will be created.",
   "Tidak ada draf yang sesuai.": "No matching drafts.",
+  "Tidak ada draf yang menunggu tinjauan.": "No pending drafts to review.",
   "Cari deskripsi": "Search description",
   "Cari deskripsi draf…": "Search draft description…",
   "Lampiran struk": "Receipt attachment",

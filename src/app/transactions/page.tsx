@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  FileClock,
   Plus,
   RotateCcw,
 } from "lucide-react";
@@ -77,14 +78,6 @@ export default function TransactionsPage() {
   );
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
-
-  // Independent filters for Drafts tab
-  const [draftSearch, setDraftSearch] = useState("");
-  const [draftType, setDraftType] = useState("");
-  const [draftAccountFilter, setDraftAccountFilter] = useState("");
-  const [draftCategoryFilter, setDraftCategoryFilter] = useState("");
-  const [draftStartDate, setDraftStartDate] = useState("");
-  const [draftEndDate, setDraftEndDate] = useState("");
 
   // Draft multi-selection & bulk action states
   const [selectedDraftIds, setSelectedDraftIds] = useState<Set<string>>(
@@ -178,41 +171,18 @@ export default function TransactionsPage() {
   const currentPage = cursorStack.length;
   const activeCursor = cursorStack[cursorStack.length - 1] ?? null;
   const isDraftsTab = activeTab === "drafts";
-  const badDateRange = isDraftsTab
-    ? Boolean(draftStartDate && draftEndDate && draftStartDate > draftEndDate)
-    : Boolean(startDate && endDate && startDate > endDate);
+  const badDateRange =
+    !isDraftsTab && Boolean(startDate && endDate && startDate > endDate);
 
   const buildFilterQuery = useCallback(() => {
+    if (isDraftsTab) return "";
     const p = new URLSearchParams();
-    if (isDraftsTab) {
-      if (draftAccountFilter) p.set("accountId", draftAccountFilter);
-      if (draftCategoryFilter && draftType !== "transfer") {
-        p.set("categoryId", draftCategoryFilter);
-      }
-      if (draftType) p.set("type", draftType);
-      if (draftStartDate) p.set("startDate", draftStartDate);
-      if (draftEndDate) p.set("endDate", draftEndDate);
-      if (draftSearch.trim()) p.set("search", draftSearch.trim());
-    } else {
-      if (accountFilter) p.set("accountId", accountFilter);
-      if (categoryFilter) p.set("categoryId", categoryFilter);
-      if (startDate) p.set("startDate", startDate);
-      if (endDate) p.set("endDate", endDate);
-    }
+    if (accountFilter) p.set("accountId", accountFilter);
+    if (categoryFilter) p.set("categoryId", categoryFilter);
+    if (startDate) p.set("startDate", startDate);
+    if (endDate) p.set("endDate", endDate);
     return p.toString();
-  }, [
-    accountFilter,
-    categoryFilter,
-    draftAccountFilter,
-    draftCategoryFilter,
-    draftEndDate,
-    draftSearch,
-    draftStartDate,
-    draftType,
-    endDate,
-    isDraftsTab,
-    startDate,
-  ]);
+  }, [accountFilter, categoryFilter, endDate, isDraftsTab, startDate]);
 
   // Load account & category metadata once on mount
   useEffect(() => {
@@ -421,11 +391,7 @@ export default function TransactionsPage() {
   }, [detailCache, fetchTransactionById, selectedId, transactions]);
 
   const activeFilterCount = isDraftsTab
-    ? (draftStartDate || draftEndDate ? 1 : 0) +
-      (draftCategoryFilter && draftType !== "transfer" ? 1 : 0) +
-      (draftAccountFilter ? 1 : 0) +
-      (draftType ? 1 : 0) +
-      (draftSearch.trim() ? 1 : 0)
+    ? 0
     : (startDate || endDate ? 1 : 0) +
       (categoryFilter ? 1 : 0) +
       (accountFilter ? 1 : 0);
@@ -478,19 +444,10 @@ export default function TransactionsPage() {
   };
 
   const resetFilters = () => {
-    if (isDraftsTab) {
-      setDraftSearch("");
-      setDraftType("");
-      setDraftAccountFilter("");
-      setDraftCategoryFilter("");
-      setDraftStartDate("");
-      setDraftEndDate("");
-    } else {
-      setAccountFilter("");
-      setCategoryFilter("");
-      setStartDate("");
-      setEndDate("");
-    }
+    setAccountFilter("");
+    setCategoryFilter("");
+    setStartDate("");
+    setEndDate("");
     resetToFirstPage();
   };
 
@@ -644,12 +601,14 @@ export default function TransactionsPage() {
 
       <section
         aria-label={t("Riwayat Transaksi")}
-        className="panel min-w-0 p-5 sm:p-7"
+        className={isDraftsTab ? "panel min-w-0 p-4 sm:p-7" : "panel min-w-0 p-5 sm:p-7"}
       >
         <div
           role="tablist"
           aria-label={t("Tampilan riwayat")}
-          className="segment mb-5 grid w-full grid-cols-3 sm:inline-grid sm:w-fit sm:min-w-[500px]"
+          className={`segment grid w-full grid-cols-3 sm:inline-grid sm:w-fit sm:min-w-[500px] ${
+            isDraftsTab ? "mb-3 sm:mb-5" : "mb-5"
+          }`}
         >
           <button
             type="button"
@@ -686,239 +645,128 @@ export default function TransactionsPage() {
           </button>
         </div>
 
-        {isDraftsTab ? (
-          <div className="filter-grid grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            <label className="field">
-              <span>{t("Cari deskripsi")}</span>
-              <input
-                type="search"
-                aria-label={t("Cari deskripsi")}
-                value={draftSearch}
-                onChange={(e) => {
-                  setDraftSearch(e.target.value);
-                  resetToFirstPage();
-                }}
-                placeholder={t("Cari deskripsi draf…")}
-                className="control"
-              />
-            </label>
+        {!isDraftsTab && (
+          <>
+            <div className="filter-grid grid grid-cols-2 gap-3 xl:grid-cols-4">
+              <label className="field">
+                <span>{t("Dari tanggal")}</span>
+                <input
+                  type="date"
+                  aria-label={t("Dari tanggal")}
+                  value={startDate}
+                  onChange={(e) => {
+                    setStartDate(e.target.value);
+                    resetToFirstPage();
+                  }}
+                  className="control"
+                />
+              </label>
 
-            <label className="field">
-              <span>{t("Jenis transaksi")}</span>
-              <select
-                aria-label={t("Jenis transaksi")}
-                value={draftType}
-                onChange={(e) => {
-                  setDraftType(e.target.value);
-                  if (e.target.value === "transfer") setDraftCategoryFilter("");
-                  resetToFirstPage();
-                }}
-                className="control"
-              >
-                <option value="">{t("Semua jenis")}</option>
-                <option value="expense">{t("Pengeluaran")}</option>
-                <option value="income">{t("Pemasukan")}</option>
-                <option value="transfer">{t("Transfer")}</option>
-              </select>
-            </label>
+              <label className="field">
+                <span>{t("Sampai tanggal")}</span>
+                <input
+                  type="date"
+                  aria-label={t("Sampai tanggal")}
+                  min={startDate || undefined}
+                  value={endDate}
+                  onChange={(e) => {
+                    setEndDate(e.target.value);
+                    resetToFirstPage();
+                  }}
+                  className="control"
+                />
+              </label>
 
-            <label className="field">
-              <span>{t("Akun")}</span>
-              <select
-                aria-label={t("Akun")}
-                value={draftAccountFilter}
-                onChange={(e) => {
-                  setDraftAccountFilter(e.target.value);
-                  resetToFirstPage();
-                }}
-                className="control"
-              >
-                <option value="">{t("Semua akun")}</option>
-                {bookAccounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="field">
-              <span>{t("Kategori")}</span>
-              <select
-                aria-label={t("Kategori")}
-                value={draftCategoryFilter}
-                disabled={draftType === "transfer"}
-                onChange={(e) => {
-                  setDraftCategoryFilter(e.target.value);
-                  resetToFirstPage();
-                }}
-                className="control"
-              >
-                <option value="">{t("Semua kategori")}</option>
-                {categories
-                  .filter((c) => !draftType || draftType === "transfer" || c.kind === draftType)
-                  .map((c) => (
+              <label className="field">
+                <span>{t("Kategori")}</span>
+                <select
+                  aria-label={t("Kategori")}
+                  value={categoryFilter}
+                  onChange={(e) => {
+                    setCategoryFilter(e.target.value);
+                    resetToFirstPage();
+                  }}
+                  className="control"
+                >
+                  <option value="">{t("Semua kategori")}</option>
+                  {categories.map((c) => (
                     <option key={c.id} value={c.id}>
                       {t(c.name)}
                       {c.is_archived ? " (arsip)" : ""}
                     </option>
                   ))}
-              </select>
-            </label>
+                </select>
+              </label>
 
-            <label className="field">
-              <span>{t("Dari tanggal")}</span>
-              <input
-                type="date"
-                aria-label={t("Dari tanggal")}
-                value={draftStartDate}
-                onChange={(e) => {
-                  setDraftStartDate(e.target.value);
-                  resetToFirstPage();
-                }}
-                className="control"
-              />
-            </label>
+              <label className="field">
+                <span>{t("Akun")}</span>
+                <select
+                  aria-label={t("Akun")}
+                  value={accountFilter}
+                  onChange={(e) => {
+                    setAccountFilter(e.target.value);
+                    resetToFirstPage();
+                  }}
+                  className="control"
+                >
+                  <option value="">{t("Semua akun")}</option>
+                  {bookAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
 
-            <label className="field">
-              <span>{t("Sampai tanggal")}</span>
-              <input
-                type="date"
-                aria-label={t("Sampai tanggal")}
-                min={draftStartDate || undefined}
-                value={draftEndDate}
-                onChange={(e) => {
-                  setDraftEndDate(e.target.value);
-                  resetToFirstPage();
-                }}
-                className="control"
-              />
-            </label>
-          </div>
-        ) : (
-          <div className="filter-grid grid grid-cols-2 gap-3 xl:grid-cols-4">
-            <label className="field">
-              <span>{t("Dari tanggal")}</span>
-              <input
-                type="date"
-                aria-label={t("Dari tanggal")}
-                value={startDate}
-                onChange={(e) => {
-                  setStartDate(e.target.value);
-                  resetToFirstPage();
-                }}
-                className="control"
-              />
-            </label>
-
-            <label className="field">
-              <span>{t("Sampai tanggal")}</span>
-              <input
-                type="date"
-                aria-label={t("Sampai tanggal")}
-                min={startDate || undefined}
-                value={endDate}
-                onChange={(e) => {
-                  setEndDate(e.target.value);
-                  resetToFirstPage();
-                }}
-                className="control"
-              />
-            </label>
-
-            <label className="field">
-              <span>{t("Kategori")}</span>
-              <select
-                aria-label={t("Kategori")}
-                value={categoryFilter}
-                onChange={(e) => {
-                  setCategoryFilter(e.target.value);
-                  resetToFirstPage();
-                }}
-                className="control"
-              >
-                <option value="">{t("Semua kategori")}</option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {t(c.name)}
-                    {c.is_archived ? " (arsip)" : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="field">
-              <span>{t("Akun")}</span>
-              <select
-                aria-label={t("Akun")}
-                value={accountFilter}
-                onChange={(e) => {
-                  setAccountFilter(e.target.value);
-                  resetToFirstPage();
-                }}
-                className="control"
-              >
-                <option value="">{t("Semua akun")}</option>
-                {bookAccounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        )}
-
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-b pb-3 text-sm text-secondary">
-          <div className="flex flex-wrap items-center gap-2">
-            <p data-testid="transaction-count">
-              {badDateRange
-                ? "Periksa rentang tanggal"
-                : activeTab === "audit"
-                  ? totalPages > 1
-                    ? `${auditGroups.length} ${t("grup koreksi")} (${t("halaman ini")}) · ${totalCount} ${t("catatan")}`
-                    : `${auditGroups.length} ${t("grup koreksi")} · ${totalCount} ${t("catatan")}`
-                  : activeTab === "drafts"
-                    ? `${totalCount} ${t("draf")}`
-                    : `${totalCount} ${t("transaksi")}`}
-            </p>
-            {activeFilterCount > 0 && (
-              <span
-                data-testid="active-filter-count"
-                className="rounded-full bg-active px-2.5 py-0.5 text-xs font-medium text-primary"
-              >
-                {activeFilterCount} {t("filter aktif")}
-              </span>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-1 sm:gap-2">
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="quiet min-h-11 px-3"
-            >
-              <RotateCcw size={16} aria-hidden="true" />
-              <span>{t("Reset filter")}</span>
-            </button>
-            {!isDraftsTab && (
-              hidden || totalCount === 0 ? (
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-b pb-3 text-sm text-secondary">
+              <div className="flex flex-wrap items-center gap-2">
+                <p data-testid="transaction-count">
+                  {badDateRange
+                    ? "Periksa rentang tanggal"
+                    : activeTab === "audit"
+                      ? totalPages > 1
+                        ? `${auditGroups.length} ${t("grup koreksi")} (${t("halaman ini")}) · ${totalCount} ${t("catatan")}`
+                        : `${auditGroups.length} ${t("grup koreksi")} · ${totalCount} ${t("catatan")}`
+                      : `${totalCount} ${t("transaksi")}`}
+                </p>
+                {activeFilterCount > 0 && (
+                  <span
+                    data-testid="active-filter-count"
+                    className="rounded-full bg-active px-2.5 py-0.5 text-xs font-medium text-primary"
+                  >
+                    {activeFilterCount} {t("filter aktif")}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1 sm:gap-2">
                 <button
                   type="button"
+                  onClick={resetFilters}
                   className="quiet min-h-11 px-3"
-                  disabled
                 >
-                  <Download size={16} aria-hidden="true" />
-                  <span>{t("Ekspor CSV")}</span>
+                  <RotateCcw size={16} aria-hidden="true" />
+                  <span>{t("Reset filter")}</span>
                 </button>
-              ) : (
-                <a href={exportUrl} className="quiet min-h-11 px-3">
-                  <Download size={16} aria-hidden="true" />
-                  <span>{t("Ekspor CSV")}</span>
-                </a>
-              )
-            )}
-          </div>
-        </div>
+                {hidden || totalCount === 0 ? (
+                  <button
+                    type="button"
+                    className="quiet min-h-11 px-3"
+                    disabled
+                  >
+                    <Download size={16} aria-hidden="true" />
+                    <span>{t("Ekspor CSV")}</span>
+                  </button>
+                ) : (
+                  <a href={exportUrl} className="quiet min-h-11 px-3">
+                    <Download size={16} aria-hidden="true" />
+                    <span>{t("Ekspor CSV")}</span>
+                  </a>
+                )}
+              </div>
+            </div>
+          </>
+        )}
 
         {hidden && !isDraftsTab && (
           <p className="mt-3 text-xs text-secondary">
@@ -951,28 +799,45 @@ export default function TransactionsPage() {
             ))}
           </div>
         ) : transactions.length === 0 ? (
-          <div className="py-10 text-center">
-            <p className="mb-4 text-sm text-secondary">
-              {activeTab === "audit"
-                ? t("Tidak ada transaksi dibatalkan atau pembalik yang sesuai.")
-                : activeTab === "drafts"
-                  ? t("Tidak ada draf yang sesuai.")
-                  : t("Tidak ada transaksi yang sesuai.")}
-            </p>
-            <div className="flex flex-wrap justify-center gap-2">
-              <button type="button" className="quiet" onClick={resetFilters}>
-                {t("Reset filter")}
-              </button>
-              {activeTab === "active" && (
-                <Link href="/add" className="cta text-sm">
-                  {t("Catat Transaksi")}
-                </Link>
-              )}
+          activeTab === "drafts" ? (
+            <div className="space-y-3" data-testid="drafts-list">
+              <p className="flex items-center gap-1.5 text-xs text-secondary">
+                <FileClock
+                  size={14}
+                  className="shrink-0 text-[var(--warning)]"
+                  aria-hidden="true"
+                />
+                <span>{t("Draf menunggu tinjauan, belum memengaruhi saldo.")}</span>
+              </p>
+              <div className="border-t py-10 text-center">
+                <p className="text-sm text-secondary">
+                  {t("Tidak ada draf yang menunggu tinjauan.")}
+                </p>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="py-10 text-center">
+              <p className="mb-4 text-sm text-secondary">
+                {activeTab === "audit"
+                  ? t("Tidak ada transaksi dibatalkan atau pembalik yang sesuai.")
+                  : t("Tidak ada transaksi yang sesuai.")}
+              </p>
+              <div className="flex flex-wrap justify-center gap-2">
+                <button type="button" className="quiet" onClick={resetFilters}>
+                  {t("Reset filter")}
+                </button>
+                {activeTab === "active" && (
+                  <Link href="/add" className="cta text-sm">
+                    {t("Catat Transaksi")}
+                  </Link>
+                )}
+              </div>
+            </div>
+          )
         ) : activeTab === "drafts" ? (
           <DraftsList
             drafts={transactions}
+            totalCount={totalCount}
             accMap={accMap}
             catMap={catMap}
             selectedIds={selectedDraftIds}
