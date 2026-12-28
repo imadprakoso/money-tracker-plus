@@ -13,9 +13,9 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
 
     // 1. Login via UI (click dev/test demo filler button explicitly)
     await page.goto("/login");
-    await expect(page.getByRole("heading", { name: "Money Tracker+" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "DuitPlus" })).toBeVisible();
     await page.getByRole("button", { name: /Isi Akun Demo Lokal/i }).click();
-    await page.getByRole("button", { name: "Masuk ke Ledger" }).click();
+    await page.getByRole("button", { name: "Masuk ke DuitPlus" }).click();
     await page.waitForURL("**/");
     await page.request.delete("/api/ai/config");
     await expect(page.getByTestId("kpi-total-balance")).toBeVisible();

@@ -3,7 +3,7 @@ import { test, expect, type Page } from "@playwright/test";
 async function loginDemo(page: Page) {
   await page.goto("/login");
   await page.getByRole("button", { name: /Isi Akun Demo Lokal/i }).click();
-  await page.getByRole("button", { name: "Masuk ke Ledger" }).click();
+  await page.getByRole("button", { name: "Masuk ke DuitPlus" }).click();
   await page.waitForURL("**/");
   await expect(page.getByTestId("kpi-total-balance")).toBeVisible();
 }

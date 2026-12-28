@@ -80,12 +80,12 @@ test.describe("MT-006 auth lifecycle & login UX", () => {
     await page.goto("/login");
     await page.locator("#login-email").fill(userAEmail);
     await page.locator("#login-password").fill("WrongPassword123!");
-    await page.getByRole("button", { name: "Masuk ke Ledger" }).click();
+    await page.getByRole("button", { name: "Masuk ke DuitPlus" }).click();
     await expect(page.getByText(/Email atau password salah/i)).toBeVisible();
 
     // Subsequent valid login succeeds
     await page.locator("#login-password").fill(syntheticPw);
-    await page.getByRole("button", { name: "Masuk ke Ledger" }).click();
+    await page.getByRole("button", { name: "Masuk ke DuitPlus" }).click();
     await page.waitForURL("**/");
     const accsA = await (await page.request.get("/api/accounts")).json();
     expect(accsA.accounts.some((a: { name: string }) => a.name === "PRIVATE_A_ACCOUNT_MT006")).toBe(true);

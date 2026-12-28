@@ -415,7 +415,7 @@ test.describe("Performance Hardening Phase 1", () => {
 
     await page.goto("/transactions");
     await page.waitForURL("**/login");
-    await expect(page.getByRole("heading", { name: "Money Tracker+" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "DuitPlus" })).toBeVisible();
 
     await page.close();
     await context.close();

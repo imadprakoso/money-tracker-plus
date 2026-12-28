@@ -7,57 +7,73 @@ import { useApp } from "@/components/Providers";
 import { pickLang } from "@/lib/landing/demo-data";
 import { SectionContainer } from "@/components/landing/shared/SectionContainer";
 import { MotionReveal } from "@/components/landing/shared/MotionReveal";
+import { DuitPlusMark } from "@/components/landing/LandingNavbar";
 
 export function FinalCTASection() {
   const { language } = useApp();
 
   return (
-    <SectionContainer labelledBy="final-cta-heading" className="pb-20 sm:pb-28">
+    <SectionContainer
+      id="mulai"
+      labelledBy="final-cta-heading"
+      density="compact"
+      className="pb-14 sm:pb-20 lg:pb-24"
+    >
       <MotionReveal>
-        <div
-          className="panel mx-auto max-w-4xl px-6 py-14 text-center sm:px-12 sm:py-20"
-          style={{
-            background:
-              "linear-gradient(180deg, var(--card) 0%, color-mix(in srgb, var(--muted) 70%, var(--card)) 100%)",
-          }}
-        >
-          <h2
-            id="final-cta-heading"
-            className="mx-auto max-w-2xl text-balance text-3xl font-semibold leading-[1.1] tracking-[-0.03em] text-foreground sm:text-4xl lg:text-[46px]"
-          >
-            {pickLang(language, {
-              id: "Mulai kebiasaan finansial yang lebih baik.",
-              en: "Start a calmer financial habit.",
-            })}
-          </h2>
-          <p className="mx-auto mt-4 max-w-xl text-pretty text-base leading-relaxed text-secondary sm:text-lg">
-            {pickLang(language, {
-              id: "Satu transaksi hari ini, untuk pemahaman keuangan yang lebih baik esok hari.",
-              en: "One transaction today, for clearer financial decisions tomorrow.",
-            })}
-          </p>
-          <div className="mt-8 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center">
-            <Link
-              href="/login?mode=register"
-              className="cta min-h-12 px-7 text-sm font-medium sm:text-base"
-            >
-              <span>
-                {pickLang(language, {
-                  id: "Mulai Sekarang",
-                  en: "Get Started",
-                })}
-              </span>
-              <ArrowRight size={17} aria-hidden="true" />
-            </Link>
-            <Link
-              href="/login"
-              className="quiet min-h-12 px-6 text-sm font-medium sm:text-base"
+        <div className="landing-graphite-cta relative mx-auto max-w-4xl overflow-hidden rounded-[32px] px-6 py-12 text-center sm:px-12 sm:py-16">
+          {/* Restrained directional studio lighting */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-48"
+            style={{
+              background:
+                "radial-gradient(60% 100% at 50% 0%, rgba(255, 255, 255, 0.14) 0%, transparent 100%)",
+            }}
+          />
+
+          <div className="relative mx-auto flex max-w-2xl flex-col items-center">
+            <DuitPlusMark size="md" />
+
+            <h2
+              id="final-cta-heading"
+              className="mt-5 text-balance text-[30px] font-semibold leading-[1.08] tracking-[-0.035em] text-[#f5f5f7] sm:text-[42px] lg:text-[48px]"
             >
               {pickLang(language, {
-                id: "Masuk ke Akun",
-                en: "Sign In",
+                id: "Mulai dari satu transaksi.",
+                en: "Start with one transaction.",
               })}
-            </Link>
+            </h2>
+
+            <p className="mt-3.5 max-w-lg text-pretty text-[15px] leading-relaxed text-[#c9c9cf] sm:text-lg">
+              {pickLang(language, {
+                id: "Bangun kebiasaan mencatat keuangan, satu hari demi satu hari.",
+                en: "Build a better habit of managing your finances, one day at a time.",
+              })}
+            </p>
+
+            <div className="mt-7 flex w-full flex-col items-stretch justify-center gap-3 sm:w-auto sm:flex-row sm:items-center">
+              <Link
+                href="/login?mode=register"
+                className="landing-cta-inverse min-h-12 px-7 text-sm sm:text-base"
+              >
+                <span>
+                  {pickLang(language, {
+                    id: "Mulai Sekarang",
+                    en: "Get Started",
+                  })}
+                </span>
+                <ArrowRight size={17} aria-hidden="true" />
+              </Link>
+              <Link
+                href="/login"
+                className="landing-cta-ghost-dark min-h-12 px-6 text-sm sm:text-base"
+              >
+                {pickLang(language, {
+                  id: "Masuk",
+                  en: "Sign In",
+                })}
+              </Link>
+            </div>
           </div>
         </div>
       </MotionReveal>

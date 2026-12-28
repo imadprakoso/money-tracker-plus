@@ -17,42 +17,57 @@ import { MotionReveal } from "@/components/landing/shared/MotionReveal";
 const PRIVACY_ITEMS = [
   {
     icon: Lock,
-    title: { id: "Akses akun terisolasi", en: "Isolated account access" },
+    title: {
+      id: "Data pengguna terisolasi",
+      en: "Isolated user data",
+    },
     desc: {
-      id: "Setiap pengguna masuk dengan akun terverifikasi dan hanya dapat mengakses buku kas miliknya sendiri.",
-      en: "Each user signs in with a verified account and can only access their own financial ledger.",
+      id: "Setiap pengguna masuk dengan akun terverifikasi dan hanya dapat melihat serta mengelola catatan keuangannya sendiri.",
+      en: "Every user signs in with a verified account and can only view and manage their own financial records.",
     },
   },
   {
     icon: ShieldCheck,
-    title: { id: "Kendali penuh pengguna", en: "User-controlled records" },
+    title: {
+      id: "Kamu menentukan akun dan kategori",
+      en: "You choose your accounts and categories",
+    },
     desc: {
-      id: "Anda menentukan akun, kategori, dan waktu pencatatan — tanpa sinkronisasi bank otomatis.",
-      en: "You decide the account, category, and entry time — no automatic bank syncing required.",
+      id: "Akun, kategori, dan waktu transaksi selalu berada di tanganmu — tanpa sinkronisasi bank otomatis.",
+      en: "Accounts, categories, and entry times stay in your hands — with no automatic bank syncing.",
     },
   },
   {
     icon: FileClock,
-    title: { id: "Tinjau draf sebelum posting", en: "Draft review before posting" },
+    title: {
+      id: "Draf ditinjau sebelum saldo berubah",
+      en: "Drafts are reviewed before balances change",
+    },
     desc: {
-      id: "Transaksi dari struk atau Apple Shortcuts masuk sebagai draf dan tidak memengaruhi saldo sebelum Anda setujui.",
-      en: "Receipt and Apple Shortcut entries land as drafts and never alter balances until approved.",
+      id: "Catatan dari foto struk atau Apple Shortcuts disimpan sebagai draf dan tidak memengaruhi saldo sebelum disetujui.",
+      en: "Entries from receipt photos or Apple Shortcuts arrive as drafts and never change balances until approved.",
     },
   },
   {
     icon: History,
-    title: { id: "Koreksi & riwayat audit", en: "Corrections & audit history" },
+    title: {
+      id: "Koreksi dan pembatalan dapat ditelusuri",
+      en: "Edits and voids stay traceable",
+    },
     desc: {
-      id: "Perubahan transaksi tercatat dalam riwayat edit, dan pembatalan memisahkan entri asli beserta pembaliknya.",
-      en: "Transaction edits are logged in edit history, and voids preserve both original and reversal records.",
+      id: "Perubahan transaksi tercatat dalam riwayat edit, dan pembatalan memisahkan catatan asli beserta pembaliknya.",
+      en: "Transaction corrections are kept in edit history, and voids preserve both original and reversal records.",
     },
   },
   {
     icon: KeyRound,
-    title: { id: "Token API personal", en: "Personal API tokens" },
+    title: {
+      id: "Akses integrasi dapat dikelola dan dicabut",
+      en: "Integration access can be managed or revoked",
+    },
     desc: {
-      id: "Integrasi Apple Shortcuts memakai token khusus yang hanya disimpan sebagai hash SHA-256 dan dapat dicabut kapan saja.",
-      en: "Apple Shortcuts uses personal tokens stored only as SHA-256 hashes that you can rotate or revoke anytime.",
+      id: "Apple Shortcuts menggunakan token akses pribadi yang dapat dibuat ulang atau dicabut kapan saja melalui Pengaturan.",
+      en: "Apple Shortcuts uses personal access tokens that you can rotate or revoke anytime from Settings.",
     },
   },
 ] as const;
@@ -61,7 +76,12 @@ export function PrivacyControlSection() {
   const { language } = useApp();
 
   return (
-    <SectionContainer id="privasi" labelledBy="privacy-heading">
+    <SectionContainer
+      id="privasi"
+      labelledBy="privacy-heading"
+      surface="tinted"
+      density="compact"
+    >
       <MotionReveal>
         <SectionHeading
           id="privacy-heading"
@@ -71,24 +91,31 @@ export function PrivacyControlSection() {
             en: "Built for transparency and control.",
           })}
           description={pickLang(language, {
-            id: "Setiap prinsip di bawah ini mencerminkan perilaku nyata yang aktif di DuitPlus saat ini.",
-            en: "Every point below reflects verified capabilities active in DuitPlus today.",
+            id: "Lima prinsip nyata yang menjaga kendali penuh atas catatan keuanganmu di DuitPlus.",
+            en: "Five verified principles that keep your financial records firmly under your control.",
           })}
         />
       </MotionReveal>
 
-      <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {/* Balanced 6-column desktop grid: 3 cards on row 1, 2 wider cards on row 2 */}
+      <div className="mt-8 grid gap-4 sm:mt-10 sm:grid-cols-2 lg:grid-cols-6">
         {PRIVACY_ITEMS.map(({ icon: Icon, title, desc }, idx) => (
           <MotionReveal
             key={title.en}
-            delay={idx * 0.05}
-            className={idx === 4 ? "sm:col-span-2 lg:col-span-2" : ""}
+            delay={idx * 0.04}
+            className={
+              idx < 3
+                ? "lg:col-span-2"
+                : idx === 4
+                  ? "sm:col-span-2 lg:col-span-3"
+                  : "lg:col-span-3"
+            }
           >
-            <article className="panel flex h-full flex-col gap-3 p-6">
+            <article className="landing-card flex h-full flex-col gap-3 p-5 sm:p-6">
               <span className="grid size-10 place-items-center rounded-2xl bg-muted text-foreground">
                 <Icon size={18} aria-hidden="true" />
               </span>
-              <h3 className="text-base font-semibold tracking-tight text-foreground">
+              <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-foreground">
                 {pickLang(language, title)}
               </h3>
               <p className="text-sm leading-relaxed text-secondary">

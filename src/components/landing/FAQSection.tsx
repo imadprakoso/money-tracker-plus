@@ -13,11 +13,10 @@ export function FAQSection() {
   const [openId, setOpenId] = useState<string | null>(FAQ_ITEMS[0].id);
 
   return (
-    <SectionContainer id="faq" labelledBy="faq-heading">
+    <SectionContainer id="faq" labelledBy="faq-heading" density="compact">
       <MotionReveal>
         <SectionHeading
           id="faq-heading"
-          eyebrow="FAQ"
           title={pickLang(language, {
             id: "Pertanyaan yang sering diajukan.",
             en: "Frequently asked questions.",
@@ -29,8 +28,8 @@ export function FAQSection() {
         />
       </MotionReveal>
 
-      <MotionReveal delay={0.08} className="mx-auto mt-10 max-w-3xl">
-        <div className="panel divide-y px-5 sm:px-7">
+      <MotionReveal delay={0.06} className="mx-auto mt-8 max-w-3xl sm:mt-10">
+        <div className="landing-card divide-y px-5 sm:px-7">
           {FAQ_ITEMS.map((item) => {
             const isOpen = openId === item.id;
             const buttonId = `faq-btn-${item.id}`;
@@ -44,14 +43,14 @@ export function FAQSection() {
                     aria-expanded={isOpen}
                     aria-controls={panelId}
                     onClick={() => setOpenId(isOpen ? null : item.id)}
-                    className="flex min-h-14 w-full items-center justify-between gap-4 py-4 text-left text-sm font-semibold text-foreground hover:text-primary sm:text-base"
+                    className="flex min-h-14 w-full items-center justify-between gap-4 py-4 text-left text-[15px] font-semibold text-foreground transition-colors hover:text-primary sm:text-base"
                   >
                     <span>{pickLang(language, item.question)}</span>
                     <ChevronDown
                       size={18}
                       aria-hidden="true"
                       className={`shrink-0 text-secondary transition-transform duration-200 ${
-                        isOpen ? "rotate-180" : ""
+                        isOpen ? "rotate-180 text-foreground" : ""
                       }`}
                     />
                   </button>
@@ -61,7 +60,7 @@ export function FAQSection() {
                   role="region"
                   aria-labelledby={buttonId}
                   hidden={!isOpen}
-                  className="pb-5 text-sm leading-relaxed text-secondary"
+                  className="pb-5 pr-6 text-sm leading-relaxed text-secondary sm:text-[15px]"
                 >
                   {pickLang(language, item.answer)}
                 </div>
