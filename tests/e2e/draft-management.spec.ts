@@ -12,7 +12,7 @@ async function setTheme(page: import("@playwright/test").Page, theme: "light" | 
 }
 
 test.describe("Draft Transaction Management & Bulk Review", () => {
-  test("navigates Summary See all -> /transactions?view=drafts, filters independently, edits without posting, bulk posts & deletes, and stays responsive", async ({
+  test("navigates Summary See all -> /transactions?view=drafts, removes draft filters, keeps other tab filters, edits without posting, bulk posts & deletes, and stays compact on mobile", async ({
     browser,
   }) => {
     test.setTimeout(90_000);
@@ -121,23 +121,63 @@ test.describe("Draft Transaction Management & Bulk Review", () => {
     await expect(
       page.getByText("Draf menunggu tinjauan, belum memengaruhi saldo.")
     ).toBeVisible();
-    // CSV export button hidden on Drafts tab
-    await expect(page.getByRole("link", { name: "Ekspor CSV" })).toHaveCount(0);
+    // All 7 removed draft filter controls & CSV export must be absent on Drafts tab
+    const historyRegion = page.getByRole("region", { name: "Riwayat Transaksi" });
+    await expect(historyRegion.getByLabel("Cari deskripsi", { exact: true })).toHaveCount(0);
+    await expect(historyRegion.getByLabel("Jenis transaksi", { exact: true })).toHaveCount(0);
+    await expect(historyRegion.getByLabel("Akun", { exact: true })).toHaveCount(0);
+    await expect(historyRegion.getByLabel("Kategori", { exact: true })).toHaveCount(0);
+    await expect(historyRegion.getByLabel("Dari tanggal", { exact: true })).toHaveCount(0);
+    await expect(historyRegion.getByLabel("Sampai tanggal", { exact: true })).toHaveCount(0);
+    await expect(historyRegion.getByRole("button", { name: "Reset filter" })).toHaveCount(0);
+    await expect(historyRegion.getByRole("link", { name: "Ekspor CSV" })).toHaveCount(0);
+    // Bulk action toolbar hidden when 0 selected; count shown in compact header
+    await expect(page.getByTestId("bulk-draft-toolbar")).toHaveCount(0);
+    await expect(page.getByTestId("transaction-count")).toContainText("5 draf");
+    await expect(page.getByTestId("draft-row")).toHaveCount(5);
 
-    // 2. Refresh preserves Drafts tab; Back/Forward & invalid ?view= work
+    // 2. Refresh preserves Drafts tab; Transaksi & Voided/Reversals tabs keep their filters; Back/Forward & invalid ?view= work
     await page.reload();
     await expect(page.getByRole("tab", { name: "Draf (5)" })).toHaveAttribute(
       "aria-selected",
       "true"
     );
     await page.getByRole("tab", { name: "Transaksi" }).click();
+    await page.waitForURL((u) => u.pathname === "/transactions" && !u.searchParams.has("view"));
     await expect(page.getByRole("tab", { name: "Transaksi" })).toHaveAttribute(
       "aria-selected",
       "true"
     );
     await expect(page.getByText("Posted Existing")).toBeVisible();
     await expect(page.getByText("Kopi Shortcut Draft")).toHaveCount(0);
+    // Existing filters untouched on Transactions tab
+    await expect(historyRegion.getByLabel("Dari tanggal", { exact: true })).toBeVisible();
+    await expect(historyRegion.getByLabel("Sampai tanggal", { exact: true })).toBeVisible();
+    await expect(historyRegion.getByLabel("Kategori", { exact: true })).toBeVisible();
+    await expect(historyRegion.getByLabel("Akun", { exact: true })).toBeVisible();
+    await expect(historyRegion.getByRole("button", { name: "Reset filter" }).first()).toBeVisible();
+
+    await page.getByRole("tab", { name: "Dibatalkan & Pembalik" }).click();
+    await page.waitForURL("**/transactions?view=audit");
+    await expect(page.getByRole("tab", { name: "Dibatalkan & Pembalik" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    // Existing filters untouched on Voided & Reversals tab
+    await expect(historyRegion.getByLabel("Dari tanggal", { exact: true })).toBeVisible();
+    await expect(historyRegion.getByLabel("Sampai tanggal", { exact: true })).toBeVisible();
+    await expect(historyRegion.getByLabel("Kategori", { exact: true })).toBeVisible();
+    await expect(historyRegion.getByLabel("Akun", { exact: true })).toBeVisible();
+    await expect(historyRegion.getByRole("button", { name: "Reset filter" }).first()).toBeVisible();
+
     await page.goBack();
+    await page.waitForURL((u) => u.pathname === "/transactions" && !u.searchParams.has("view"));
+    await expect(page.getByRole("tab", { name: "Transaksi" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    await page.goBack();
+    await page.waitForURL("**/transactions?view=drafts");
     await expect(page.getByRole("tab", { name: "Draf (5)" })).toHaveAttribute(
       "aria-selected",
       "true"
@@ -149,20 +189,40 @@ test.describe("Draft Transaction Management & Bulk Review", () => {
       "true"
     );
 
-    // 3. Direct Drafts URL + search filter + edit draft without posting (balances unchanged)
+    // 3. Direct Drafts URL + mobile initial-viewport visibility (375, 390, 430) in light & dark modes
     await page.goto("/transactions?view=drafts");
-    await page.getByLabel("Cari deskripsi").fill("Kopi Shortcut");
-    await expect(page.getByTestId("draft-row")).toHaveCount(1);
-    // Draft tab counter STILL shows total unfiltered count (5)
-    await expect(page.getByRole("tab", { name: "Draf (5)" })).toBeVisible();
+    await expect(page.getByTestId("draft-row")).toHaveCount(5);
+    const viewports: Array<{ width: number; height: number; theme: "light" | "dark" }> = [
+      { width: 375, height: 667, theme: "light" },
+      { width: 390, height: 844, theme: "dark" },
+      { width: 430, height: 932, theme: "light" },
+    ];
+    for (const vp of viewports) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await setTheme(page, vp.theme);
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth + 1
+      );
+      expect(overflow, `horizontal overflow at ${vp.width}x${vp.height} (${vp.theme})`).toBe(false);
+      const firstRowBox = await page.getByTestId("draft-row").first().boundingBox();
+      expect(firstRowBox, `first draft row box at ${vp.width}x${vp.height}`).not.toBeNull();
+      expect(
+        firstRowBox!.y >= 0 && firstRowBox!.y < vp.height - 80,
+        `first draft row visible above bottom nav at ${vp.width}x${vp.height} (y=${firstRowBox!.y})`
+      ).toBe(true);
+    }
 
+    // Back to desktop for edit & bulk post
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await setTheme(page, "light");
+
+    // Edit draft without posting (balances unchanged)
     await page.getByRole("button", { name: /Edit Draf Kopi Shortcut Draft/i }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("heading", { name: "Edit Draf" })).toBeVisible();
     await dialog.getByLabel(/Deskripsi/i).fill("Kopi Shortcut Edited");
     await dialog.getByRole("button", { name: "Simpan Draf" }).click();
     await expect(page.getByText("Draf diperbarui.")).toBeVisible();
-    await page.getByRole("button", { name: "Reset filter" }).click();
     await expect(page.getByText("Kopi Shortcut Edited")).toBeVisible();
     await expect(page.getByRole("tab", { name: "Draf (5)" })).toBeVisible();
 
@@ -174,7 +234,13 @@ test.describe("Draft Transaction Management & Bulk Review", () => {
     expect(balBefore.find((a) => a.id === bcaAcc.id)?.current_balance_minor).toBe(900_000);
     expect(balBefore.find((a) => a.id === briAcc.id)?.current_balance_minor).toBe(500_000);
 
-    // 4. Bulk post 2 selected drafts
+    // 4. Contextual bulk toolbar toggle (hidden -> visible -> cleared -> visible) & bulk post 2 selected drafts
+    await expect(page.getByTestId("bulk-draft-toolbar")).toHaveCount(0);
+    await page.getByLabel(/Pilih draf Bulk Post Draft 1/i).check();
+    await expect(page.getByTestId("bulk-draft-toolbar")).toBeVisible();
+    await page.getByRole("button", { name: "Batal pilih" }).click();
+    await expect(page.getByTestId("bulk-draft-toolbar")).toHaveCount(0);
+
     await page.getByLabel(/Pilih draf Bulk Post Draft 1/i).check();
     await page.getByLabel(/Pilih draf Bulk Post Draft 2/i).check();
     await expect(page.getByText("2 dipilih")).toBeVisible();
@@ -188,10 +254,10 @@ test.describe("Draft Transaction Management & Bulk Review", () => {
     // 5. Bulk delete 2 selected drafts on mobile 390px + dark mode (zero overflow)
     await page.setViewportSize({ width: 390, height: 844 });
     await setTheme(page, "dark");
-    const overflow = await page.evaluate(
+    const overflowAfter = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth + 1
     );
-    expect(overflow).toBe(false);
+    expect(overflowAfter).toBe(false);
 
     await page.getByLabel(/Pilih draf Bulk Delete Draft 1/i).check();
     await page.getByLabel(/Pilih draf Bulk Delete Draft 2/i).check();
