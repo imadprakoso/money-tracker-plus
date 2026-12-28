@@ -98,7 +98,7 @@ test.describe("DuitPlus Public Landing Page V1", () => {
       path: path.join(EVIDENCE_DIR, "05-landing-demo-light.png"),
     });
 
-    // 3. Apple Shortcuts experience: stages & official Shortcut link
+    // 3. Apple Shortcuts experience V2: stages, replay & official Shortcut link
     const sc = page.locator("#cara-kerja");
     await sc.scrollIntoViewIfNeeded();
     await sc.getByTestId("shortcut-stage-2").click();
@@ -106,12 +106,12 @@ test.describe("DuitPlus Public Landing Page V1", () => {
       "aria-pressed",
       "true"
     );
-    await sc.getByRole("button", { name: "Putar Ulang" }).click();
+    await sc.getByTestId("shortcuts-replay").click();
     await expect(sc.getByTestId("shortcut-stage-0")).toHaveAttribute(
       "aria-pressed",
       "true"
     );
-    const officialLink = sc.getByRole("link", { name: /Shortcut Resmi v1\.1/i });
+    const officialLink = sc.getByRole("link", { name: /Unduh Apple Shortcut/i });
     await expect(officialLink).toHaveAttribute("href", OFFICIAL_APPLE_SHORTCUT_URL);
 
     // 4. AI Receipt Scan simulation: user selects BRI Demo -> simulates -> verifies draft

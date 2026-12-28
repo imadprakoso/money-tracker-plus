@@ -41,7 +41,7 @@ export type DemoValidationResult =
 
 export type ReceiptDemoAccount = "BCA Demo" | "BRI Demo" | "Dompet Tunai Demo";
 
-export type ShortcutStageId = 0 | 1 | 2 | 3;
+export type ShortcutStageId = 0 | 1 | 2 | 3 | 4;
 
 export interface FAQItem {
   id: string;
