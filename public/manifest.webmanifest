@@ -1,12 +1,12 @@
 {
-  "name": "Money Tracker+",
-  "short_name": "Money+",
-  "description": "Fast personal money tracker with integer IDR ledger, receipt drafts, and Apple Shortcut ingestion.",
+  "name": "DuitPlus",
+  "short_name": "DuitPlus",
+  "description": "Catat transaksi, kelola akun, pindai struk dengan AI, dan gunakan Apple Shortcuts dalam satu aplikasi.",
   "start_url": "/add",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f8fafc",
-  "theme_color": "#0f766e",
+  "background_color": "#ffffff",
+  "theme_color": "#525252",
   "icons": [
     {
       "src": "/icon.svg",

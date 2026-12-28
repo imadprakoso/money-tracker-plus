@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { CANONICAL_SITE_ORIGIN } from "@/lib/brand-metadata";
 
 export default function robots(): MetadataRoute.Robots {
   return {
@@ -19,6 +20,6 @@ export default function robots(): MetadataRoute.Robots {
         ],
       },
     ],
-    sitemap: "https://duitplus.my.id/sitemap.xml",
+    sitemap: `${CANONICAL_SITE_ORIGIN}/sitemap.xml`,
   };
 }

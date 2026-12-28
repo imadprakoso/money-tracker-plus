@@ -8,6 +8,7 @@ import { useApp } from "@/components/Providers";
 import { BrandMark, CompactThemeSwitch } from "@/components/Navigation";
 import { InlineFeedback } from "@/components/ui/Feedback";
 import { pickLang } from "@/lib/landing/demo-data";
+import { resolveDocumentTitle } from "@/lib/brand-metadata";
 
 type AuthView = "login" | "register" | "forgot" | "reset";
 
@@ -55,6 +56,20 @@ function LoginPageContent() {
       setView("register");
     }
   }, [urlMode]);
+
+  useEffect(() => {
+    const nextTitle = resolveDocumentTitle({
+      pathname: "/login",
+      authenticated: false,
+      language,
+      authView: view,
+    });
+    document.title = nextTitle;
+    const raf = window.requestAnimationFrame(() => {
+      document.title = nextTitle;
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [language, view, sessionLoading]);
 
   useEffect(() => {
     if (!sessionLoading && session?.authenticated && view !== "reset") {
