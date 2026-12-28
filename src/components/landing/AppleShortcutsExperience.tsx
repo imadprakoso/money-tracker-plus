@@ -1,18 +1,14 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useReducer, useRef } from "react";
 import Link from "next/link";
 import { AnimatePresence, m } from "motion/react";
 import {
-  ArrowLeftRight,
-  ArrowUpRight,
-  Bell,
-  Camera,
-  Check,
+  ArrowRight,
   ExternalLink,
-  FileClock,
+  Pause,
+  Play,
   RotateCcw,
-  Wallet,
 } from "lucide-react";
 import { useApp } from "@/components/Providers";
 import { pickLang } from "@/lib/landing/demo-data";
@@ -21,375 +17,281 @@ import {
   OFFICIAL_APPLE_SHORTCUT_VERSION,
 } from "@/lib/shortcuts/official-shortcut";
 import type { ShortcutStageId } from "@/lib/landing/demo-types";
+import {
+  SHORTCUT_WALKTHROUGH_STAGES,
+  createInitialWalkthroughState,
+  shortcutsWalkthroughReducer,
+} from "@/components/landing/shortcuts/shortcuts-storyboard";
+import { ShortcutsPhoneStage } from "@/components/landing/shortcuts/ShortcutsPhoneStage";
 import { SectionContainer } from "@/components/landing/shared/SectionContainer";
-import { SectionHeading } from "@/components/landing/shared/SectionHeading";
 import { MotionReveal } from "@/components/landing/shared/MotionReveal";
-import { PhoneFrame } from "@/components/landing/shared/DeviceFrame";
 
-const SHORTCUT_STAGES = [
-  {
-    id: 0 as ShortcutStageId,
-    title: { id: "Pilih jenis transaksi", en: "Choose transaction type" },
-    desc: {
-      id: "Jalankan shortcut untuk memilih Pengeluaran, Pemasukan, Transfer, atau Scan Struk.",
-      en: "Run the Shortcut to choose Expense, Income, Transfer, or Scan Receipt.",
-    },
-  },
-  {
-    id: 1 as ShortcutStageId,
-    title: { id: "Masukkan detail transaksi", en: "Enter transaction details" },
-    desc: {
-      id: "Akun dan kategori Anda tampil dinamis tanpa perlu mengedit shortcut.",
-      en: "Your accounts and categories load dynamically without editing the Shortcut.",
-    },
-  },
-  {
-    id: 2 as ShortcutStageId,
-    title: { id: "Draf berhasil dibuat", en: "Draft created" },
-    desc: {
-      id: "Notifikasi menampilkan nominal dan konfirmasi bahwa transaksi tersimpan sebagai draf.",
-      en: "A confirmation shows the amount and that the transaction was saved as a draft.",
-    },
-  },
-  {
-    id: 3 as ShortcutStageId,
-    title: { id: "Tinjau di DuitPlus", en: "Review in DuitPlus" },
-    desc: {
-      id: "Periksa kembali detail draf sebelum mempostingnya ke buku kas Anda.",
-      en: "Review every draft detail before posting it to your ledger.",
-    },
-  },
-] as const;
+const TICK_INTERVAL_MS = 100;
 
 export function AppleShortcutsExperience() {
   const { language } = useApp();
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [stage, setStage] = useState<ShortcutStageId>(0);
-  const [inViewport, setInViewport] = useState(false);
-  const [autoPlay, setAutoPlay] = useState(true);
-  const [prefersReduced, setPrefersReduced] = useState(false);
+  const sectionRef = useRef<HTMLDivElement>(null);
+  const [state, dispatch] = useReducer(
+    shortcutsWalkthroughReducer,
+    false,
+    createInitialWalkthroughState
+  );
 
+  // Respect prefers-reduced-motion live updates
   useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    setPrefersReduced(mq.matches);
-    const handler = (e: MediaQueryListEvent) => setPrefersReduced(e.matches);
-    mq.addEventListener("change", handler);
-    return () => mq.removeEventListener("change", handler);
+    if (mq.matches) {
+      dispatch({ type: "SET_REDUCED_MOTION", reduced: true });
+    }
+    const onChange = (e: MediaQueryListEvent) =>
+      dispatch({ type: "SET_REDUCED_MOTION", reduced: e.matches });
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
   }, []);
 
+  // Autoplay only when section is sufficiently visible; pause offscreen
   useEffect(() => {
-    const el = containerRef.current;
+    const el = sectionRef.current;
     if (!el) return;
     const observer = new IntersectionObserver(
-      ([entry]) => setInViewport(Boolean(entry?.isIntersecting)),
-      { threshold: 0.35 }
+      ([entry]) =>
+        dispatch({
+          type: "SET_IN_VIEWPORT",
+          inViewport: Boolean(entry?.isIntersecting),
+        }),
+      { threshold: 0.25 }
     );
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
 
+  // Single timer independent of language/theme (zero duplicate timers)
   useEffect(() => {
-    if (!inViewport || !autoPlay || prefersReduced || stage >= 3) return;
-    const timer = window.setTimeout(() => {
-      setStage((prev) => (prev < 3 ? ((prev + 1) as ShortcutStageId) : prev));
-    }, 2600);
-    return () => window.clearTimeout(timer);
-  }, [autoPlay, inViewport, prefersReduced, stage]);
+    if (
+      !state.playing ||
+      !state.inViewport ||
+      state.prefersReduced ||
+      state.completed
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      dispatch({ type: "TICK", deltaMs: TICK_INTERVAL_MS });
+    }, TICK_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [state.completed, state.inViewport, state.playing, state.prefersReduced]);
 
-  const selectStage = (next: ShortcutStageId) => {
-    setAutoPlay(false);
-    setStage(next);
-  };
+  const activeStage = SHORTCUT_WALKTHROUGH_STAGES[state.stage];
+  const stageProgressPct = Math.min(
+    100,
+    Math.round((state.stageElapsedMs / activeStage.durationMs) * 100)
+  );
 
-  const replay = () => {
-    setStage(0);
-    setAutoPlay(!prefersReduced);
-  };
+  const selectStage = (stage: ShortcutStageId) =>
+    dispatch({ type: "SELECT_STAGE", stage });
+
+  const isPlayButtonActive = state.playing && !state.completed;
 
   return (
     <SectionContainer id="cara-kerja" labelledBy="shortcuts-heading">
-      <MotionReveal>
-        <SectionHeading
-          id="shortcuts-heading"
-          eyebrow={`Apple Shortcuts · ${OFFICIAL_APPLE_SHORTCUT_VERSION}`}
-          title={pickLang(language, {
-            id: "Catat dalam beberapa langkah.",
-            en: "Log in just a few taps.",
-          })}
-          description={pickLang(language, {
-            id: "Dengan Apple Shortcuts, pencatatan keuangan menjadi bagian dari aktivitas sehari-hari.",
-            en: "With Apple Shortcuts, logging your finances becomes part of your daily routine.",
-          })}
-        />
-      </MotionReveal>
-
       <div
-        ref={containerRef}
-        className="mt-12 grid items-center gap-10 lg:grid-cols-[1.05fr_0.95fr]"
+        ref={sectionRef}
+        className="grid grid-cols-1 gap-8 lg:grid-cols-[1.02fr_0.98fr] lg:items-center lg:gap-x-12 lg:gap-y-6"
       >
-        {/* Interactive steps list */}
-        <MotionReveal className="space-y-3">
-          {SHORTCUT_STAGES.map((item) => {
-            const active = stage === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={active}
-                data-testid={`shortcut-stage-${item.id}`}
-                onClick={() => selectStage(item.id)}
-                className={`flex w-full items-start gap-4 rounded-[22px] border p-4 text-left transition-all sm:p-5 ${
-                  active
-                    ? "border-primary bg-card shadow-sm"
-                    : "landing-border-hairline landing-surface-soft hover:bg-muted"
-                }`}
-              >
-                <span
-                  className={`grid size-8 shrink-0 place-items-center rounded-full text-xs font-semibold tabular-nums ${
+        {/* 1. Compact eyebrow, headline, short description (desktop col 1 row 1, mobile order 1) */}
+        <MotionReveal className="order-1 space-y-4 text-center lg:col-start-1 lg:row-start-1 lg:self-end lg:text-left">
+          <div className="flex justify-center lg:justify-start">
+            <span className="inline-flex items-center gap-2 rounded-full border landing-border-hairline landing-surface-soft px-3 py-1 text-xs font-medium text-secondary">
+              <span>Apple Shortcuts</span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums text-foreground">
+                {OFFICIAL_APPLE_SHORTCUT_VERSION}
+              </span>
+            </span>
+          </div>
+
+          <h2
+            id="shortcuts-heading"
+            className="text-balance text-[30px] font-semibold leading-[1.1] tracking-[-0.03em] text-foreground sm:text-4xl lg:text-[46px]"
+          >
+            {pickLang(language, {
+              id: "Catat tanpa membuka aplikasi.",
+              en: "Log without opening the app.",
+            })}
+          </h2>
+
+          <p className="mx-auto max-w-xl text-pretty text-base leading-relaxed text-secondary lg:mx-0 lg:text-lg">
+            {pickLang(language, {
+              id: "Catat pengeluaran, pemasukan, dan transfer melalui Apple Shortcuts. Tinjau hasilnya di DuitPlus sebelum memposting.",
+              en: "Record expenses, income, and transfers through Apple Shortcuts. Review your transactions in DuitPlus before posting.",
+            })}
+          </p>
+        </MotionReveal>
+
+        {/* 2. Bespoke smartphone showcase (desktop col 2 spanning rows 1-2, mobile order 2) */}
+        <MotionReveal
+          delay={0.08}
+          className="order-2 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:justify-self-center"
+        >
+          <ShortcutsPhoneStage
+            stage={state.stage}
+            beat={state.beat}
+            stageElapsedMs={state.stageElapsedMs}
+            prefersReduced={state.prefersReduced}
+          />
+        </MotionReveal>
+
+        {/* 3. Stage rail + synchronized explanation + playback + CTAs (desktop col 1 row 2, mobile order 3) */}
+        <MotionReveal
+          delay={0.12}
+          className="order-3 space-y-5 lg:col-start-1 lg:row-start-2 lg:self-start"
+        >
+          {/* Compact 5-stage progress selector */}
+          <div
+            role="group"
+            aria-label={pickLang(language, {
+              id: "Tahapan simulasi Apple Shortcuts",
+              en: "Apple Shortcuts walkthrough stages",
+            })}
+            className="grid grid-cols-5 gap-1.5 sm:gap-2"
+          >
+            {SHORTCUT_WALKTHROUGH_STAGES.map((stageItem) => {
+              const active = state.stage === stageItem.id;
+              const passed = state.stage > stageItem.id || state.completed;
+              const fillPct = passed ? 100 : active ? stageProgressPct : 0;
+
+              return (
+                <button
+                  key={stageItem.id}
+                  type="button"
+                  aria-pressed={active}
+                  data-testid={`shortcut-stage-${stageItem.id}`}
+                  onClick={() => selectStage(stageItem.id)}
+                  className={`flex min-h-11 flex-col items-start justify-center gap-1.5 rounded-2xl border px-2 py-2 text-left transition-colors sm:px-3 ${
                     active
-                      ? "bg-primary text-onprimary"
-                      : "bg-muted text-secondary"
+                      ? "border-primary bg-card"
+                      : "landing-border-hairline landing-surface-soft hover:bg-muted"
                   }`}
                 >
-                  {item.id + 1}
-                </span>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-foreground sm:text-base">
-                    {pickLang(language, item.title)}
-                  </p>
-                  <p className="mt-1 text-xs leading-relaxed text-secondary sm:text-sm">
-                    {pickLang(language, item.desc)}
-                  </p>
-                </div>
-              </button>
-            );
-          })}
+                  <div className="flex w-full items-center justify-between gap-1 text-[10px] font-semibold tabular-nums sm:text-[11px]">
+                    <span className={active ? "text-foreground" : "text-secondary"}>
+                      0{stageItem.id + 1}
+                    </span>
+                  </div>
+                  <span className="w-full truncate text-[10px] font-medium text-foreground sm:text-xs">
+                    {pickLang(language, stageItem.shortLabel)}
+                  </span>
+                  <span className="block h-[2px] w-full overflow-hidden rounded-full bg-muted">
+                    <span
+                      className="block h-full rounded-full bg-primary transition-[width] duration-100"
+                      style={{ width: `${fillPct}%` }}
+                    />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 pt-3">
+          {/* Synchronized contextual explanation */}
+          <div
+            className="min-h-[96px] rounded-[22px] border landing-border-hairline bg-card p-4 sm:p-5"
+            style={{ boxShadow: "var(--shadow)" }}
+          >
+            <AnimatePresence mode="wait">
+              <m.div
+                key={`${state.stage}-${language}`}
+                initial={state.prefersReduced ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.22 }}
+                className="space-y-1.5"
+              >
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-secondary">
+                  {pickLang(language, {
+                    id: `Langkah ${state.stage + 1} dari 5`,
+                    en: `Step ${state.stage + 1} of 5`,
+                  })}
+                </p>
+                <p
+                  data-testid="shortcuts-active-title"
+                  className="text-base font-semibold tracking-tight text-foreground sm:text-lg"
+                >
+                  {pickLang(language, activeStage.title)}
+                </p>
+                <p className="text-sm leading-relaxed text-secondary">
+                  {pickLang(language, activeStage.description)}
+                </p>
+              </m.div>
+            </AnimatePresence>
+          </div>
+
+          {/* Playback controls */}
+          <div className="flex flex-wrap items-center justify-center gap-2.5 lg:justify-start">
             <button
               type="button"
-              onClick={replay}
-              className="quiet min-h-10 gap-2 px-4 py-2 text-xs font-medium sm:text-sm"
+              data-testid="shortcuts-play-toggle"
+              aria-pressed={isPlayButtonActive}
+              disabled={state.prefersReduced}
+              onClick={() => dispatch({ type: "TOGGLE_PLAY" })}
+              className="quiet min-h-11 min-w-[116px] gap-2 px-4 py-2 text-sm font-medium"
             >
-              <RotateCcw size={14} aria-hidden="true" />
-              <span>{pickLang(language, { id: "Putar Ulang", en: "Replay" })}</span>
+              {isPlayButtonActive ? (
+                <>
+                  <Pause size={15} aria-hidden="true" />
+                  <span>{pickLang(language, { id: "Jeda", en: "Pause" })}</span>
+                </>
+              ) : (
+                <>
+                  <Play size={15} aria-hidden="true" />
+                  <span>{pickLang(language, { id: "Putar", en: "Play" })}</span>
+                </>
+              )}
             </button>
 
+            <button
+              type="button"
+              data-testid="shortcuts-replay"
+              onClick={() => dispatch({ type: "REPLAY" })}
+              className="quiet min-h-11 gap-2 px-4 py-2 text-sm font-medium"
+            >
+              <RotateCcw size={15} aria-hidden="true" />
+              <span>{pickLang(language, { id: "Putar Ulang", en: "Replay" })}</span>
+            </button>
+          </div>
+
+          {/* Accurate CTA hierarchy */}
+          <div className="flex flex-col items-stretch gap-2.5 pt-1 sm:flex-row sm:items-center sm:justify-center lg:justify-start">
             <a
               href={OFFICIAL_APPLE_SHORTCUT_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="quiet min-h-10 gap-2 px-4 py-2 text-xs font-medium sm:text-sm"
+              className="cta min-h-12 px-6 text-sm font-medium sm:text-base"
             >
               <span>
                 {pickLang(language, {
-                  id: `Shortcut Resmi ${OFFICIAL_APPLE_SHORTCUT_VERSION}`,
-                  en: `Official Shortcut ${OFFICIAL_APPLE_SHORTCUT_VERSION}`,
+                  id: "Unduh Apple Shortcut",
+                  en: "Download Apple Shortcut",
                 })}
               </span>
-              <ExternalLink size={14} aria-hidden="true" />
+              <span className="text-xs opacity-80">
+                {OFFICIAL_APPLE_SHORTCUT_VERSION}
+              </span>
+              <ExternalLink size={15} aria-hidden="true" />
             </a>
 
             <Link
               href="/login?mode=register"
-              className="inline-flex min-h-10 items-center gap-1.5 px-2 text-xs font-medium text-secondary hover:text-foreground sm:text-sm"
+              className="quiet min-h-12 gap-2 px-5 text-sm font-medium"
             >
               <span>
                 {pickLang(language, {
-                  id: "Atur Token Personal",
-                  en: "Set up Personal Token",
+                  id: "Mulai menggunakan DuitPlus",
+                  en: "Get started with DuitPlus",
                 })}
               </span>
-              <ArrowUpRight size={14} aria-hidden="true" />
+              <ArrowRight size={15} aria-hidden="true" />
             </Link>
           </div>
-        </MotionReveal>
-
-        {/* Animated iPhone-style workflow preview */}
-        <MotionReveal delay={0.1}>
-          <PhoneFrame>
-            <div className="flex h-[390px] flex-col justify-between p-4">
-              <div className="flex items-center justify-between text-[11px] font-medium text-secondary">
-                <span>09:41</span>
-                <span>DuitPlus · Demo</span>
-              </div>
-
-              <div className="flex flex-1 items-center">
-                <AnimatePresence mode="wait">
-                  {stage === 0 && (
-                    <m.div
-                      key="s0"
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -10 }}
-                      transition={{ duration: 0.25 }}
-                      className="w-full space-y-2.5"
-                    >
-                      <p className="text-center text-xs font-semibold text-foreground">
-                        {pickLang(language, {
-                          id: "Pilih jenis transaksi",
-                          en: "Choose transaction type",
-                        })}
-                      </p>
-                      {[
-                        { label: { id: "Pengeluaran", en: "Expense" }, icon: Wallet },
-                        { label: { id: "Pemasukan", en: "Income" }, icon: ArrowUpRight },
-                        { label: { id: "Transfer", en: "Transfer" }, icon: ArrowLeftRight },
-                        { label: { id: "Scan Struk", en: "Scan Receipt" }, icon: Camera },
-                      ].map(({ label, icon: Icon }, i) => (
-                        <div
-                          key={label.en}
-                          className={`flex items-center justify-between rounded-2xl border px-3.5 py-2.5 text-sm font-medium ${
-                            i === 0
-                              ? "border-primary bg-muted text-foreground"
-                              : "landing-border-hairline bg-card text-foreground"
-                          }`}
-                        >
-                          <span>{pickLang(language, label)}</span>
-                          <Icon size={15} className="text-secondary" aria-hidden="true" />
-                        </div>
-                      ))}
-                    </m.div>
-                  )}
-
-                  {stage === 1 && (
-                    <m.div
-                      key="s1"
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -10 }}
-                      transition={{ duration: 0.25 }}
-                      className="w-full space-y-2.5"
-                    >
-                      <p className="text-center text-xs font-semibold text-foreground">
-                        {pickLang(language, {
-                          id: "Detail transaksi",
-                          en: "Transaction details",
-                        })}
-                      </p>
-                      {[
-                        { k: { id: "Akun", en: "Account" }, v: "BCA Demo" },
-                        {
-                          k: { id: "Kategori", en: "Category" },
-                          v: pickLang(language, {
-                            id: "Makanan & Minuman",
-                            en: "Food & Drinks",
-                          }),
-                        },
-                        { k: { id: "Nominal", en: "Amount" }, v: "Rp35.000" },
-                        {
-                          k: { id: "Deskripsi", en: "Description" },
-                          v: pickLang(language, { id: "Kopi sore", en: "Afternoon coffee" }),
-                        },
-                      ].map((row) => (
-                        <div
-                          key={row.k.en}
-                          className="rounded-2xl border landing-border-hairline bg-card px-3.5 py-2.5"
-                        >
-                          <p className="text-[10px] text-secondary">
-                            {pickLang(language, row.k)}
-                          </p>
-                          <p className="mt-0.5 text-sm font-medium text-foreground">
-                            {row.v}
-                          </p>
-                        </div>
-                      ))}
-                    </m.div>
-                  )}
-
-                  {stage === 2 && (
-                    <m.div
-                      key="s2"
-                      initial={{ opacity: 0, scale: 0.96 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, y: -10 }}
-                      transition={{ duration: 0.28 }}
-                      className="w-full space-y-4"
-                    >
-                      <div className="rounded-[24px] border landing-border-hairline bg-card p-4 shadow-md">
-                        <div className="flex items-start gap-3">
-                          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-muted text-foreground">
-                            <Bell size={16} aria-hidden="true" />
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs font-semibold text-foreground">
-                              DuitPlus
-                            </p>
-                            <p className="mt-0.5 text-xs text-secondary">
-                              {pickLang(language, {
-                                id: "Draf berhasil dibuat — siap ditinjau.",
-                                en: "Draft created — ready for review.",
-                              })}
-                            </p>
-                            <p className="amount mt-2 text-lg font-bold text-foreground">
-                              Rp35.000
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                      <p className="text-center text-[11px] text-secondary">
-                        {pickLang(language, {
-                          id: "Saldo belum berubah sampai Anda memposting.",
-                          en: "Balances stay unchanged until posted.",
-                        })}
-                      </p>
-                    </m.div>
-                  )}
-
-                  {stage === 3 && (
-                    <m.div
-                      key="s3"
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -10 }}
-                      transition={{ duration: 0.25 }}
-                      className="w-full space-y-3"
-                    >
-                      <p className="text-xs font-semibold text-foreground">
-                        {pickLang(language, { id: "Tinjau Draf", en: "Review Draft" })}
-                      </p>
-                      <div className="rounded-[22px] border landing-border-hairline bg-card p-4">
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <p className="text-sm font-semibold text-foreground">
-                              {pickLang(language, { id: "Kopi sore", en: "Afternoon coffee" })}
-                            </p>
-                            <p className="mt-0.5 text-[11px] text-secondary">
-                              BCA Demo · Apple Shortcut
-                            </p>
-                          </div>
-                          <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-[var(--warning)]">
-                            <FileClock size={11} aria-hidden="true" />
-                            {pickLang(language, { id: "Draf", en: "Draft" })}
-                          </span>
-                        </div>
-                        <p className="amount mt-3 text-xl font-bold text-expense">
-                          -Rp35.000
-                        </p>
-                        <div className="mt-3 flex items-center justify-center gap-1.5 rounded-full bg-primary py-2 text-xs font-medium text-onprimary">
-                          <Check size={14} aria-hidden="true" />
-                          <span>
-                            {pickLang(language, { id: "Posting Draf", en: "Post Draft" })}
-                          </span>
-                        </div>
-                      </div>
-                    </m.div>
-                  )}
-                </AnimatePresence>
-              </div>
-
-              <div className="flex items-center justify-center gap-1.5" aria-hidden="true">
-                {SHORTCUT_STAGES.map((s) => (
-                  <span
-                    key={s.id}
-                    className={`h-1.5 rounded-full transition-all duration-300 ${
-                      stage === s.id ? "w-6 bg-primary" : "w-1.5 bg-[var(--card-border)]"
-                    }`}
-                  />
-                ))}
-              </div>
-            </div>
-          </PhoneFrame>
         </MotionReveal>
       </div>
     </SectionContainer>
