@@ -130,7 +130,7 @@ export function ShortcutsPhoneStage({
         en: "Visual preview of the Apple Shortcuts workflow on a phone",
       })}
       role="img"
-      className="relative mx-auto w-full max-w-[296px] select-none min-[360px]:max-w-[324px] sm:max-w-[360px]"
+      className="relative mx-auto w-[272px] max-w-full shrink-0 select-none"
     >
       {/* Subtle ambient glow grounded beneath device */}
       <div
@@ -189,7 +189,7 @@ export function ShortcutsPhoneStage({
             data-stage={stage}
             data-beat={beat}
             aria-live="off"
-            className="relative flex h-[476px] flex-col overflow-hidden rounded-[38px] bg-background sm:h-[528px]"
+            className="relative flex h-[504px] w-full flex-col overflow-hidden rounded-[38px] bg-background sm:h-[528px]"
           >
             {/* Calm monochrome wallpaper backdrop for Stages 0–3 */}
             <div
@@ -239,7 +239,7 @@ export function ShortcutsPhoneStage({
             </div>
 
             {/* Main interactive canvas area */}
-            <div className="relative z-10 flex flex-1 flex-col overflow-hidden px-3.5 pb-2 pt-1">
+            <div className="relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden px-3 pb-2 pt-1">
               {/* Background Home-screen Shortcuts grid (always present under Stages 0–3 sheets) */}
               {stage <= 3 && (
                 <div
@@ -441,8 +441,7 @@ export function ShortcutsPhoneStage({
                                 const compactHide = beat >= 2 && !isBri;
                                 if (compactHide) return null;
                                 return (
-                                  <m.div
-                                    layout
+                                  <div
                                     key={acc}
                                     className={`relative flex items-center justify-between rounded-2xl border px-3 py-2 text-xs font-medium ${
                                       selected
@@ -462,7 +461,7 @@ export function ShortcutsPhoneStage({
                                     {isBri && beat === 1 && (
                                       <TapIndicator className="right-6 top-0.5" />
                                     )}
-                                  </m.div>
+                                  </div>
                                 );
                               })}
                             </div>
@@ -620,10 +619,10 @@ export function ShortcutsPhoneStage({
                     animate={{ y: 0, opacity: 1, scale: 1 }}
                     exit={prefersReduced ? { opacity: 0 } : { y: -20, opacity: 0 }}
                     transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-                    className="absolute inset-x-2.5 top-2 z-30 space-y-2.5"
+                    className="absolute inset-x-2 top-2 z-30 min-w-0 space-y-2.5"
                   >
                     <div
-                      className="rounded-[24px] border landing-border-hairline p-4 backdrop-blur-xl"
+                      className="min-w-0 rounded-[22px] border landing-border-hairline p-3 backdrop-blur-xl"
                       style={{
                         backgroundColor:
                           "color-mix(in srgb, var(--card) 96%, transparent)",
@@ -631,32 +630,32 @@ export function ShortcutsPhoneStage({
                           "0 18px 42px -14px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.08)",
                       }}
                     >
-                      <div className="flex items-start gap-3">
-                        <span className="brand-mark grid size-9 shrink-0 place-items-center rounded-[11px]">
-                          <Bell size={16} aria-hidden="true" />
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <span className="brand-mark grid size-8 shrink-0 place-items-center rounded-[10px]">
+                          <Bell size={15} aria-hidden="true" />
                         </span>
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-xs font-semibold text-foreground">
+                          <div className="flex min-w-0 items-center justify-between gap-2">
+                            <p className="truncate text-[11px] font-semibold text-foreground">
                               DuitPlus
                             </p>
-                            <span className="text-[10px] text-secondary">
+                            <span className="shrink-0 whitespace-nowrap text-[9.5px] text-secondary">
                               {pickLang(language, { id: "Baru saja", en: "Now" })}
                             </span>
                           </div>
-                          <p className="mt-0.5 text-xs font-medium text-foreground">
+                          <p className="mt-0.5 break-words text-[11.5px] font-medium leading-snug text-foreground">
                             {pickLang(language, {
                               id: "Transaksi berhasil dicatat",
                               en: "Transaction recorded",
                             })}
                           </p>
-                          <p className="amount mt-0.5 text-xs text-secondary">
+                          <p className="amount mt-0.5 break-words text-[11px] leading-snug text-secondary">
                             {pickLang(language, SHORTCUT_DEMO_TRANSACTION.description)} ·{" "}
                             {SHORTCUT_DEMO_TRANSACTION.amountFormatted}
                           </p>
-                          <div className="mt-2.5 inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-[10px] font-semibold text-[var(--warning)]">
-                            <FileClock size={11} aria-hidden="true" />
-                            <span>
+                          <div className="mt-2 inline-flex max-w-full items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[9.5px] font-semibold text-[var(--warning)]">
+                            <FileClock size={10} className="shrink-0" aria-hidden="true" />
+                            <span className="truncate">
                               {pickLang(language, {
                                 id: "Draf siap ditinjau",
                                 en: "Draft ready to review",
@@ -672,7 +671,7 @@ export function ShortcutsPhoneStage({
                         initial={prefersReduced ? false : { opacity: 0, y: 6 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ duration: 0.28 }}
-                        className="rounded-2xl border landing-border-hairline bg-card px-3.5 py-2.5 text-center text-[11px] font-medium text-secondary"
+                        className="break-words rounded-2xl border landing-border-hairline bg-card px-3 py-2 text-center text-[10.5px] font-medium leading-snug text-secondary"
                         style={{ boxShadow: "var(--shadow)" }}
                       >
                         {SHORTCUT_DEMO_TRANSACTION.account} ·{" "}
@@ -698,44 +697,44 @@ export function ShortcutsPhoneStage({
                     animate={{ opacity: 1, scale: 1, y: 0 }}
                     exit={{ opacity: 0 }}
                     transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
-                    className="relative z-20 flex flex-1 flex-col justify-between pt-1"
+                    className="relative z-20 flex min-w-0 flex-1 flex-col justify-between pt-1"
                   >
-                    <div className="space-y-3">
+                    <div className="min-w-0 space-y-2.5">
                       {/* Authentic DuitPlus mobile top header */}
-                      <div className="flex items-center justify-between px-0.5">
-                        <div className="flex items-center gap-2">
-                          <span className="brand-mark grid size-7 place-items-center rounded-[9px]">
-                            <WalletCards size={14} aria-hidden="true" />
+                      <div className="flex min-w-0 items-center justify-between gap-2 px-0.5">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="brand-mark grid size-6 shrink-0 place-items-center rounded-[8px]">
+                            <WalletCards size={12} aria-hidden="true" />
                           </span>
-                          <p className="text-sm font-semibold tracking-tight text-foreground">
+                          <p className="truncate text-[13px] font-semibold tracking-tight text-foreground">
                             {pickLang(language, { id: "Riwayat", en: "History" })}
                           </p>
                         </div>
-                        <span className="rounded-full border landing-border-hairline bg-card px-2 py-0.5 text-[10px] font-medium text-secondary">
+                        <span className="shrink-0 rounded-full border landing-border-hairline bg-card px-2 py-0.5 text-[9px] font-medium text-secondary">
                           duitplus.my.id
                         </span>
                       </div>
 
                       {/* Segmented navigation matching actual app */}
-                      <div className="grid grid-cols-3 gap-0.5 rounded-full bg-muted p-0.5 text-[10px] font-medium">
-                        <span className="py-1.5 text-center text-secondary">
+                      <div className="grid min-w-0 grid-cols-3 gap-0.5 rounded-full bg-muted p-0.5 text-[9.5px] font-medium">
+                        <span className="min-w-0 truncate px-1 py-1.5 text-center text-secondary">
                           {pickLang(language, { id: "Transaksi", en: "Posted" })}
                         </span>
-                        <span className="rounded-full bg-card py-1.5 text-center font-semibold text-foreground shadow-sm">
+                        <span className="min-w-0 truncate rounded-full bg-card px-1 py-1.5 text-center font-semibold text-foreground shadow-sm">
                           {pickLang(language, { id: "Draf (1)", en: "Drafts (1)" })}
                         </span>
-                        <span className="truncate py-1.5 text-center text-secondary">
+                        <span className="min-w-0 truncate px-1 py-1.5 text-center text-secondary">
                           {pickLang(language, { id: "Audit", en: "Audit" })}
                         </span>
                       </div>
 
-                      <p className="flex items-center gap-1.5 px-1 text-[10px] text-secondary">
+                      <p className="flex items-start gap-1.5 px-0.5 text-[10px] leading-snug text-secondary">
                         <FileClock
                           size={12}
-                          className="shrink-0 text-[var(--warning)]"
+                          className="mt-0.5 shrink-0 text-[var(--warning)]"
                           aria-hidden="true"
                         />
-                        <span>
+                        <span className="min-w-0 break-words">
                           {pickLang(language, {
                             id: "Draf menunggu tinjauan, belum memengaruhi saldo.",
                             en: "Pending drafts do not affect balances.",
@@ -744,58 +743,54 @@ export function ShortcutsPhoneStage({
                       </p>
 
                       {/* Draft transaction card */}
-                      <m.div
-                        animate={
-                          beat >= 1 && !prefersReduced
-                            ? { y: 0, scale: 1 }
-                            : { y: 0, scale: 1 }
-                        }
-                        className="rounded-[22px] border border-primary bg-card p-3.5"
+                      <div
+                        className="min-w-0 rounded-[20px] border border-primary bg-card p-3"
                         style={{ boxShadow: "var(--shadow)" }}
                       >
-                        <div className="flex items-start justify-between gap-2.5">
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-muted text-foreground">
-                              <Utensils size={15} aria-hidden="true" />
+                        <div className="flex min-w-0 items-start justify-between gap-2">
+                          <div className="flex min-w-0 flex-1 items-start gap-2">
+                            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-muted text-foreground">
+                              <Utensils size={14} aria-hidden="true" />
                             </span>
-                            <div className="min-w-0">
-                              <p className="truncate text-sm font-semibold text-foreground">
+                            <div className="min-w-0 flex-1">
+                              <p className="break-words text-[12.5px] font-semibold leading-tight text-foreground">
                                 {pickLang(language, SHORTCUT_DEMO_TRANSACTION.description)}
                               </p>
-                              <p className="truncate text-[10px] text-secondary">
-                                {SHORTCUT_DEMO_TRANSACTION.account} ·{" "}
-                                {SHORTCUT_DEMO_TRANSACTION.source}
-                              </p>
-                              <p className="truncate text-[10px] text-secondary">
-                                {pickLang(language, SHORTCUT_DEMO_TRANSACTION.category)}
+                              <p className="mt-0.5 text-[10px] text-secondary">
+                                {SHORTCUT_DEMO_TRANSACTION.account}
                               </p>
                             </div>
                           </div>
 
                           <div className="shrink-0 text-right">
-                            <p className="amount text-sm font-bold text-expense">
+                            <p className="amount whitespace-nowrap text-[12.5px] font-bold leading-tight text-expense">
                               {SHORTCUT_DEMO_TRANSACTION.amountNegativeFormatted}
                             </p>
-                            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-[var(--warning)]">
-                              <FileClock size={10} aria-hidden="true" />
+                            <span className="mt-1 inline-flex items-center gap-1 rounded-full bg-muted px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--warning)]">
+                              <FileClock size={9.5} aria-hidden="true" />
                               {pickLang(language, SHORTCUT_DEMO_TRANSACTION.status)}
                             </span>
                           </div>
                         </div>
 
-                        <div className="mt-3.5 flex items-center justify-end gap-1.5 border-t landing-border-hairline pt-3">
-                          <span className="inline-flex items-center gap-1 rounded-full border landing-border-hairline bg-card px-3 py-1.5 text-[11px] font-medium text-foreground">
-                            <Pencil size={11} aria-hidden="true" />
+                        <p className="mt-2 break-words text-[10px] leading-snug text-secondary">
+                          {pickLang(language, SHORTCUT_DEMO_TRANSACTION.category)} ·{" "}
+                          {SHORTCUT_DEMO_TRANSACTION.source}
+                        </p>
+
+                        <div className="mt-2.5 flex items-center justify-end gap-1.5 border-t landing-border-hairline pt-2.5">
+                          <span className="inline-flex items-center gap-1 rounded-full border landing-border-hairline bg-card px-2.5 py-1 text-[10.5px] font-medium text-foreground">
+                            <Pencil size={10} aria-hidden="true" />
                             Edit
                           </span>
-                          <span className="inline-flex items-center gap-1 rounded-full bg-primary px-3.5 py-1.5 text-[11px] font-semibold text-onprimary">
-                            <Check size={12} aria-hidden="true" />
+                          <span className="inline-flex items-center gap-1 rounded-full bg-primary px-3 py-1 text-[10.5px] font-semibold text-onprimary">
+                            <Check size={11} aria-hidden="true" />
                             {pickLang(language, { id: "Posting", en: "Post" })}
                           </span>
                         </div>
-                      </m.div>
+                      </div>
 
-                      <p className="px-1 text-center text-[10px] text-secondary">
+                      <p className="px-1 text-center text-[10px] leading-snug text-secondary">
                         {pickLang(language, {
                           id: "Siap ditinjau — saldo tetap akurat sampai Anda memposting.",
                           en: "Ready to review — balances stay accurate until posted.",
@@ -808,13 +803,13 @@ export function ShortcutsPhoneStage({
                       aria-hidden="true"
                       className="flex items-center justify-around rounded-2xl border landing-border-hairline bg-card py-2 text-secondary"
                     >
-                      <LayoutDashboard size={14} />
-                      <History size={14} className="text-foreground" />
-                      <span className="grid size-7 place-items-center rounded-full bg-primary text-onprimary">
-                        <Plus size={13} />
+                      <LayoutDashboard size={13} />
+                      <History size={13} className="text-foreground" />
+                      <span className="grid size-6 place-items-center rounded-full bg-primary text-onprimary">
+                        <Plus size={12} />
                       </span>
-                      <ChartNoAxesCombined size={14} />
-                      <WalletCards size={14} />
+                      <ChartNoAxesCombined size={13} />
+                      <WalletCards size={13} />
                     </div>
                   </m.div>
                 )}

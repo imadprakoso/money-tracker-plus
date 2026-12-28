@@ -179,4 +179,207 @@ test.describe("Apple Shortcuts Experience V2", () => {
 
     await context.close();
   });
+
+  test("locks smartphone frame geometry across all 5 stages, intermediate frames, viewports, themes, and languages", async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const fixDir =
+      "/Users/imadprakoso/.gemini/antigravity/brain/6904e7aa-c695-4d11-8631-bc9830bfa008/shortcuts-v2-geometry-fix";
+    fs.mkdirSync(fixDir, { recursive: true });
+
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+    });
+    const page = await context.newPage();
+
+    const measureSpread = (boxes: Array<{ x: number; y: number; width: number; height: number }>) => ({
+      widthDiff: Math.max(...boxes.map((b) => b.width)) - Math.min(...boxes.map((b) => b.width)),
+      heightDiff: Math.max(...boxes.map((b) => b.height)) - Math.min(...boxes.map((b) => b.height)),
+      xDiff: Math.max(...boxes.map((b) => b.x)) - Math.min(...boxes.map((b) => b.x)),
+      yDiff: Math.max(...boxes.map((b) => b.y)) - Math.min(...boxes.map((b) => b.y)),
+    });
+
+    await page.goto("/");
+    const sc = page.locator("#cara-kerja");
+    const frame = sc.getByTestId("shortcuts-phone-frame");
+    const screen = sc.getByTestId("shortcuts-phone-screen");
+
+    // 1. Measure all 5 stages across 320, 375, 390, 430, 768, 1024, 1440
+    const widths = [320, 375, 390, 430, 768, 1024, 1440];
+    for (const vw of widths) {
+      await page.setViewportSize({ width: vw, height: vw >= 1024 ? 900 : 844 });
+      await page.evaluate(() => {
+        const el = document.querySelector("#cara-kerja") as HTMLElement | null;
+        if (el) window.scrollTo(0, Math.max(0, el.offsetTop - 72));
+      });
+      await page.waitForTimeout(200);
+
+      const frameBoxes: Array<{ stage: number; x: number; y: number; width: number; height: number }> = [];
+      const screenBoxes: Array<{ stage: number; x: number; y: number; width: number; height: number }> = [];
+
+      for (let s = 0; s < 5; s += 1) {
+        await sc.getByTestId(`shortcut-stage-${s}`).click();
+        await page.waitForTimeout(380);
+        const fBox = await frame.boundingBox();
+        const sBox = await screen.boundingBox();
+        expect(fBox, `frame box at ${vw}px stage ${s + 1}`).not.toBeNull();
+        expect(sBox, `screen box at ${vw}px stage ${s + 1}`).not.toBeNull();
+        frameBoxes.push({ stage: s + 1, ...fBox! });
+        screenBoxes.push({ stage: s + 1, ...sBox! });
+
+        const internalOverflow = await screen.evaluate(
+          (el) => el.scrollWidth > el.clientWidth + 1
+        );
+        expect(internalOverflow, `screen overflow at ${vw}px stage ${s + 1}`).toBe(false);
+
+        const pageOverflow = await page.evaluate(
+          () => document.documentElement.scrollWidth > window.innerWidth + 1
+        );
+        expect(pageOverflow, `page overflow at ${vw}px stage ${s + 1}`).toBe(false);
+      }
+
+      if (vw === 1440 || vw === 390) {
+        console.log(`AFTER_${vw}_FRAME`, JSON.stringify(frameBoxes));
+        console.log(`AFTER_${vw}_SCREEN`, JSON.stringify(screenBoxes));
+      }
+
+      const fSpread = measureSpread(frameBoxes);
+      const sSpread = measureSpread(screenBoxes);
+      expect(fSpread.widthDiff, `frame width diff at ${vw}px`).toBeLessThanOrEqual(1);
+      expect(fSpread.heightDiff, `frame height diff at ${vw}px`).toBeLessThanOrEqual(1);
+      expect(fSpread.xDiff, `frame x diff at ${vw}px`).toBeLessThanOrEqual(1);
+      expect(fSpread.yDiff, `frame y diff at ${vw}px`).toBeLessThanOrEqual(1);
+      expect(sSpread.widthDiff, `screen width diff at ${vw}px`).toBeLessThanOrEqual(1);
+      expect(sSpread.heightDiff, `screen height diff at ${vw}px`).toBeLessThanOrEqual(1);
+      expect(sSpread.xDiff, `screen x diff at ${vw}px`).toBeLessThanOrEqual(1);
+      expect(sSpread.yDiff, `screen y diff at ${vw}px`).toBeLessThanOrEqual(1);
+    }
+
+    // 2. Desktop 1440x900: capture Stage 3, 4, 5 phone shots & build side-by-side comparison
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.evaluate(() => {
+      const el = document.querySelector("#cara-kerja") as HTMLElement | null;
+      if (el) window.scrollTo(0, Math.max(0, el.offsetTop - 72));
+    });
+    await page.waitForTimeout(250);
+
+    const shotPaths: Record<string, string> = {};
+    for (const st of [2, 3, 4]) {
+      await sc.getByTestId(`shortcut-stage-${st}`).click();
+      await page.waitForTimeout(420);
+      const p = path.join(fixDir, `stage-${st + 1}.png`);
+      await frame.screenshot({ path: p });
+      shotPaths[String(st + 1)] = p;
+    }
+
+    // Essential info visible & unclipped on Stage 5 (ID)
+    await expect(screen).toContainText("Kopi sore");
+    await expect(screen).toContainText("BRI Demo");
+    await expect(screen).toContainText("Makanan & Minuman");
+    await expect(screen).toContainText("-Rp35.000");
+    await expect(screen).toContainText("Draf");
+
+    // Dark mode check (Stage 5) & identical geometry
+    const lightBox = (await frame.boundingBox())!;
+    await page.getByRole("button", { name: /Gunakan tema gelap/i }).click();
+    await page.waitForTimeout(200);
+    const darkBox = (await frame.boundingBox())!;
+    expect(Math.abs(darkBox.width - lightBox.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(darkBox.height - lightBox.height)).toBeLessThanOrEqual(1);
+    await sc.screenshot({ path: path.join(fixDir, "desktop-dark-stage-5.png") });
+
+    // EN language check (Stage 5) & identical geometry
+    await page.getByRole("button", { name: "EN", exact: true }).click();
+    await page.waitForTimeout(200);
+    await expect(screen).toContainText("Afternoon coffee");
+    await expect(screen).toContainText("Food & Beverages");
+    await expect(screen).toContainText("Draft");
+    const enBox = (await frame.boundingBox())!;
+    expect(Math.abs(enBox.width - lightBox.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(enBox.height - lightBox.height)).toBeLessThanOrEqual(1);
+    const enOverflow = await screen.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+    expect(enOverflow, "EN Stage 5 screen overflow").toBe(false);
+
+    // Switch back to ID + Light and verify intermediate autoplay frames
+    await page.getByRole("button", { name: "ID", exact: true }).click();
+    await page.getByRole("button", { name: /Gunakan tema terang/i }).click();
+    await page.evaluate(() => {
+      const el = document.querySelector("#cara-kerja") as HTMLElement | null;
+      if (el) window.scrollTo(0, Math.max(0, el.offsetTop - 72));
+    });
+    await sc.getByTestId("shortcuts-replay").click();
+    const autoplayBoxes: Array<{ x: number; y: number; width: number; height: number }> = [];
+    for (let i = 0; i < 12; i += 1) {
+      await page.waitForTimeout(400);
+      const b = await frame.boundingBox();
+      if (b) autoplayBoxes.push(b);
+    }
+    const autoSpread = measureSpread(autoplayBoxes);
+    expect(autoSpread.widthDiff, "autoplay intermediate width diff").toBeLessThanOrEqual(1);
+    expect(autoSpread.heightDiff, "autoplay intermediate height diff").toBeLessThanOrEqual(1);
+    expect(autoSpread.xDiff, "autoplay intermediate x diff").toBeLessThanOrEqual(1);
+    expect(autoSpread.yDiff, "autoplay intermediate y diff").toBeLessThanOrEqual(1);
+
+    // Mobile 390px Stage 5 screenshot
+    await page.setViewportSize({ width: 390, height: 844 });
+    await sc.getByTestId("shortcut-stage-4").click();
+    await page.evaluate(() => {
+      const el = document.querySelector("#cara-kerja") as HTMLElement | null;
+      if (el) window.scrollTo(0, Math.max(0, el.offsetTop - 64));
+    });
+    await page.waitForTimeout(300);
+    await sc.screenshot({ path: path.join(fixDir, "mobile-390-stage-5.png") });
+
+    // Reduced-motion check across all 5 stages
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    const rSc = page.locator("#cara-kerja");
+    await page.evaluate(() => {
+      const el = document.querySelector("#cara-kerja") as HTMLElement | null;
+      if (el) window.scrollTo(0, Math.max(0, el.offsetTop - 72));
+    });
+    const reducedBoxes: Array<{ x: number; y: number; width: number; height: number }> = [];
+    for (let s = 0; s < 5; s += 1) {
+      await rSc.getByTestId(`shortcut-stage-${s}`).click();
+      await page.waitForTimeout(100);
+      reducedBoxes.push((await rSc.getByTestId("shortcuts-phone-frame").boundingBox())!);
+    }
+    const rSpread = measureSpread(reducedBoxes);
+    expect(rSpread.widthDiff, "reduced-motion width diff").toBeLessThanOrEqual(1);
+    expect(rSpread.heightDiff, "reduced-motion height diff").toBeLessThanOrEqual(1);
+
+    // Build Stage 3 | Stage 4 | Stage 5 side-by-side comparison image
+    const compPage = await context.newPage();
+    await compPage.setViewportSize({ width: 980, height: 640 });
+    const toDataUrl = (filePath: string) =>
+      `data:image/png;base64,${fs.readFileSync(filePath).toString("base64")}`;
+    await compPage.setContent(`
+      <!doctype html>
+      <html>
+        <body style="margin:0;background:#f5f5f7;font-family:-apple-system,BlinkMacSystemFont,Inter,sans-serif;display:flex;align-items:center;justify-content:center;height:640px;">
+          <div style="display:flex;gap:28px;align-items:flex-start;padding:24px;">
+            ${[
+              ["Stage 3 · Input (272×548)", shotPaths["3"]],
+              ["Stage 4 · Notification (272×548)", shotPaths["4"]],
+              ["Stage 5 · DuitPlus Drafts (272×548)", shotPaths["5"]],
+            ]
+              .map(
+                ([label, imgPath]) => `
+                <div style="display:flex;flex-direction:column;align-items:center;gap:12px;">
+                  <span style="font-size:13px;font-weight:600;color:#212121;background:#fff;border:1px solid #d8d8d8;border-radius:999px;padding:6px 14px;">${label}</span>
+                  <img src="${toDataUrl(imgPath)}" style="display:block;border-radius:48px;" />
+                </div>`
+              )
+              .join("")}
+          </div>
+        </body>
+      </html>
+    `);
+    await compPage.screenshot({ path: path.join(fixDir, "stage-3-4-5-comparison.png") });
+    await compPage.close();
+
+    await context.close();
+  });
 });
