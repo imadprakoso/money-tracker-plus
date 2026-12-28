@@ -1,6 +1,7 @@
 "use client";
 
 import React, { Suspense, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Eye, EyeOff, Lock, Mail, User } from "lucide-react";
 import { useApp } from "@/components/Providers";
@@ -19,7 +20,7 @@ function LoginPageContent() {
   const authError = searchParams.get("auth_error");
 
   const [view, setView] = useState<AuthView>(() =>
-    urlMode === "reset" ? "reset" : "login"
+    urlMode === "reset" ? "reset" : urlMode === "register" ? "register" : "login"
   );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -49,6 +50,8 @@ function LoginPageContent() {
   useEffect(() => {
     if (urlMode === "reset") {
       setView("reset");
+    } else if (urlMode === "register") {
+      setView("register");
     }
   }, [urlMode]);
 
@@ -157,10 +160,14 @@ function LoginPageContent() {
         }}
       >
         <div className="mx-auto flex h-16 max-w-[1340px] items-center justify-between px-4 sm:px-8 xl:px-12">
-          <div className="flex items-center gap-3">
+          <Link
+            href="/"
+            className="flex items-center gap-3 rounded-xl focus-visible:outline-offset-4"
+            aria-label="DuitPlus"
+          >
             <BrandMark />
             <span className="font-semibold tracking-tight">Money Tracker+</span>
-          </div>
+          </Link>
           <CompactThemeSwitch />
         </div>
       </header>

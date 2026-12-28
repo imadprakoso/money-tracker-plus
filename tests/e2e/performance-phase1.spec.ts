@@ -408,6 +408,12 @@ test.describe("Performance Hardening Phase 1", () => {
     expect(apiBody.accounts).toBeUndefined();
 
     await page.goto("/");
+    expect(new URL(page.url()).pathname).toBe("/");
+    await expect(
+      page.getByRole("heading", { level: 1, name: /Keuangan lebih teratur/i })
+    ).toBeVisible();
+
+    await page.goto("/transactions");
     await page.waitForURL("**/login");
     await expect(page.getByRole("heading", { name: "Money Tracker+" })).toBeVisible();
 
