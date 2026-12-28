@@ -1,9 +1,10 @@
 import type { MetadataRoute } from "next";
+import { CANONICAL_SITE_URL } from "@/lib/brand-metadata";
 
 export default function sitemap(): MetadataRoute.Sitemap {
   return [
     {
-      url: "https://duitplus.my.id/",
+      url: CANONICAL_SITE_URL,
       lastModified: new Date(),
       changeFrequency: "weekly",
       priority: 1,

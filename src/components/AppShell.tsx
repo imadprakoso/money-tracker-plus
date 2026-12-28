@@ -9,6 +9,7 @@ import {
   Navigation,
 } from "@/components/Navigation";
 import { GlobalSearch } from "@/components/search/GlobalSearch";
+import { BrandTitleSync } from "@/components/BrandTitleSync";
 
 export function PageSkeleton() {
   const { t } = useApp();
@@ -102,8 +103,18 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
 
   if (pathname === "/login" || pathname === "/") {
-    return <>{children}</>;
+    return (
+      <>
+        <BrandTitleSync />
+        {children}
+      </>
+    );
   }
 
-  return <AuthenticatedShell>{children}</AuthenticatedShell>;
+  return (
+    <>
+      <BrandTitleSync />
+      <AuthenticatedShell>{children}</AuthenticatedShell>
+    </>
+  );
 }

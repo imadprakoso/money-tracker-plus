@@ -259,6 +259,7 @@ describe("Brand-consistent favicon & PWA metadata", () => {
   it("bumps static service worker cache version so updated icon.svg is refetched", () => {
     const sw = fs.readFileSync(path.join(ROOT, "public/sw.js"), "utf8");
     expect(sw).not.toContain('const CACHE_NAME = "mtp-static-v1";');
-    expect(sw).toContain('const CACHE_NAME = "mtp-static-v2";');
+    expect(sw).not.toContain('const CACHE_NAME = "mtp-static-v2";');
+    expect(sw).toMatch(/const CACHE_NAME = "mtp-static-v\d+";/);
   });
 });

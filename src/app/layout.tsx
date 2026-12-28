@@ -3,32 +3,37 @@ import React from "react";
 import "./globals.css";
 import { Providers } from "@/components/Providers";
 import { AppShell } from "@/components/AppShell";
+import {
+  BRAND_NAME,
+  CANONICAL_SITE_ORIGIN,
+  CANONICAL_SITE_URL,
+  DEFAULT_SITE_DESCRIPTION,
+  DEFAULT_SITE_TITLE_ID,
+} from "@/lib/brand-metadata";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://duitplus.my.id"),
+  metadataBase: new URL(CANONICAL_SITE_ORIGIN),
+  applicationName: BRAND_NAME,
   title: {
-    default: "DuitPlus — Catat dan Kelola Keuangan dengan Lebih Mudah",
-    template: "%s · DuitPlus",
+    default: DEFAULT_SITE_TITLE_ID,
+    template: `%s | ${BRAND_NAME}`,
   },
-  description:
-    "Kelola keuangan pribadi, catat transaksi, pindai struk dengan AI, dan gunakan Apple Shortcuts dalam satu aplikasi.",
+  description: DEFAULT_SITE_DESCRIPTION,
   alternates: {
     canonical: "/",
   },
   openGraph: {
     type: "website",
-    url: "https://duitplus.my.id",
-    siteName: "DuitPlus",
+    url: CANONICAL_SITE_URL,
+    siteName: BRAND_NAME,
     locale: "id_ID",
-    title: "DuitPlus — Catat dan Kelola Keuangan dengan Lebih Mudah",
-    description:
-      "Kelola keuangan pribadi, catat transaksi, pindai struk dengan AI, dan gunakan Apple Shortcuts dalam satu aplikasi.",
+    title: DEFAULT_SITE_TITLE_ID,
+    description: DEFAULT_SITE_DESCRIPTION,
   },
   twitter: {
     card: "summary_large_image",
-    title: "DuitPlus — Catat dan Kelola Keuangan dengan Lebih Mudah",
-    description:
-      "Kelola keuangan pribadi, catat transaksi, pindai struk dengan AI, dan gunakan Apple Shortcuts dalam satu aplikasi.",
+    title: DEFAULT_SITE_TITLE_ID,
+    description: DEFAULT_SITE_DESCRIPTION,
   },
   manifest: "/manifest.webmanifest",
   icons: {
@@ -39,7 +44,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "DuitPlus",
+    title: BRAND_NAME,
   },
 };
 
