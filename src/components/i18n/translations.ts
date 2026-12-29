@@ -557,6 +557,10 @@ const EN_DICT: Record<string, string> = {
   "Gagal memposting draf terpilih.": "Failed to post selected drafts.",
   "Gagal menghapus draf terpilih.": "Failed to delete selected drafts.",
   "draf": "drafts",
+  "Halaman awal aplikasi": "Default Launch Screen",
+  "Pilih halaman yang dibuka saat menjalankan aplikasi DuitPlus pada perangkat ini.": "Choose which screen opens when launching the installed DuitPlus app on this device.",
+  "Penyimpanan browser tidak tersedia di perangkat ini. Preferensi menggunakan Ringkasan secara bawaan.": "Browser storage is unavailable on this device. Defaulting to Summary.",
+  "Membuka DuitPlus…": "Opening DuitPlus…",
 };
 
 export function translate(input: string, lang: Language): string {

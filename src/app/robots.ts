@@ -9,6 +9,7 @@ export default function robots(): MetadataRoute.Robots {
         allow: "/",
         disallow: [
           "/login",
+          "/launch",
           "/accounts",
           "/add",
           "/import",

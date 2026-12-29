@@ -9,6 +9,14 @@ import {
   PWA_STATIC_CACHE_NAME,
 } from "@/lib/pwa/cache-policy";
 import {
+  DEFAULT_PWA_LAUNCH_SCREEN,
+  parseLaunchPreference,
+  PWA_LAUNCH_PREFERENCE_KEY,
+  readLaunchPreference,
+  resolveLaunchDestination,
+  writeLaunchPreference,
+} from "@/lib/pwa/launch-preference";
+import {
   detectInstallPlatform,
   detectStandaloneMode,
   getPwaInstallSnapshot,
@@ -57,7 +65,7 @@ describe("Phase 5.1 — Web App Manifest & PNG app icons", () => {
     expect(manifest.id).toBe("/");
     expect(manifest.name).toBe("DuitPlus");
     expect(manifest.short_name).toBe("DuitPlus");
-    expect(manifest.start_url).toBe("/");
+    expect(manifest.start_url).toBe("/launch");
     expect(manifest.scope).toBe("/");
     expect(manifest.display).toBe("standalone");
     expect(manifest.orientation).toBe("any");
@@ -155,6 +163,8 @@ describe("Phase 5.1 — Service Worker strict cache policy", () => {
       { method: "POST", url: `${origin}/api/auth/login` },
       { method: "GET", url: `${origin}/auth/callback?code=123` },
       { method: "GET", url: `${origin}/login` },
+      { method: "GET", url: `${origin}/launch` },
+      { method: "GET", url: `${origin}/launch?_rsc=abc` },
       { method: "GET", url: `${origin}/receipts/abc.jpg` },
       { method: "GET", url: `${origin}/`, mode: "navigate" },
       { method: "GET", url: `${origin}/transactions`, accept: "text/html" },
@@ -250,6 +260,7 @@ describe("Phase 5.1 — Service Worker strict cache policy", () => {
     expect(swSource).toContain('"/api/"');
     expect(swSource).toContain('"/auth/"');
     expect(swSource).toContain('"/login"');
+    expect(swSource).toContain('"/launch"');
     expect(swSource).toContain('request.mode === "navigate"');
     expect(swSource).toContain('"no-store"');
     expect(swSource).toContain('"private"');
@@ -385,5 +396,66 @@ describe("Phase 5.1 — PWA installation detection & event lifecycle", () => {
     expect(getPwaInstallSnapshot().isInstalled).toBe(true);
     expect(getPwaInstallSnapshot().canPrompt).toBe(false);
     cleanup2();
+  });
+});
+
+describe("Phase 5.3.1 — Device-local PWA launch preference", () => {
+  it("parses only exact valid values and defaults everything else to summary", () => {
+    expect(parseLaunchPreference("quick_capture")).toBe("quick_capture");
+    expect(parseLaunchPreference("summary")).toBe("summary");
+    expect(parseLaunchPreference(null)).toBe(DEFAULT_PWA_LAUNCH_SCREEN);
+    expect(parseLaunchPreference(undefined)).toBe(DEFAULT_PWA_LAUNCH_SCREEN);
+    expect(parseLaunchPreference("")).toBe(DEFAULT_PWA_LAUNCH_SCREEN);
+    expect(parseLaunchPreference("invalid")).toBe(DEFAULT_PWA_LAUNCH_SCREEN);
+    expect(parseLaunchPreference("SUMMARY")).toBe(DEFAULT_PWA_LAUNCH_SCREEN);
+    expect(parseLaunchPreference("QUICK_CAPTURE")).toBe(DEFAULT_PWA_LAUNCH_SCREEN);
+    expect(parseLaunchPreference("/quick-capture")).toBe(DEFAULT_PWA_LAUNCH_SCREEN);
+    expect(parseLaunchPreference({ value: "quick_capture" })).toBe(
+      DEFAULT_PWA_LAUNCH_SCREEN
+    );
+  });
+
+  it("maps launch preferences to exact safe internal routes", () => {
+    expect(resolveLaunchDestination("summary")).toBe("/");
+    expect(resolveLaunchDestination("quick_capture")).toBe("/quick-capture");
+  });
+
+  it("persists and reads preference safely under namespaced key and handles unavailable storage", () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    };
+
+    expect(readLaunchPreference(storage)).toBe("summary");
+    expect(writeLaunchPreference("quick_capture", storage)).toBe(true);
+    expect(store.get(PWA_LAUNCH_PREFERENCE_KEY)).toBe("quick_capture");
+    expect(readLaunchPreference(storage)).toBe("quick_capture");
+
+    // Corrupted/invalid value safely falls back to summary
+    store.set(PWA_LAUNCH_PREFERENCE_KEY, "unexpected_value");
+    expect(readLaunchPreference(storage)).toBe("summary");
+
+    // Write sanitizes invalid value at runtime
+    expect(
+      writeLaunchPreference("bogus" as "summary", storage)
+    ).toBe(true);
+    expect(store.get(PWA_LAUNCH_PREFERENCE_KEY)).toBe("summary");
+
+    // Null storage degrades cleanly
+    expect(readLaunchPreference(null)).toBe("summary");
+    expect(writeLaunchPreference("quick_capture", null)).toBe(false);
+
+    // Throwing storage degrades cleanly
+    const throwingStorage = {
+      getItem: () => {
+        throw new Error("SecurityError: storage blocked");
+      },
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    expect(readLaunchPreference(throwingStorage)).toBe("summary");
+    expect(writeLaunchPreference("quick_capture", throwingStorage)).toBe(false);
   });
 });
