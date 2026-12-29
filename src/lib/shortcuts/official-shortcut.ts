@@ -22,14 +22,14 @@ export const OFFICIAL_SHORTCUT_CAPABILITIES = [
 ] as const;
 
 export const OFFICIAL_SHORTCUT_INSTALL_STEPS = [
-  "Masuk ke akun Money Tracker+ Anda.",
+  "Masuk ke akun DuitPlus Anda.",
   "Buat atau salin Token Personal di Pengaturan → Integrasi & AI → Apple Shortcuts.",
   "Unduh Money Tracker+ Public v1.1 melalui tombol Dapatkan Apple Shortcut.",
   "Buka shortcut tersebut di aplikasi Apple Shortcuts.",
   "Tempel Token Personal Anda (tanpa awalan Bearer) saat diminta, jika shortcut yang diimpor menyediakan pertanyaan pengaturan tersebut.",
   "Selesaikan proses pemasangan shortcut.",
   "Jalankan shortcut, lengkapi izin Apple yang diperlukan, lalu coba satu transaksi uji.",
-  "Tinjau transaksi yang masuk pada bagian Tinjau Draf di Money Tracker+.",
+  "Tinjau transaksi yang masuk pada bagian Tinjau Draf di DuitPlus.",
 ] as const;
 
 export const OFFICIAL_SHORTCUT_RELEASE_NOTES = {

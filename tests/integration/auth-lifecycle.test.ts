@@ -31,8 +31,20 @@ const hoisted = vi.hoisted(() => {
   };
 });
 
-vi.mock("@/lib/supabase/server", () => ({
-  createSupabaseServerClient: hoisted.mockCreateSupabaseServerClient,
+vi.mock("@/lib/supabase/server", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/supabase/server")>(
+    "@/lib/supabase/server"
+  );
+  return {
+    ...actual,
+    createSupabaseServerClient: hoisted.mockCreateSupabaseServerClient,
+  };
+});
+
+vi.mock("@/lib/data/supabase-repository", () => ({
+  SupabaseLedgerRepository: vi.fn().mockImplementation(() => ({
+    ensureDefaultUserData: hoisted.mockEnsureDefaultUserData,
+  })),
 }));
 
 vi.mock("@/lib/data", () => ({

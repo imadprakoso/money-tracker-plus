@@ -47,11 +47,10 @@ const MOBILE_SIDE_TABS_RIGHT = [
 ];
 
 export function BrandMark({ className = "" }: { className?: string }) {
-  const { t } = useApp();
   return (
     <span
       role="img"
-      aria-label={t("Money Tracker+")}
+      aria-label="DuitPlus"
       className={`brand-mark grid size-10 place-items-center rounded-[14px] ${className}`}
     >
       <WalletCards size={21} aria-hidden="true" />
@@ -196,13 +195,13 @@ export function Navigation() {
       >
         <Link
           href="/"
-          title={t("Money Tracker+")}
-          aria-label={t("Money Tracker+ — Ringkasan")}
+          title="DuitPlus"
+          aria-label={t("DuitPlus — Ringkasan")}
           className="pressable mb-10 flex w-fit items-center gap-3 pl-1"
         >
           <BrandMark />
           <span className="text-base font-semibold tracking-tight text-foreground">
-            Money Tracker+
+            DuitPlus
           </span>
         </Link>
 

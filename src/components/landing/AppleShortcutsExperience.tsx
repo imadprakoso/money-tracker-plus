@@ -280,7 +280,7 @@ export function AppleShortcutsExperience() {
             </a>
 
             <Link
-              href="/login?mode=register"
+              href="/login"
               className="quiet min-h-12 gap-2 px-5 text-sm font-medium"
             >
               <span>

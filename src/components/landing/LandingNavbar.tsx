@@ -59,13 +59,13 @@ export function LandingNavbar() {
           : "none",
       }}
     >
-      <div className="mx-auto flex h-16 w-full max-w-[1160px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-16 w-full max-w-[1160px] items-center justify-between gap-2 px-3 sm:gap-3 sm:px-6 lg:px-8">
         <a
           href="#top"
-          className="inline-flex shrink-0 items-center gap-2.5 rounded-xl focus-visible:outline-offset-4"
+          className="inline-flex shrink-0 items-center gap-2 rounded-xl focus-visible:outline-offset-4 sm:gap-2.5"
         >
           <DuitPlusMark />
-          <span className="text-[16px] font-semibold tracking-[-0.025em] text-foreground">
+          <span className="text-[15px] font-semibold tracking-[-0.025em] text-foreground sm:text-[16px]">
             DuitPlus
           </span>
         </a>
@@ -131,24 +131,18 @@ export function LandingNavbar() {
 
           <Link
             href="/login"
-            className="rounded-full px-3 py-2 text-[13px] font-medium text-secondary hover:bg-muted hover:text-foreground"
-          >
-            {pickLang(language, { id: "Masuk", en: "Sign In" })}
-          </Link>
-          <Link
-            href="/login?mode=register"
             className="cta min-h-9 px-4 py-1.5 text-[13px] font-medium"
           >
             {pickLang(language, { id: "Mulai Sekarang", en: "Get Started" })}
           </Link>
         </div>
 
-        <div className="flex items-center gap-2 md:hidden">
+        <div className="flex shrink-0 items-center gap-1.5 min-[360px]:gap-2 md:hidden">
           <Link
-            href="/login?mode=register"
-            className="cta min-h-10 px-4 py-1.5 text-xs font-medium sm:text-sm"
+            href="/login"
+            className="cta min-h-10 whitespace-nowrap px-3 py-1.5 text-[11px] font-medium min-[360px]:px-3.5 min-[360px]:text-xs sm:px-4 sm:text-sm"
           >
-            {pickLang(language, { id: "Mulai", en: "Start" })}
+            {pickLang(language, { id: "Mulai Sekarang", en: "Get Started" })}
           </Link>
           <button
             type="button"
@@ -159,7 +153,7 @@ export function LandingNavbar() {
               en: menuOpen ? "Close navigation menu" : "Open navigation menu",
             })}
             onClick={() => setMenuOpen((prev) => !prev)}
-            className="inline-grid size-11 shrink-0 place-items-center rounded-full border landing-border-hairline bg-card text-foreground"
+            className="inline-grid size-10 shrink-0 place-items-center rounded-full border landing-border-hairline bg-card text-foreground min-[360px]:size-11"
           >
             {menuOpen ? <X size={19} aria-hidden="true" /> : <Menu size={19} aria-hidden="true" />}
           </button>
@@ -231,18 +225,11 @@ export function LandingNavbar() {
             </button>
           </div>
 
-          <div className="mt-3 grid grid-cols-2 gap-2">
+          <div className="mt-3">
             <Link
               href="/login"
               onClick={() => setMenuOpen(false)}
-              className="quiet min-h-11 justify-center text-sm font-medium"
-            >
-              {pickLang(language, { id: "Masuk", en: "Sign In" })}
-            </Link>
-            <Link
-              href="/login?mode=register"
-              onClick={() => setMenuOpen(false)}
-              className="cta min-h-11 justify-center text-sm"
+              className="cta min-h-11 w-full justify-center text-sm"
             >
               {pickLang(language, { id: "Mulai Sekarang", en: "Get Started" })}
             </Link>

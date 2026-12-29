@@ -61,7 +61,7 @@ export function HeroSection() {
 
           <div className="mt-6 flex w-full flex-col items-stretch justify-center gap-3 sm:mt-7 sm:w-auto sm:flex-row sm:items-center">
             <Link
-              href="/login?mode=register"
+              href="/login"
               className="cta min-h-12 px-7 text-sm font-medium sm:text-base"
             >
               <span>
