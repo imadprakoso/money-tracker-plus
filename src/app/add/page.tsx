@@ -13,6 +13,7 @@ import {
   ImagePlus,
   PencilLine,
   X,
+  Zap,
 } from "lucide-react";
 import type {
   Account,
@@ -499,7 +500,18 @@ export default function AddTransactionPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
-      <PageHeader title="Catat Transaksi" />
+      <PageHeader
+        title="Catat Transaksi"
+        actions={
+          <Link
+            href="/quick-capture"
+            className="quiet min-h-11 gap-1.5 px-3.5 text-sm font-medium"
+          >
+            <Zap size={16} aria-hidden="true" />
+            <span>{t("Catat Cepat")}</span>
+          </Link>
+        }
+      />
 
       {!loadingMeta && bookAccounts.length === 0 && (
         <FeedbackPanel

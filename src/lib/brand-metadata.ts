@@ -59,6 +59,9 @@ export function resolveDocumentTitle({
   if (pathname === "/add") {
     return formatPageTitle(isEn ? "Add Transaction" : "Catat Transaksi");
   }
+  if (pathname === "/quick-capture") {
+    return formatPageTitle(isEn ? "Quick Capture" : "Catat Cepat");
+  }
   if (pathname === "/import") {
     return formatPageTitle(isEn ? "Import CSV" : "Impor CSV");
   }

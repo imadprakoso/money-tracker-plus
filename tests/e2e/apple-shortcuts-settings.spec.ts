@@ -51,8 +51,8 @@ test.describe("Official Apple Shortcuts integration panel (/settings)", () => {
     await expect(page.getByRole("heading", { name: "Tema tampilan" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Profil" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Integrasi & AI" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Kelola struk" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Audit Log (Read-Only)" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Kelola Struk" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Jejak Audit (Hanya Baca)" })).toBeVisible();
 
     const panel = page
       .getByRole("region", { name: /Integrasi & AI|Integrations & AI/ })
