@@ -9,6 +9,7 @@ import {
   type Language,
 } from "@/components/i18n/translations";
 import { formatCurrencyMinor } from "@/components/ui/formatters";
+import { initPwaInstallCapture } from "@/lib/pwa/install";
 
 export type Theme = "light" | "dark";
 
@@ -219,12 +220,17 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
     void refreshSession();
 
+    const cleanupInstallCapture = initPwaInstallCapture();
+
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
+      navigator.serviceWorker
+        .register("/sw.js", { scope: "/", updateViaCache: "none" })
+        .catch(() => {});
     }
     return () => {
       cancelled = true;
       window.cancelAnimationFrame(rafId);
+      cleanupInstallCapture();
     };
   }, [applyTheme, refreshSession]);
 
