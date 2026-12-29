@@ -196,9 +196,14 @@ test.describe("DuitPlus Public Landing Page V1", () => {
       path: path.join(EVIDENCE_DIR, "04-landing-mobile-390-dark.png"),
     });
 
-    // 10. CTA links to /login?mode=register (opens Register tab) and /login
-    await page.getByRole("link", { name: "Mulai", exact: true }).click();
-    await page.waitForURL("**/login?mode=register");
+    // 10. Simplified primary CTA links to /login (defaults to Masuk), and Register tab remains accessible
+    await page.locator("header").getByRole("link", { name: "Mulai Sekarang", exact: true }).click();
+    await page.waitForURL("**/login");
+    await expect(page.getByRole("button", { name: "Masuk", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    await page.goto("/login?mode=register");
     await expect(page.getByRole("button", { name: "Daftar", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true"

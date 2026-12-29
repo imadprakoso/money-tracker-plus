@@ -351,7 +351,7 @@ export function InteractiveTransactionDemo() {
 
             {demoState.transactions.length > 0 && (
               <Link
-                href="/login?mode=register"
+                href="/login"
                 data-testid="demo-contextual-cta"
                 className="inline-flex min-h-9 items-center justify-center gap-1.5 text-xs font-medium text-secondary underline-offset-4 hover:text-foreground hover:underline"
               >

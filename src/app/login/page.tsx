@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Eye, EyeOff, Lock, Mail, User } from "lucide-react";
@@ -11,6 +11,9 @@ import { pickLang } from "@/lib/landing/demo-data";
 import { resolveDocumentTitle } from "@/lib/brand-metadata";
 
 type AuthView = "login" | "register" | "forgot" | "reset";
+
+const AUTH_REQUEST_TIMEOUT_MS = 15_000;
+const NAV_RECOVERY_TIMEOUT_MS = 6_000;
 
 function LoginPageContent() {
   const router = useRouter();
@@ -32,6 +35,24 @@ function LoginPageContent() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const navFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      activeAbortRef.current?.abort();
+      activeAbortRef.current = null;
+      if (navFallbackTimerRef.current) {
+        clearTimeout(navFallbackTimerRef.current);
+        navFallbackTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const mode = session?.mode ?? "supabase";
   const allowDemoLogin = Boolean(session?.allow_demo_login);
@@ -77,7 +98,43 @@ function LoginPageContent() {
     }
   }, [router, session, sessionLoading, view]);
 
+  const releaseLoading = () => {
+    submittingRef.current = false;
+    if (mountedRef.current) {
+      setLoading(false);
+    }
+  };
+
+  const scheduleNavigationRecovery = () => {
+    if (navFallbackTimerRef.current) {
+      clearTimeout(navFallbackTimerRef.current);
+    }
+    navFallbackTimerRef.current = setTimeout(() => {
+      navFallbackTimerRef.current = null;
+      if (mountedRef.current && submittingRef.current) {
+        submittingRef.current = false;
+        setLoading(false);
+        setError(
+          pickLang(language, {
+            id: "Pengalihan ke ringkasan terlalu lama. Muat ulang halaman atau coba lagi.",
+            en: "Redirecting to the summary took too long. Reload the page or try again.",
+          })
+        );
+      }
+    }, NAV_RECOVERY_TIMEOUT_MS);
+  };
+
   const switchView = (next: AuthView) => {
+    if (activeAbortRef.current) {
+      activeAbortRef.current.abort();
+      activeAbortRef.current = null;
+    }
+    if (navFallbackTimerRef.current) {
+      clearTimeout(navFallbackTimerRef.current);
+      navFallbackTimerRef.current = null;
+    }
+    submittingRef.current = false;
+    setLoading(false);
     setView(next);
     setError(null);
     setNotice(null);
@@ -85,11 +142,46 @@ function LoginPageContent() {
     setConfirmPassword("");
   };
 
+  const resolveHttpErrorMessage = (status: number, serverMessage?: unknown) => {
+    if (typeof serverMessage === "string" && serverMessage.trim().length > 0) {
+      return serverMessage;
+    }
+    if (status >= 500) {
+      return pickLang(language, {
+        id: "Layanan autentikasi sedang tidak tersedia. Silakan coba lagi beberapa saat.",
+        en: "Authentication service is temporarily unavailable. Please try again shortly.",
+      });
+    }
+    return pickLang(language, {
+      id: "Autentikasi gagal. Periksa kembali data Anda.",
+      en: "Authentication failed. Please check your details.",
+    });
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
+
+    submittingRef.current = true;
     setLoading(true);
     setError(null);
     setNotice(null);
+
+    if (view === "reset" && password !== confirmPassword) {
+      setError(t("Konfirmasi kata sandi tidak cocok."));
+      releaseLoading();
+      return;
+    }
+
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, AUTH_REQUEST_TIMEOUT_MS);
+
+    let navigating = false;
 
     try {
       if (view === "forgot") {
@@ -97,40 +189,49 @@ function LoginPageContent() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ email }),
+          signal: controller.signal,
         });
         const data = await res.json().catch(() => ({}));
+        if (!mountedRef.current || activeAbortRef.current !== controller) return;
         if (!res.ok) {
-          setError(data.error || t("Gagal mengirim tautan atur ulang kata sandi."));
-          setLoading(false);
+          setError(
+            resolveHttpErrorMessage(
+              res.status,
+              data.error || t("Gagal mengirim tautan atur ulang kata sandi.")
+            )
+          );
           return;
         }
         setNotice(
           data.message ||
             t("Jika email terdaftar, tautan atur ulang kata sandi telah dikirim.")
         );
-        setLoading(false);
         return;
       }
 
       if (view === "reset") {
-        if (password !== confirmPassword) {
-          setError(t("Konfirmasi kata sandi tidak cocok."));
-          setLoading(false);
-          return;
-        }
         const res = await fetch("/api/auth/reset-password", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ password }),
+          signal: controller.signal,
         });
         const data = await res.json().catch(() => ({}));
+        if (!mountedRef.current || activeAbortRef.current !== controller) return;
         if (!res.ok) {
-          setError(data.error || t("Gagal memperbarui kata sandi."));
-          setLoading(false);
+          setError(
+            resolveHttpErrorMessage(
+              res.status,
+              data.error || t("Gagal memperbarui kata sandi.")
+            )
+          );
           return;
         }
+        navigating = true;
         await refreshSession();
         router.replace("/");
+        router.refresh();
+        scheduleNavigationRecovery();
         return;
       }
 
@@ -143,11 +244,12 @@ function LoginPageContent() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+        signal: controller.signal,
       });
       const data = await res.json().catch(() => ({}));
+      if (!mountedRef.current || activeAbortRef.current !== controller) return;
       if (!res.ok) {
-        setError(data.error || "Autentikasi gagal.");
-        setLoading(false);
+        setError(resolveHttpErrorMessage(res.status, data.error));
         return;
       }
       if (data.needs_confirmation) {
@@ -157,14 +259,39 @@ function LoginPageContent() {
             en: "Account created. Check your confirmation email before signing in.",
           })
         );
-        setLoading(false);
         return;
       }
+      navigating = true;
       void refreshSession();
       router.replace("/");
-    } catch {
-      setError("Koneksi gagal. Coba lagi.");
-      setLoading(false);
+      router.refresh();
+      scheduleNavigationRecovery();
+    } catch (err) {
+      if (!mountedRef.current || activeAbortRef.current !== controller) return;
+      const isAbort = err instanceof Error && err.name === "AbortError";
+      if (timedOut || isAbort) {
+        setError(
+          pickLang(language, {
+            id: "Permintaan masuk terlalu lama. Periksa koneksi Anda lalu coba lagi.",
+            en: "Sign-in request timed out. Check your connection and try again.",
+          })
+        );
+      } else {
+        setError(
+          pickLang(language, {
+            id: "Koneksi gagal. Periksa internet Anda lalu coba lagi.",
+            en: "Connection failed. Check your internet and try again.",
+          })
+        );
+      }
+    } finally {
+      clearTimeout(timeoutId);
+      if (activeAbortRef.current === controller) {
+        activeAbortRef.current = null;
+      }
+      if (!navigating) {
+        releaseLoading();
+      }
     }
   };
 
@@ -183,6 +310,7 @@ function LoginPageContent() {
         <div className="mx-auto flex h-16 max-w-[1160px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
           <Link
             href="/"
+            prefetch={false}
             className="flex items-center gap-2.5 rounded-xl focus-visible:outline-offset-4"
             aria-label="DuitPlus"
           >

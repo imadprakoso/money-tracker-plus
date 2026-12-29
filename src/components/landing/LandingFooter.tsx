@@ -69,15 +69,7 @@ export function LandingFooter() {
             <ul className="space-y-2 text-secondary">
               <li>
                 <Link href="/login" className="transition-colors hover:text-foreground">
-                  {pickLang(language, { id: "Masuk", en: "Sign In" })}
-                </Link>
-              </li>
-              <li>
-                <Link
-                  href="/login?mode=register"
-                  className="transition-colors hover:text-foreground"
-                >
-                  {pickLang(language, { id: "Daftar", en: "Register" })}
+                  {pickLang(language, { id: "Mulai Sekarang", en: "Get Started" })}
                 </Link>
               </li>
             </ul>

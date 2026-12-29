@@ -1,11 +1,18 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  createSupabaseServerClient,
+  isSupabaseTransportError,
+} from "@/lib/supabase/server";
 import { ConfigurationError, isProduction, resolveDataProvider } from "@/lib/config";
 import { getRepository } from "@/lib/data";
+import { SupabaseLedgerRepository } from "@/lib/data/supabase-repository";
 import { LOCAL_SESSION_COOKIE } from "@/lib/auth";
 import { signSessionToken } from "@/lib/security";
 import { noStoreJson, verifySameOrigin } from "@/lib/http";
+
+const AUTH_UNAVAILABLE_MESSAGE =
+  "Layanan autentikasi sedang tidak merespons. Silakan coba lagi beberapa saat.";
 
 const LoginSchema = z.object({
   email: z.string().trim().email(),
@@ -45,15 +52,52 @@ export async function POST(req: NextRequest) {
 
   if (provider === "supabase") {
     const supabase = await createSupabaseServerClient();
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    let data: Awaited<ReturnType<typeof supabase.auth.signInWithPassword>>["data"];
+    let error: Awaited<ReturnType<typeof supabase.auth.signInWithPassword>>["error"];
+    try {
+      const result = await supabase.auth.signInWithPassword({ email, password });
+      data = result.data;
+      error = result.error;
+    } catch (err) {
+      console.warn("[auth/login] signInWithPassword transport failure", {
+        name: err instanceof Error ? err.name : "unknown",
+      });
+      return noStoreJson(
+        { code: "auth_service_unavailable", error: AUTH_UNAVAILABLE_MESSAGE },
+        { status: 503 }
+      );
+    }
+
+    if (error && isSupabaseTransportError(error)) {
+      console.warn("[auth/login] signInWithPassword service error", {
+        name: error.name,
+        status: error.status,
+      });
+      return noStoreJson(
+        { code: "auth_service_unavailable", error: AUTH_UNAVAILABLE_MESSAGE },
+        { status: 503 }
+      );
+    }
+
     if (error || !data.user) {
       return noStoreJson(
         { error: error?.message || "Login gagal." },
         { status: 401 }
       );
     }
-    const repo = await getRepository();
-    await repo.ensureDefaultUserData(data.user.id, data.user.email ?? email);
+
+    // Reuse the authenticated Supabase client instead of creating a second server client.
+    // Default user data seeding is best-effort on login so a transient PostgREST issue
+    // never blocks an already-authenticated user from entering the app.
+    try {
+      const repo = new SupabaseLedgerRepository(supabase);
+      await repo.ensureDefaultUserData(data.user.id, data.user.email ?? email);
+    } catch (err) {
+      console.warn("[auth/login] ensureDefaultUserData deferred", {
+        name: err instanceof Error ? err.name : "unknown",
+      });
+    }
+
     return noStoreJson({
       user: { id: data.user.id, email: data.user.email },
       mode: "supabase",

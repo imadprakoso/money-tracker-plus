@@ -1234,7 +1234,7 @@ export function TransactionDetailModal({
         <form onSubmit={handleVoid} className="space-y-4">
           <p className="text-sm leading-6 text-secondary">
             {t(
-              "Transaksi tidak akan dihapus. Money Tracker+ akan membuat pembalik agar saldo dan riwayat tetap akurat."
+              "Transaksi tidak akan dihapus. DuitPlus akan membuat pembalik agar saldo dan riwayat tetap akurat."
             )}
           </p>
           <label className="field">

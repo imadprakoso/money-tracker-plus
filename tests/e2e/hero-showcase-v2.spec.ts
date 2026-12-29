@@ -75,7 +75,7 @@ test.describe("DuitPlus Phase 3 — Hero & Multi-Device Product Showcase V2", ()
     // Primary and Secondary CTAs
     const primaryCta = page.locator("#top").getByRole("link", { name: /Mulai Sekarang/i });
     const secondaryCta = page.locator("#top").getByRole("link", { name: /Coba Demo/i });
-    await expect(primaryCta).toHaveAttribute("href", "/login?mode=register");
+    await expect(primaryCta).toHaveAttribute("href", "/login");
     await expect(secondaryCta).toHaveAttribute("href", "#demo");
 
     // Touch targets >= 44px
@@ -170,7 +170,7 @@ test.describe("DuitPlus Phase 3 — Hero & Multi-Device Product Showcase V2", ()
     ).toBeVisible();
     await expect(page.locator("#top").getByRole("link", { name: /Get Started/i })).toHaveAttribute(
       "href",
-      "/login?mode=register"
+      "/login"
     );
     await expect(page.locator("#top").getByRole("link", { name: /Try Demo/i })).toHaveAttribute(
       "href",

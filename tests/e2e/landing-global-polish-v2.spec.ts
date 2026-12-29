@@ -77,6 +77,14 @@ test.describe("DuitPlus Phase 4 — Global Visual Polish & Brand Consistency", (
       page.getByRole("heading", { level: 1, name: /Keuangan lebih teratur/i })
     ).toBeVisible();
 
+    // Simplified desktop navbar: single primary CTA -> /login, zero Masuk button
+    await expect(
+      page.locator("header").getByRole("link", { name: /^Masuk$/i })
+    ).toHaveCount(0);
+    await expect(
+      page.locator("header").getByRole("link", { name: /Mulai Sekarang/i }).first()
+    ).toHaveAttribute("href", "/login");
+
     // Reveal every section so whileInView elements settle cleanly
     await revealAllSections(page);
 
@@ -123,7 +131,7 @@ test.describe("DuitPlus Phase 4 — Global Visual Polish & Brand Consistency", (
     await expect(demo.getByTestId("demo-contextual-cta")).toBeVisible();
     await expect(demo.getByTestId("demo-contextual-cta")).toHaveAttribute(
       "href",
-      "/login?mode=register"
+      "/login"
     );
     await page.waitForTimeout(350);
     await demo.screenshot({
@@ -203,12 +211,9 @@ test.describe("DuitPlus Phase 4 — Global Visual Polish & Brand Consistency", (
     await expect(finalCta).toContainText(/Mulai dari satu transaksi/i);
     await expect(finalCta.getByRole("link", { name: /Mulai Sekarang/i })).toHaveAttribute(
       "href",
-      "/login?mode=register"
-    );
-    await expect(finalCta.getByRole("link", { name: /^Masuk$/i })).toHaveAttribute(
-      "href",
       "/login"
     );
+    await expect(finalCta.getByRole("link", { name: /^Masuk$/i })).toHaveCount(0);
     await finalCta.screenshot({
       path: path.join(EVIDENCE_DIR, "09-final-cta.png"),
     });

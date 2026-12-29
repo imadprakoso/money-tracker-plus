@@ -51,9 +51,9 @@ export function FinalCTASection() {
               })}
             </p>
 
-            <div className="mt-7 flex w-full flex-col items-stretch justify-center gap-3 sm:w-auto sm:flex-row sm:items-center">
+            <div className="mt-7 flex w-full items-center justify-center sm:w-auto">
               <Link
-                href="/login?mode=register"
+                href="/login"
                 className="landing-cta-inverse min-h-12 px-7 text-sm sm:text-base"
               >
                 <span>
@@ -63,15 +63,6 @@ export function FinalCTASection() {
                   })}
                 </span>
                 <ArrowRight size={17} aria-hidden="true" />
-              </Link>
-              <Link
-                href="/login"
-                className="landing-cta-ghost-dark min-h-12 px-6 text-sm sm:text-base"
-              >
-                {pickLang(language, {
-                  id: "Masuk",
-                  en: "Sign In",
-                })}
               </Link>
             </div>
           </div>

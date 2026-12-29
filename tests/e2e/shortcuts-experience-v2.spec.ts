@@ -50,7 +50,7 @@ test.describe("Apple Shortcuts Experience V2", () => {
     );
     await expect(sc.getByRole("link", { name: /Mulai menggunakan DuitPlus/i })).toHaveAttribute(
       "href",
-      "/login?mode=register"
+      "/login"
     );
     await expect(sc.getByText(/Atur Token Personal/i)).toHaveCount(0);
 
