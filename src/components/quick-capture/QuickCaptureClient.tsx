@@ -97,6 +97,9 @@ export function QuickCaptureClient({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [savedDraft, setSavedDraft] = useState<SavedDraftSummary | null>(null);
+  const [pendingTypeSwitch, setPendingTypeSwitch] = useState<
+    QuickCaptureType | null | undefined
+  >(undefined);
 
   const submittingRef = useRef(false);
   const lastOpRef = useRef<{ fingerprint: string; key: string } | null>(null);
@@ -116,10 +119,51 @@ export function QuickCaptureClient({
   }, []);
 
   useEffect(() => {
-    setActiveType(initialType);
+    setActiveType((current) => {
+      if (current === initialType) {
+        setPendingTypeSwitch(undefined);
+        return current;
+      }
+      const hasUnsavedInput =
+        !savedDraft && (amountInput.trim().length > 0 || description.trim().length > 0);
+      if (hasUnsavedInput) {
+        setPendingTypeSwitch(initialType);
+        return current;
+      }
+      setPendingTypeSwitch(undefined);
+      setSavedDraft(null);
+      setErrorMsg(null);
+      setCategoryId("");
+      setDestAccountId("");
+      lastOpRef.current = null;
+      return initialType;
+    });
+    // Only react to external route initialType changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialType]);
+
+  const confirmTypeSwitch = () => {
+    if (pendingTypeSwitch === undefined) return;
+    const next = pendingTypeSwitch;
+    setPendingTypeSwitch(undefined);
+    setAmountInput("");
+    setDescription("");
+    setCategoryId("");
+    setDestAccountId("");
     setSavedDraft(null);
     setErrorMsg(null);
-  }, [initialType]);
+    lastOpRef.current = null;
+    setActiveType(next);
+  };
+
+  const cancelTypeSwitch = () => {
+    setPendingTypeSwitch(undefined);
+    if (activeType) {
+      router.replace(`/quick-capture?type=${activeType}`);
+    } else {
+      router.replace("/quick-capture");
+    }
+  };
 
   // Fail-closed client session check
   useEffect(() => {
@@ -466,6 +510,35 @@ export function QuickCaptureClient({
         tabIndex={-1}
         className="mx-auto w-full max-w-lg px-4 pb-[calc(32px+env(safe-area-inset-bottom))] pt-5"
       >
+        {pendingTypeSwitch !== undefined && (
+          <div
+            data-testid="quick-capture-unsaved-guard"
+            role="alertdialog"
+            aria-label={t("Perubahan belum disimpan")}
+            className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-muted/45 px-4 py-3 text-xs"
+          >
+            <span className="text-foreground">
+              {t("Anda memiliki input yang belum disimpan. Beralih jenis transaksi?")}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={cancelTypeSwitch}
+                className="quiet min-h-9 px-3 py-1 text-xs"
+              >
+                {t("Tetap di sini")}
+              </button>
+              <button
+                type="button"
+                onClick={confirmTypeSwitch}
+                className="cta min-h-9 px-3 py-1 text-xs"
+              >
+                {t("Beralih")}
+              </button>
+            </div>
+          </div>
+        )}
+
         {savedDraft ? (
           <section
             data-testid="quick-capture-success"

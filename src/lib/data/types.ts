@@ -223,6 +223,7 @@ export interface LedgerRepository {
     password: string,
     displayName: string
   ): Promise<{ id: string; email: string }>;
+  updateUserPassword?(userId: string, newPassword: string): Promise<boolean>;
   ensureDefaultUserData(ownerId: string, email: string, displayName?: string): Promise<void>;
 
   getProfile(ownerId: string): Promise<Profile | null>;

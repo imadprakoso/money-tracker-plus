@@ -38,5 +38,46 @@
       "type": "image/svg+xml",
       "purpose": "any"
     }
+  ],
+  "shortcuts": [
+    {
+      "name": "Catat Pengeluaran",
+      "short_name": "Pengeluaran",
+      "description": "Catat pengeluaran dengan cepat.",
+      "url": "/quick-capture?type=expense",
+      "icons": [
+        {
+          "src": "/icons/shortcut-expense-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Catat Pemasukan",
+      "short_name": "Pemasukan",
+      "description": "Catat pemasukan dengan cepat.",
+      "url": "/quick-capture?type=income",
+      "icons": [
+        {
+          "src": "/icons/shortcut-income-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Transfer",
+      "short_name": "Transfer",
+      "description": "Catat transfer antar akun.",
+      "url": "/quick-capture?type=transfer",
+      "icons": [
+        {
+          "src": "/icons/shortcut-transfer-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
   ]
 }

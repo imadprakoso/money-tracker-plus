@@ -60,7 +60,7 @@ test.describe("Phase 5.1 — First-Party PWA Foundation", () => {
     expect(swRes.status()).toBe(200);
     expect(swRes.headers()["cache-control"] ?? "").toContain("no-store");
     const swText = await swRes.text();
-    expect(swText).toContain('const CACHE_NAME = "mtp-static-v4"');
+    expect(swText).toContain('const CACHE_NAME = "mtp-static-v5"');
 
     // 4. Register user, log in, visit Summary/Transactions/Settings to populate SW caches
     const email = `pwa-p51-${Date.now()}@example.com`;

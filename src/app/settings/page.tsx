@@ -6,6 +6,7 @@ import {
   ChevronRight,
   FileUp,
   Image as ImageIcon,
+  KeyRound,
 } from "lucide-react";
 import type { Profile } from "@/domain/types";
 import { useApp } from "@/components/Providers";
@@ -25,6 +26,7 @@ import {
   type ReceiptListItem,
 } from "@/components/settings/ManageReceiptsModal";
 import { AuditLogAccordion } from "@/components/settings/AuditLogAccordion";
+import { ChangePasswordModal } from "@/components/settings/ChangePasswordModal";
 
 export default function SettingsPage() {
   const { currency, hidden, refreshSession, t } = useApp();
@@ -36,6 +38,7 @@ export default function SettingsPage() {
   const [receipts, setReceipts] = useState<ReceiptListItem[]>([]);
   const [receiptsLoading, setReceiptsLoading] = useState(true);
   const [receiptsModalOpen, setReceiptsModalOpen] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [hasActiveBookData, setHasActiveBookData] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -192,6 +195,36 @@ export default function SettingsPage() {
           <button type="submit" className="cta">
             Simpan Preferensi
           </button>
+
+          <div className="border-t pt-4">
+            <button
+              type="button"
+              data-testid="change-password-trigger"
+              onClick={() => setPasswordModalOpen(true)}
+              className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl text-left focus-visible:outline-offset-4"
+            >
+              <div className="flex min-w-0 items-start gap-3">
+                <KeyRound
+                  size={20}
+                  className="mt-0.5 shrink-0 text-secondary"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <p className="font-medium text-foreground">
+                    {t("Ganti Kata Sandi")}
+                  </p>
+                  <p className="mt-0.5 text-sm text-secondary">
+                    {t("Perbarui kata sandi akun Anda secara mandiri.")}
+                  </p>
+                </div>
+              </div>
+              <ChevronRight
+                size={18}
+                className="shrink-0 text-secondary"
+                aria-hidden="true"
+              />
+            </button>
+          </div>
         </form>
       </section>
 
@@ -261,6 +294,22 @@ export default function SettingsPage() {
           loading={receiptsLoading}
           onClose={() => setReceiptsModalOpen(false)}
           onReceiptsChanged={reloadReceipts}
+        />
+      )}
+
+      {passwordModalOpen && (
+        <ChangePasswordModal
+          onClose={() => setPasswordModalOpen(false)}
+          onSuccess={(otherSessionsRevoked) => {
+            setPasswordModalOpen(false);
+            setErr(null);
+            setMsg(
+              otherSessionsRevoked
+                ? t("Kata sandi berhasil diperbarui. Sesi di perangkat lain telah dicabut.")
+                : t("Kata sandi berhasil diperbarui.")
+            );
+            void refreshSession();
+          }}
         />
       )}
     </div>
