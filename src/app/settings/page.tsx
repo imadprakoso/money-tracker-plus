@@ -27,6 +27,7 @@ import {
   AppleShortcutsPanel,
   type ShortcutTokenItem,
 } from "@/components/settings/AppleShortcutsPanel";
+import { PwaInstallPanel } from "@/components/settings/PwaInstallPanel";
 
 interface ReceiptListItem extends ReceiptUpload {
   linked_transaction_id: string | null;
@@ -221,6 +222,8 @@ export default function SettingsPage() {
 
         <div className="panel divide-y px-5 sm:px-6">
           <AISettingsPanel />
+
+          <PwaInstallPanel />
 
           <AppleShortcutsPanel
             tokens={tokens}

@@ -251,9 +251,10 @@ describe("Brand-consistent favicon & PWA metadata", () => {
   it("declares explicit icons metadata in src/app/layout.tsx", () => {
     const layout = fs.readFileSync(path.join(ROOT, "src/app/layout.tsx"), "utf8");
     expect(layout).toContain("icons:");
-    expect(layout).toContain('icon: "/icon.svg"');
+    expect(layout).toContain('url: "/icon.svg"');
+    expect(layout).toContain('url: "/icons/icon-192.png"');
     expect(layout).toContain('shortcut: "/icon.svg"');
-    expect(layout).toContain('apple: "/icon.svg"');
+    expect(layout).toContain('url: "/icons/apple-touch-icon.png"');
   });
 
   it("bumps static service worker cache version so updated icon.svg is refetched", () => {

@@ -301,7 +301,7 @@ function LoginPageContent() {
   return (
     <div className="min-h-dvh bg-background text-foreground">
       <header
-        className="sticky top-0 z-20 border-b backdrop-blur-xl"
+        className="sticky top-0 z-20 border-b pt-[env(safe-area-inset-top)] backdrop-blur-xl"
         style={{
           backgroundColor: "color-mix(in srgb, var(--background) 88%, transparent)",
           borderColor: "color-mix(in srgb, var(--card-border) 50%, transparent)",

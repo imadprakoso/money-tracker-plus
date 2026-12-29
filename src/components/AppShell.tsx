@@ -65,7 +65,7 @@ export function AuthenticatedShell({ children }: { children: ReactNode }) {
         <Navigation />
       </Suspense>
       <header
-        className="sticky top-0 z-20 border-b backdrop-blur-xl lg:ml-60"
+        className="sticky top-0 z-20 border-b pt-[env(safe-area-inset-top)] backdrop-blur-xl lg:ml-60"
         style={{
           backgroundColor: "color-mix(in srgb, var(--background) 88%, transparent)",
           borderColor: "color-mix(in srgb, var(--card-border) 42%, transparent)",
