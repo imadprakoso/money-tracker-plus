@@ -16,7 +16,11 @@ import {
   WalletCards,
 } from "lucide-react";
 import { useApp } from "@/components/Providers";
-import { pickLang } from "@/lib/landing/demo-data";
+import {
+  INSIGHTS_CATEGORIES,
+  formatDemoIdr,
+  pickLang,
+} from "@/lib/landing/demo-data";
 import { SectionContainer } from "@/components/landing/shared/SectionContainer";
 import { SectionHeading } from "@/components/landing/shared/SectionHeading";
 import { MotionReveal } from "@/components/landing/shared/MotionReveal";
@@ -193,79 +197,97 @@ export function FeatureBentoGrid() {
           </article>
         </MotionReveal>
 
-        {/* 4. Financial Insights (8 cols — wide chart tile) */}
+        {/* 4. Financial Insights (8 cols — compact category-spending overview, no duplicate 6-month chart) */}
         <MotionReveal delay={0.1} className="md:col-span-2 lg:col-span-8">
-          <article className="landing-card landing-card-interactive flex h-full flex-col justify-between gap-6 p-6 sm:p-7">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="max-w-lg space-y-1.5">
-                <h3 className="text-[20px] font-semibold tracking-[-0.02em] text-foreground sm:text-[22px]">
-                  {pickLang(language, {
-                    id: "Pahami ke mana uangmu pergi.",
-                    en: "Understand where your money goes.",
-                  })}
-                </h3>
-                <p className="text-sm leading-relaxed text-secondary sm:text-[15px]">
-                  {pickLang(language, {
-                    id: "Ringkasan arus kas bulanan lengkap dengan komposisi pengeluaran per kategori.",
-                    en: "Monthly cash flow summary paired with clear category spending breakdown.",
-                  })}
-                </p>
-              </div>
-              <span className="rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium tabular-nums text-income">
-                +Rp4.350.000
-              </span>
+          <article className="landing-card landing-card-interactive flex h-full flex-col justify-between gap-5 p-6 sm:p-7">
+            <div className="max-w-xl space-y-1.5">
+              <h3 className="text-[20px] font-semibold tracking-[-0.02em] text-foreground sm:text-[22px]">
+                {pickLang(language, {
+                  id: "Pahami ke mana uangmu pergi.",
+                  en: "Understand where your money goes.",
+                })}
+              </h3>
+              <p className="text-sm leading-relaxed text-secondary sm:text-[15px]">
+                {pickLang(language, {
+                  id: "Kenali kategori pengeluaran terbesar dalam satu pandangan.",
+                  en: "Spot your top spending categories at a glance.",
+                })}
+              </p>
             </div>
 
-            <div className="grid gap-5 rounded-[20px] landing-surface-soft p-4 sm:grid-cols-[1.15fr_0.85fr] sm:items-end">
+            <div className="w-full rounded-[20px] landing-surface-soft p-4 sm:p-5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-medium text-secondary">
+                    {pickLang(language, {
+                      id: "Pengeluaran Bulanan",
+                      en: "Monthly Expense",
+                    })}
+                  </p>
+                  <p className="amount mt-0.5 text-xl font-bold tracking-tight text-foreground sm:text-2xl">
+                    Rp5.150.000
+                  </p>
+                </div>
+                <span className="rounded-full bg-card px-2.5 py-1 text-[11px] font-medium text-secondary">
+                  {pickLang(language, {
+                    id: "Desember 2026",
+                    en: "December 2026",
+                  })}
+                </span>
+              </div>
+
+              {/* Compact proportional category composition bar */}
               <div
-                className="flex h-28 items-end gap-2.5 border-b landing-border-hairline pb-2"
                 aria-hidden="true"
+                className="mt-3.5 flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-card"
               >
-                {[
-                  { inc: 81, exp: 50 },
-                  { inc: 81, exp: 58 },
-                  { inc: 88, exp: 52 },
-                  { inc: 81, exp: 47 },
-                  { inc: 93, exp: 60 },
-                  { inc: 90, exp: 49 },
-                ].map((bar, i) => (
-                  <div key={i} className="flex h-full flex-1 items-end justify-center gap-1">
-                    <div
-                      className="w-full max-w-3.5 rounded-t bg-foreground"
-                      style={{ height: `${bar.inc}%` }}
-                    />
-                    <div
-                      className="w-full max-w-3.5 rounded-t"
-                      style={{
-                        height: `${bar.exp}%`,
-                        backgroundColor:
-                          "color-mix(in srgb, var(--foreground) 30%, var(--background))",
-                      }}
-                    />
-                  </div>
+                {INSIGHTS_CATEGORIES.map((cat) => (
+                  <div
+                    key={cat.name.en}
+                    className="h-full"
+                    style={{
+                      width: `${cat.share}%`,
+                      backgroundColor: cat.color,
+                    }}
+                  />
                 ))}
               </div>
-              <div className="space-y-2.5">
-                {[
-                  { id: "Makanan & Minuman", en: "Food & Drinks", pct: 38, color: "var(--ochre)" },
-                  { id: "Tagihan & Utilitas", en: "Bills & Utilities", pct: 25, color: "var(--azure)" },
-                  { id: "Transportasi", en: "Transportation", pct: 17, color: "var(--pine)" },
-                ].map((cat) => (
-                  <div key={cat.en} className="space-y-1">
-                    <div className="flex justify-between text-xs">
+
+              {/* Top 4 categories in a compact 2-column grid */}
+              <div className="mt-4 grid grid-cols-1 gap-x-5 gap-y-2.5 sm:grid-cols-2">
+                {INSIGHTS_CATEGORIES.slice(0, 4).map((cat) => (
+                  <div key={cat.name.en} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="truncate font-medium text-foreground">
-                        {pickLang(language, cat)}
+                        {pickLang(language, cat.name)}
                       </span>
-                      <span className="shrink-0 tabular-nums text-secondary">{cat.pct}%</span>
+                      <span className="amount shrink-0 text-secondary">
+                        {formatDemoIdr(cat.amountMinor)} · {cat.share}%
+                      </span>
                     </div>
                     <div className="h-1.5 overflow-hidden rounded-full bg-card">
                       <div
                         className="h-full rounded-full"
-                        style={{ width: `${cat.pct}%`, backgroundColor: cat.color }}
+                        style={{ width: `${cat.share}%`, backgroundColor: cat.color }}
                       />
                     </div>
                   </div>
                 ))}
+              </div>
+
+              {/* Remaining category summary so full Rp5.150.000 / 100% is represented */}
+              <div className="mt-3 flex items-center justify-between border-t landing-border-hairline pt-2.5 text-[11px] text-secondary">
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="size-2 rounded-full"
+                    style={{ backgroundColor: INSIGHTS_CATEGORIES[4].color }}
+                    aria-hidden="true"
+                  />
+                  <span>{pickLang(language, INSIGHTS_CATEGORIES[4].name)}</span>
+                </span>
+                <span className="amount">
+                  {formatDemoIdr(INSIGHTS_CATEGORIES[4].amountMinor)} ({INSIGHTS_CATEGORIES[4].share}%)
+                </span>
               </div>
             </div>
           </article>
