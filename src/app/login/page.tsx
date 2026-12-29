@@ -9,6 +9,7 @@ import { BrandMark, CompactThemeSwitch } from "@/components/Navigation";
 import { InlineFeedback } from "@/components/ui/Feedback";
 import { pickLang } from "@/lib/landing/demo-data";
 import { resolveDocumentTitle } from "@/lib/brand-metadata";
+import { sanitizeAuthNextPath } from "@/lib/auth-redirect";
 
 type AuthView = "login" | "register" | "forgot" | "reset";
 
@@ -23,6 +24,7 @@ function LoginPageContent() {
   const urlMode = searchParams.get("mode");
   const authNotice = searchParams.get("auth_notice");
   const authError = searchParams.get("auth_error");
+  const postAuthRedirect = sanitizeAuthNextPath(searchParams.get("next"), "/");
 
   const [view, setView] = useState<AuthView>(() =>
     urlMode === "reset" ? "reset" : urlMode === "register" ? "register" : "login"
@@ -94,9 +96,9 @@ function LoginPageContent() {
 
   useEffect(() => {
     if (!sessionLoading && session?.authenticated && view !== "reset") {
-      router.replace("/");
+      router.replace(postAuthRedirect);
     }
-  }, [router, session, sessionLoading, view]);
+  }, [postAuthRedirect, router, session, sessionLoading, view]);
 
   const releaseLoading = () => {
     submittingRef.current = false;
@@ -229,7 +231,7 @@ function LoginPageContent() {
         }
         navigating = true;
         await refreshSession();
-        router.replace("/");
+        router.replace(postAuthRedirect);
         router.refresh();
         scheduleNavigationRecovery();
         return;
@@ -263,7 +265,7 @@ function LoginPageContent() {
       }
       navigating = true;
       void refreshSession();
-      router.replace("/");
+      router.replace(postAuthRedirect);
       router.refresh();
       scheduleNavigationRecovery();
     } catch (err) {

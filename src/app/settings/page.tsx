@@ -4,21 +4,13 @@ import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ChevronRight,
-  ClipboardList,
   FileUp,
   Image as ImageIcon,
-  Trash2,
 } from "lucide-react";
-import type {
-  AuditLog,
-  Profile,
-  ReceiptUpload,
-  TransactionStatus,
-} from "@/domain/types";
+import type { Profile } from "@/domain/types";
 import { useApp } from "@/components/Providers";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { InlineFeedback } from "@/components/ui/Feedback";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { VisibilityButton } from "@/components/ui/VisibilityButton";
 import { ThemeSwitch } from "@/components/Navigation";
 import { RegionalPreferences } from "@/components/settings/RegionalPreferences";
@@ -28,11 +20,11 @@ import {
   type ShortcutTokenItem,
 } from "@/components/settings/AppleShortcutsPanel";
 import { PwaInstallPanel } from "@/components/settings/PwaInstallPanel";
-
-interface ReceiptListItem extends ReceiptUpload {
-  linked_transaction_id: string | null;
-  linked_transaction_status: TransactionStatus | null;
-}
+import {
+  ManageReceiptsModal,
+  type ReceiptListItem,
+} from "@/components/settings/ManageReceiptsModal";
+import { AuditLogAccordion } from "@/components/settings/AuditLogAccordion";
 
 export default function SettingsPage() {
   const { currency, hidden, refreshSession, t } = useApp();
@@ -42,44 +34,50 @@ export default function SettingsPage() {
   const [cycleType, setCycleType] = useState<"calendar" | "payday">("calendar");
   const [paydayDay, setPaydayDay] = useState(25);
   const [receipts, setReceipts] = useState<ReceiptListItem[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [receiptsLoading, setReceiptsLoading] = useState(true);
+  const [receiptsModalOpen, setReceiptsModalOpen] = useState(false);
   const [hasActiveBookData, setHasActiveBookData] = useState(true);
-  const [confirmDeleteReceiptId, setConfirmDeleteReceiptId] = useState<
-    string | null
-  >(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const loadSettings = useCallback(async () => {
-    const [sessRes, tokRes, recRes, auditRes, accRes, txRes] = await Promise.all([
-      fetch("/api/auth/session", { cache: "no-store" }).then((r) => r.json()),
-      fetch("/api/tokens", { cache: "no-store" }).then((r) => r.json()),
-      fetch("/api/receipts", { cache: "no-store" }).then((r) => r.json()),
-      fetch("/api/audit-logs?limit=20", { cache: "no-store" }).then((r) =>
-        r.json()
-      ),
-      fetch("/api/accounts?includeArchived=true", { cache: "no-store" }).then((r) =>
-        r.json()
-      ),
-      fetch("/api/transactions", { cache: "no-store" }).then((r) => r.json()),
-    ]);
-    if (sessRes.profile) {
-      setProfile(sessRes.profile);
-      setDisplayName(sessRes.profile.display_name);
-      setCycleType(sessRes.profile.monthly_cycle_type);
-      setPaydayDay(sessRes.profile.payday_day);
-    }
-    setTokens(tokRes.tokens ?? []);
-    setReceipts(recRes.receipts ?? []);
-    setAuditLogs(auditRes.audit_logs ?? []);
+    setReceiptsLoading(true);
+    try {
+      const [sessRes, tokRes, recRes, accRes, txRes] = await Promise.all([
+        fetch("/api/auth/session", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/tokens", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/receipts", { cache: "no-store" }).then((r) => r.json()),
+        fetch("/api/accounts?includeArchived=true", { cache: "no-store" }).then((r) =>
+          r.json()
+        ),
+        fetch("/api/transactions", { cache: "no-store" }).then((r) => r.json()),
+      ]);
+      if (sessRes.profile) {
+        setProfile(sessRes.profile);
+        setDisplayName(sessRes.profile.display_name);
+        setCycleType(sessRes.profile.monthly_cycle_type);
+        setPaydayDay(sessRes.profile.payday_day);
+      }
+      setTokens(tokRes.tokens ?? []);
+      setReceipts(recRes.receipts ?? []);
 
-    const accs = (accRes.accounts ?? []) as Array<{ currency: string }>;
-    const txs = (txRes.transactions ?? []) as Array<{ currency: string }>;
-    setHasActiveBookData(
-      accs.some((a) => a.currency === currency) ||
-        txs.some((x) => x.currency === currency)
-    );
+      const accs = (accRes.accounts ?? []) as Array<{ currency: string }>;
+      const txs = (txRes.transactions ?? []) as Array<{ currency: string }>;
+      setHasActiveBookData(
+        accs.some((a) => a.currency === currency) ||
+          txs.some((x) => x.currency === currency)
+      );
+    } finally {
+      setReceiptsLoading(false);
+    }
   }, [currency]);
+
+  const reloadReceipts = useCallback(async () => {
+    const recRes = await fetch("/api/receipts", { cache: "no-store" }).then((r) =>
+      r.json()
+    );
+    setReceipts(recRes.receipts ?? []);
+  }, []);
 
   useEffect(() => {
     void loadSettings();
@@ -105,24 +103,6 @@ export default function SettingsPage() {
     } else {
       setErr("Gagal menyimpan profil.");
     }
-  };
-
-  const deleteReceipt = async (id: string) => {
-    setErr(null);
-    setMsg(null);
-    const res = await fetch(`/api/receipts/${id}`, { method: "DELETE" });
-    const json = await res.json().catch(() => ({}));
-    setConfirmDeleteReceiptId(null);
-    if (!res.ok) {
-      setErr(
-        typeof json.error === "string"
-          ? json.error
-          : "Struk tidak dapat dihapus."
-      );
-      return;
-    }
-    setMsg("Struk dihapus dengan aman.");
-    await loadSettings();
   };
 
   return (
@@ -231,106 +211,56 @@ export default function SettingsPage() {
             onError={setErr}
           />
 
-          <div className="space-y-3 py-5">
-            <div className="flex items-start gap-3">
-              <ImageIcon
-                size={20}
-                className="mt-0.5 shrink-0 text-secondary"
+          <div className="py-5">
+            <button
+              type="button"
+              data-testid="manage-receipts-trigger"
+              onClick={() => setReceiptsModalOpen(true)}
+              className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl text-left focus-visible:outline-offset-4"
+            >
+              <div className="flex min-w-0 items-start gap-3">
+                <ImageIcon
+                  size={20}
+                  className="mt-0.5 shrink-0 text-secondary"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-medium text-foreground">
+                      {t("Kelola Struk")}
+                    </h3>
+                    {!receiptsLoading && (
+                      <span
+                        data-testid="manage-receipts-count"
+                        className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium tabular-nums text-secondary"
+                      >
+                        {receipts.length}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-sm text-secondary">
+                    {t("Kelola struk yang tersimpan.")}
+                  </p>
+                </div>
+              </div>
+              <ChevronRight
+                size={18}
+                className="shrink-0 text-secondary"
                 aria-hidden="true"
               />
-              <div>
-                <h3 className="font-medium">{t("Kelola struk")}</h3>
-                <p className="mt-1 text-sm text-secondary">
-                  Struk yang tertaut ke transaksi posted terlindungi; hanya struk tanpa link atau milik draf yang dapat dihapus.
-                </p>
-              </div>
-            </div>
-            <div className="divide-y text-xs">
-              {receipts.length === 0 ? (
-                <p className="py-2 text-secondary">Belum ada struk tersimpan.</p>
-              ) : (
-                receipts.map((r) => (
-                  <div
-                    key={r.id}
-                    className="flex items-center justify-between gap-2 py-2.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-medium">{r.original_filename}</p>
-                      <p className="text-secondary">
-                        {r.status} ·{" "}
-                        {r.linked_transaction_id
-                          ? `Tertaut #${r.linked_transaction_id.slice(0, 8)} (${r.linked_transaction_status})`
-                          : "Belum tertaut"}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteReceiptId(r.id)}
-                      aria-label={`Hapus struk ${r.original_filename}`}
-                      className="round border shrink-0"
-                    >
-                      <Trash2 size={14} aria-hidden="true" />
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
+            </button>
           </div>
 
-          <div className="space-y-3 py-5">
-            <div className="flex items-start gap-3">
-              <ClipboardList
-                size={20}
-                className="mt-0.5 shrink-0 text-secondary"
-                aria-hidden="true"
-              />
-              <div>
-                <h3 className="font-medium">Audit Log (Read-Only)</h3>
-                <p className="mt-1 text-sm text-secondary">
-                  Catatan jejak audit immutable untuk pembuatan, edit, posting, void/reversal, arsip, dan pencabutan token.
-                </p>
-              </div>
-            </div>
-            <div className="divide-y text-xs">
-              {auditLogs.length === 0 ? (
-                <p className="py-2 text-secondary">Belum ada catatan audit.</p>
-              ) : (
-                auditLogs.map((l) => (
-                  <div
-                    key={l.id}
-                    className="flex flex-wrap items-center justify-between gap-2 py-2.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-medium">
-                        <span className="uppercase">{l.action}</span> ·{" "}
-                        {l.entity_type}{" "}
-                        <span className="text-secondary">
-                          #{l.entity_id.slice(0, 8)}
-                        </span>
-                      </p>
-                      {l.reason && (
-                        <p className="text-secondary">Alasan: {l.reason}</p>
-                      )}
-                    </div>
-                    <span className="text-secondary tabular-nums">
-                      {l.created_at.slice(0, 19).replace("T", " ")}
-                    </span>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
+          <AuditLogAccordion />
         </div>
       </section>
 
-      {confirmDeleteReceiptId && (
-        <ConfirmDialog
-          title="Hapus lampiran struk?"
-          message="Struk yang tidak tertaut atau milik draf akan dihapus dari storage privat."
-          confirmLabel="Hapus"
-          destructive
-          onConfirm={() => deleteReceipt(confirmDeleteReceiptId)}
-          onCancel={() => setConfirmDeleteReceiptId(null)}
+      {receiptsModalOpen && (
+        <ManageReceiptsModal
+          receipts={receipts}
+          loading={receiptsLoading}
+          onClose={() => setReceiptsModalOpen(false)}
+          onReceiptsChanged={reloadReceipts}
         />
       )}
     </div>
