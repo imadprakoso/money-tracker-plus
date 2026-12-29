@@ -100,7 +100,7 @@ test.describe("DuitPlus Phase 4 — Global Visual Polish & Brand Consistency", (
 
     // 01: Full landing desktop light
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(250);
     await page.screenshot({
       path: path.join(EVIDENCE_DIR, "01-full-landing-desktop-light.png"),
       fullPage: true,
@@ -131,10 +131,15 @@ test.describe("DuitPlus Phase 4 — Global Visual Polish & Brand Consistency", (
     });
     await demo.getByRole("button", { name: "Reset Demo" }).click();
 
-    // 06: Feature Bento Grid (6 cards visible)
+    // 06: Feature Bento Grid (6 cards visible; compact category overview, zero duplicate 6-month chart)
     const fitur = page.locator("#fitur");
     await scrollSectionClear(page, "#fitur");
     expect(await fitur.locator("article").count()).toBe(6);
+    await expect(fitur).toContainText(/Kenali kategori pengeluaran terbesar dalam satu pandangan\./i);
+    await expect(fitur).toContainText("Rp5.150.000");
+    await expect(fitur).toContainText("Makanan & Minuman");
+    await expect(fitur.locator('[role="img"]')).toHaveCount(0);
+    await expect(fitur).not.toContainText("+Rp4.350.000");
     await fitur.screenshot({
       path: path.join(EVIDENCE_DIR, "06-feature-bento-grid.png"),
     });
