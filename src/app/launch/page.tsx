@@ -38,5 +38,9 @@ export default async function LaunchPage() {
     cookieStore.get(PWA_LAUNCH_PREFERENCE_COOKIE)?.value
   );
 
+  if (cookiePreference === "quick_capture") {
+    redirect("/quick-capture");
+  }
+
   return <LaunchResolver cookiePreference={cookiePreference} />;
 }

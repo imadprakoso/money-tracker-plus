@@ -234,18 +234,19 @@ test.describe("Phase 5.3.1 — Customizable PWA Launch Experience", () => {
     await page.waitForURL("**/quick-capture");
     await expect(page.getByRole("button", { name: /Pengeluaran/i })).toBeVisible();
 
-    // 10. Cookie fallback: removing localStorage while keeping device cookie still opens /quick-capture and repairs localStorage
+    // 10. Cookie fallback: removing localStorage while keeping device cookie still opens /quick-capture via direct server 307 redirect
     await page.evaluate(() =>
       window.localStorage.removeItem("mtp-pwa-launch-screen")
     );
-    await page.goto("/launch", { waitUntil: "networkidle" });
-    await page.waitForURL("**/quick-capture");
+    const cookieFallbackRes = await page.goto("/launch", { waitUntil: "networkidle" });
+    expect(cookieFallbackRes?.request().redirectedFrom()).not.toBeNull();
+    expect(new URL(page.url()).pathname).toBe("/quick-capture");
     await expect(page.getByRole("button", { name: /Pengeluaran/i })).toBeVisible();
-    expect(
-      await page.evaluate(() =>
-        window.localStorage.getItem("mtp-pwa-launch-screen")
-      )
-    ).toBe("quick_capture");
+    await page.goto("/settings", { waitUntil: "networkidle" });
+    await expect(page.getByTestId("launch-option-quick-capture")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
 
     // 10b. Standalone display-mode emulation: explicit /launch also resolves to /quick-capture
     const standaloneCtx = await browser.newContext({
@@ -282,10 +283,11 @@ test.describe("Phase 5.3.1 — Customizable PWA Launch Experience", () => {
     ).toBeVisible();
     await standaloneCtx.close();
 
-    // 10c. Invalid localStorage value falls back safely to Summary ("/") even when cookie previously had quick_capture
-    await page.evaluate(() =>
-      window.localStorage.setItem("mtp-pwa-launch-screen", "bogus_invalid")
-    );
+    // 10c. Invalid localStorage value falls back safely to Summary ("/") when cookie is absent
+    await page.evaluate(() => {
+      document.cookie = "mtp_pwa_launch_screen=; Path=/; Max-Age=0";
+      window.localStorage.setItem("mtp-pwa-launch-screen", "bogus_invalid");
+    });
     await page.goto("/launch", { waitUntil: "networkidle" });
     await page.waitForURL("**/");
     await expect(page.getByTestId("kpi-total-balance")).toBeVisible();
@@ -390,6 +392,157 @@ test.describe("Phase 5.3.1 — Customizable PWA Launch Experience", () => {
       path: path.join(EVIDENCE_DIR, "05-manifest-launch-validation.png"),
     });
     await summaryPage.close();
+
+    expect(consoleErrors).toEqual([]);
+    await context.close();
+  });
+
+  test("authenticated Settings -> Save Preference -> Reload -> Direct /launch sequence without mocked localStorage", async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+    });
+    const page = await context.newPage();
+    const consoleErrors: string[] = [];
+    const failedRequests: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("requestfailed", (req) => {
+      failedRequests.push(`${req.method()} ${req.url()} -> ${req.failure()?.errorText ?? "failed"}`);
+    });
+
+    const email = `p532-seq-${Date.now()}@example.com`;
+    const pw = `SeqPass!${Date.now()}`;
+    expect(
+      (
+        await page.request.post("/api/auth/register", {
+          data: { email, password: pw, display_name: "P532 Sequence" },
+        })
+      ).status()
+    ).toBe(201);
+
+    // 1. Settings default state (no mocked localStorage or cookie)
+    await page.goto("/settings", { waitUntil: "networkidle" });
+    await expect(page.getByTestId("launch-option-summary")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    expect(
+      await page.evaluate(() => window.localStorage.getItem("mtp-pwa-launch-screen"))
+    ).toBeNull();
+
+    // 2. Select Quick Capture in Settings & confirm real persistence
+    await page.getByTestId("launch-option-quick-capture").click();
+    await expect(page.getByTestId("launch-option-quick-capture")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    await expect(page.getByTestId("launch-preference-saved")).toBeVisible();
+    expect(
+      await page.evaluate(() => window.localStorage.getItem("mtp-pwa-launch-screen"))
+    ).toBe("quick_capture");
+    expect(await page.evaluate(() => document.cookie)).toContain(
+      "mtp_pwa_launch_screen=quick_capture"
+    );
+
+    // 3. Reload Settings and confirm selection persists
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(page.getByTestId("launch-option-quick-capture")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    expect(
+      await page.evaluate(() => window.localStorage.getItem("mtp-pwa-launch-screen"))
+    ).toBe("quick_capture");
+
+    // 4. Direct navigation to /launch (twice) -> must land on /quick-capture with zero dashboard fetches and zero aborted RSC requests
+    const dashboardCalls: string[] = [];
+    const onReq = (req: { url: () => string }) => {
+      if (req.url().includes("/api/dashboard")) dashboardCalls.push(req.url());
+    };
+    page.on("request", onReq);
+    failedRequests.length = 0;
+
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const launchRes = await page.goto("/launch", { waitUntil: "networkidle" });
+      expect(
+        launchRes?.request().redirectedFrom(),
+        `attempt ${attempt} must redirect server-side from /launch`
+      ).not.toBeNull();
+      expect(new URL(page.url()).pathname, `attempt ${attempt} pathname`).toBe(
+        "/quick-capture"
+      );
+      await expect(page.getByRole("button", { name: /Pengeluaran/i })).toBeVisible();
+      await expect(page.getByRole("button", { name: /Pemasukan/i })).toBeVisible();
+      await expect(page.getByRole("button", { name: /Transfer/i })).toBeVisible();
+      await expect(page.getByTestId("kpi-total-balance")).toHaveCount(0);
+    }
+
+    page.off("request", onReq);
+    expect(dashboardCalls).toEqual([]);
+    // Ignore unrelated background <Link href="/"> prefetch aborts triggered by attempt 2 page navigation;
+    // zero /launch or /quick-capture requests may fail or abort.
+    expect(
+      failedRequests.filter((r) => r.includes("/launch") || r.includes("/quick-capture"))
+    ).toEqual([]);
+
+    // 5. Switch back to Summary -> reload -> /launch -> "/"
+    await page.goto("/settings", { waitUntil: "networkidle" });
+    await page.getByTestId("launch-option-summary").click();
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(page.getByTestId("launch-option-summary")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    expect(
+      await page.evaluate(() => window.localStorage.getItem("mtp-pwa-launch-screen"))
+    ).toBe("summary");
+    await page.goto("/launch", { waitUntil: "networkidle" });
+    await page.waitForURL("**/");
+    expect(new URL(page.url()).pathname).toBe("/");
+    await expect(page.getByTestId("kpi-total-balance")).toBeVisible();
+
+    // 6. Repeat unmocked sequence inside standalone display-mode emulation
+    const sCtx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+    });
+    await sCtx.addInitScript(() => {
+      const origMatchMedia = window.matchMedia.bind(window);
+      window.matchMedia = (query: string) => {
+        if (query === "(display-mode: standalone)") {
+          return {
+            matches: true,
+            media: query,
+            onchange: null,
+            addListener: () => {},
+            removeListener: () => {},
+            addEventListener: () => {},
+            removeEventListener: () => {},
+            dispatchEvent: () => false,
+          } as MediaQueryList;
+        }
+        return origMatchMedia(query);
+      };
+    });
+    const sPage = await sCtx.newPage();
+    await sPage.request.post("/api/auth/login", {
+      data: { email, password: pw },
+    });
+    await sPage.goto("/settings", { waitUntil: "networkidle" });
+    await sPage.getByTestId("launch-option-quick-capture").click();
+    await sPage.reload({ waitUntil: "networkidle" });
+    await expect(sPage.getByTestId("launch-option-quick-capture")).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    await sPage.goto("/launch", { waitUntil: "networkidle" });
+    expect(new URL(sPage.url()).pathname).toBe("/quick-capture");
+    await expect(sPage.getByRole("button", { name: /Pengeluaran/i })).toBeVisible();
+    await sCtx.close();
 
     expect(consoleErrors).toEqual([]);
     await context.close();
