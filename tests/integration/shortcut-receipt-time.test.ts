@@ -8,6 +8,7 @@ import { getAiConfigStore } from "@/lib/ai/config-store";
 import { encryptAiSecret, formatKeyHint } from "@/lib/ai/crypto";
 import { LocalLedgerRepository } from "@/lib/data/local-repository";
 import { generatePersonalToken } from "@/lib/security";
+import { FEATURE_AI_RECEIPT_SCAN, setFeatureEntitlementForLocalTest } from "@/lib/entitlements";
 import { toLocalDate } from "@/domain/dates";
 
 const hoisted = vi.hoisted(() => ({
@@ -55,6 +56,7 @@ describe("Shortcut & Receipt ingest real Jakarta timestamp preservation", () => 
     const user = (await repo.registerUser("time-ingest@example.com", "StrongPass123!", "Time QA"))!;
     userId = user.id;
     hoisted.userId = userId;
+    await setFeatureEntitlementForLocalTest(userId, FEATURE_AI_RECEIPT_SCAN, true);
     await repo.createAccount(userId, {
       name: "BCA Mobile",
       type: "bank",

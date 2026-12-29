@@ -18,6 +18,11 @@ import {
   isAllowedModel,
   isAllowedProvider,
 } from "@/lib/ai/registry";
+import {
+  FEATURE_AI_RECEIPT_SCAN,
+  hasFeatureEntitlement,
+  requireFeatureEntitlement,
+} from "@/lib/entitlements";
 import { applyNoStoreHeaders, noStoreJson, verifySameOrigin } from "@/lib/http";
 
 const MAX_CONFIG_BODY_BYTES = 8 * 1024;
@@ -57,10 +62,23 @@ export async function GET() {
   if ("response" in auth) return applyNoStoreHeaders(auth.response);
 
   try {
+    const entitled = await hasFeatureEntitlement(
+      auth.user.id,
+      FEATURE_AI_RECEIPT_SCAN
+    );
+    if (!entitled) {
+      const redacted = await getAiConfigStatusForUser(null);
+      return noStoreJson({
+        entitled: false,
+        config: redacted,
+        providers: getPublicProviderRegistry(),
+      });
+    }
     const config = await getAiConfigStatusForUser(auth.user.id, {
       failClosedOnStorageUnavailable: true,
     });
     return noStoreJson({
+      entitled: true,
       config,
       providers: getPublicProviderRegistry(),
     });
@@ -88,6 +106,12 @@ export async function PUT(req: NextRequest) {
       { status: 403 }
     );
   }
+
+  const denied = await requireFeatureEntitlement(
+    auth.user.id,
+    FEATURE_AI_RECEIPT_SCAN
+  );
+  if (denied) return denied;
 
   const bodyRes = await readBoundedJson(req);
   if (!bodyRes.ok) {

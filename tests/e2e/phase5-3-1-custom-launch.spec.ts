@@ -214,7 +214,8 @@ test.describe("Phase 5.3.1 — Customizable PWA Launch Experience", () => {
     await expect(page.getByRole("button", { name: /Pengeluaran/i })).toBeVisible();
     await expect(page.getByRole("button", { name: /Pemasukan/i })).toBeVisible();
     await expect(page.getByRole("button", { name: /Transfer/i })).toBeVisible();
-    await expect(page.getByText(/Scan Struk|Pindai Struk/i)).toHaveCount(0);
+    await expect(page.getByTestId("quick-capture-option-receipt")).toBeVisible();
+    await expect(page.getByTestId("quick-capture-receipt-lock")).toBeVisible();
     await page.screenshot({
       path: path.join(EVIDENCE_DIR, "04-quick-capture-launch.png"),
     });

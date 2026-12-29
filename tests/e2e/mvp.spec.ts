@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { setLocalE2eEntitlement } from "./helpers/entitlements";
 
 test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
   test("full end-to-end flow: login, account/category, manual draft->post, transfer, NLP, receipt, Shortcut idempotency, CSV import/export, and zero overflow/console errors", async ({
@@ -17,6 +18,7 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
     await page.getByRole("button", { name: /Isi Akun Demo Lokal/i }).click();
     await page.getByRole("button", { name: "Masuk ke DuitPlus" }).click();
     await page.waitForURL("**/");
+    setLocalE2eEntitlement("demo@moneytracker.local", "ai_receipt_scan", true);
     await page.request.delete("/api/ai/config");
     await expect(page.getByTestId("kpi-total-balance")).toBeVisible();
 
@@ -375,6 +377,7 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
       },
     });
     expect(accRes.status()).toBe(201);
+    setLocalE2eEntitlement(email, "ai_receipt_scan", true);
 
     // B1: confirmReceiptDraft() fallback POST when draftTxId === null (blur filename -> total_minor null)
     await page.goto("/add?tab=receipt");

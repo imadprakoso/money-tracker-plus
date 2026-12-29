@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { setLocalE2eEntitlement } from "./helpers/entitlements";
 
 async function loginDemo(page: Page) {
   await page.goto("/login");
@@ -25,6 +26,7 @@ test.describe("Canonical UI Integration & KPI Geometry Gate", () => {
     });
 
     await loginDemo(page);
+    setLocalE2eEntitlement("demo@moneytracker.local", "ai_receipt_scan", true);
 
     // 1. Verify normal posted transactions have NO "Tercatat" badge & posted transaction cannot be edited/deleted
     await page.goto("/transactions");
@@ -405,6 +407,7 @@ test.describe("Canonical UI Integration & KPI Geometry Gate", () => {
         opening_balance_minor: 100_000,
       },
     });
+    setLocalE2eEntitlement(email, "ai_receipt_scan", true);
 
     await page.route("**/api/ai/config", async (route) => {
       const real = await route.fetch();

@@ -47,6 +47,10 @@ vi.mock("@/lib/supabase/server", () => ({
 
 import { getRepository, resetLocalRepositoryCacheForTest } from "@/lib/data";
 import { LOCAL_SESSION_COOKIE } from "@/lib/auth";
+import {
+  FEATURE_AI_RECEIPT_SCAN,
+  setFeatureEntitlementForLocalTest,
+} from "@/lib/entitlements";
 import { signSessionToken } from "@/lib/security";
 import { LocalLedgerRepository } from "@/lib/data/local-repository";
 import {
@@ -193,10 +197,16 @@ describe("Blocker 1: User-Scoped Repository Boundary & Dedicated AI Config Store
       statusCode: 503,
     });
 
-    // API endpoints must fail closed (503) without leaking secret material
+    // API endpoints fail closed without leaking secret material:
+    // GET redacts config when entitlement storage is unavailable; PUT/test reject 403 feature_not_enabled; DELETE still returns 503 from AI config store
     const getRes = await getAiConfigRoute();
-    expect(getRes.status).toBe(503);
-    expect(await getRes.text()).not.toMatch(/sb_secret_|AIza|service_role/i);
+    expect(getRes.status).toBe(200);
+    const getText = await getRes.text();
+    expect(getText).not.toMatch(/sb_secret_|AIza|service_role/i);
+    const getJson = JSON.parse(getText);
+    expect(getJson.entitled).toBe(false);
+    expect(getJson.config.configured).toBe(false);
+    expect(getJson.config.key_hint).toBeNull();
 
     const putRes = await putAiConfigRoute(
       jsonReq("https://example.com/api/ai/config", "PUT", {
@@ -205,8 +215,10 @@ describe("Blocker 1: User-Scoped Repository Boundary & Dedicated AI Config Store
         api_key: "AIzaValidKey12345678",
       })
     );
-    expect(putRes.status).toBe(503);
-    expect(await putRes.text()).not.toMatch(/sb_secret_|AIza|service_role/i);
+    expect(putRes.status).toBe(403);
+    const putText = await putRes.text();
+    expect(putText).toContain("feature_not_enabled");
+    expect(putText).not.toMatch(/sb_secret_|AIza|service_role/i);
 
     const testRes = await testAiConfigRoute(
       jsonReq("https://example.com/api/ai/config/test", "POST", {
@@ -215,8 +227,10 @@ describe("Blocker 1: User-Scoped Repository Boundary & Dedicated AI Config Store
         api_key: "AIzaValidKey12345678",
       })
     );
-    expect(testRes.status).toBe(503);
-    expect(await testRes.text()).not.toMatch(/sb_secret_|AIza|service_role/i);
+    expect(testRes.status).toBe(403);
+    const testText = await testRes.text();
+    expect(testText).toContain("feature_not_enabled");
+    expect(testText).not.toMatch(/sb_secret_|AIza|service_role/i);
 
     const delRes = await deleteAiConfigRoute(
       jsonReq("https://example.com/api/ai/config", "DELETE")
@@ -238,6 +252,8 @@ describe("Blocker 1: User-Scoped Repository Boundary & Dedicated AI Config Store
     const repo = new LocalLedgerRepository(dir);
     const userA = await repo.registerUser("alice-priv@example.com", "PassStrong123!", "Alice");
     const userB = await repo.registerUser("bob-priv@example.com", "PassStrong123!", "Bob");
+    await setFeatureEntitlementForLocalTest(userA.id, FEATURE_AI_RECEIPT_SCAN, true);
+    await setFeatureEntitlementForLocalTest(userB.id, FEATURE_AI_RECEIPT_SCAN, true);
 
     loginAs(userA);
     const secretA = "AIzaAliceSecretPrivilege9988";
@@ -340,6 +356,16 @@ describe("Blocker 1: User-Scoped Repository Boundary & Dedicated AI Config Store
     };
 
     adminClientFromMock.mockImplementation((table: string) => {
+      if (table === "user_feature_entitlements") {
+        return {
+          select: vi.fn().mockReturnThis(),
+          eq: vi.fn().mockReturnThis(),
+          maybeSingle: vi.fn().mockResolvedValue({
+            data: { enabled: true },
+            error: null,
+          }),
+        };
+      }
       if (table === "ai_provider_configs") {
         return {
           select: vi.fn().mockReturnThis(),

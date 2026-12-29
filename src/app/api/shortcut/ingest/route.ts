@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServiceRepository } from "@/lib/data";
 import { getAiProviderForUser } from "@/lib/ai";
+import {
+  FEATURE_AI_RECEIPT_SCAN,
+  requireFeatureEntitlement,
+} from "@/lib/entitlements";
 import { isAllowedProvider, isReceiptMimeSupported } from "@/lib/ai/registry";
 import { AiCapabilityUnsupportedError } from "@/lib/ai/types";
 import { AiUnavailableError, ConfigurationError } from "@/lib/config";
@@ -383,6 +387,17 @@ export async function POST(req: NextRequest) {
       { code: "missing_information", message: "Idempotency-Key header or field is required." },
       { status: 400 }
     );
+  }
+
+  // Enforce ai_receipt_scan entitlement BEFORE idempotency, image processing, Gemini call, receipt persistence, or draft creation.
+  // Manual Apple Shortcut modes (expense/income/transfer without receipt images) remain completely unaffected.
+  if (mode === "shortcut_image" || fileObj !== null) {
+    const denied = await requireFeatureEntitlement(
+      ownerId,
+      FEATURE_AI_RECEIPT_SCAN,
+      { shortcutFormat: true }
+    );
+    if (denied) return denied;
   }
 
   if (mode === "shortcut_image" && !fileObj) {

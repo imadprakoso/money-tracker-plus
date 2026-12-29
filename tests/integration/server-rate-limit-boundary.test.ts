@@ -138,7 +138,11 @@ describe("Server-Only Rate-Limit Boundary (Cycle 1)", () => {
       },
     });
 
-    adminClientFromMock.mockImplementation(() => createChainableQuery(null));
+    adminClientFromMock.mockImplementation((table: string) =>
+      table === "user_feature_entitlements"
+        ? createChainableQuery({ enabled: true })
+        : createChainableQuery(null)
+    );
     adminClientRpcMock.mockResolvedValue({ data: true, error: null });
     createSupabaseServiceClientMock.mockReturnValue({
       from: adminClientFromMock,
@@ -308,7 +312,11 @@ describe("Cycle 2: /api/ai/parse-text Rate-Limit & User-Scoped Ledger Boundary",
       rpc: userClientRpcMock,
     });
 
-    adminClientFromMock.mockImplementation(() => createChainableQuery(null));
+    adminClientFromMock.mockImplementation((table: string) =>
+      table === "user_feature_entitlements"
+        ? createChainableQuery({ enabled: true })
+        : createChainableQuery(null)
+    );
     adminClientRpcMock.mockResolvedValue({ data: true, error: null });
     createSupabaseServiceClientMock.mockReturnValue({
       from: adminClientFromMock,
@@ -503,7 +511,11 @@ describe("Cycle 3: /api/receipts/upload Rate-Limit & User-Scoped Ledger/Storage 
       },
     });
 
-    adminClientFromMock.mockImplementation(() => createChainableQuery(null));
+    adminClientFromMock.mockImplementation((table: string) =>
+      table === "user_feature_entitlements"
+        ? createChainableQuery({ enabled: true })
+        : createChainableQuery(null)
+    );
     adminClientRpcMock.mockResolvedValue({ data: true, error: null });
     createSupabaseServiceClientMock.mockReturnValue({
       from: adminClientFromMock,
@@ -551,8 +563,10 @@ describe("Cycle 3: /api/receipts/upload Rate-Limit & User-Scoped Ledger/Storage 
       p_window_seconds: 60,
     });
 
-    // Receipt storage & ledger ops stay strictly on userClient, never adminClient
-    expect(adminClientFromMock).not.toHaveBeenCalled();
+    // Receipt storage & ledger ops stay strictly on userClient; adminClient only reads user_feature_entitlements
+    expect(adminClientFromMock.mock.calls.map((c) => c[0])).toEqual([
+      "user_feature_entitlements",
+    ]);
     expect(storageUploadMock).toHaveBeenCalledTimes(1);
     expect(userClientFromMock).toHaveBeenCalledWith("receipt_uploads");
   });
@@ -575,8 +589,10 @@ describe("Cycle 3: /api/receipts/upload Rate-Limit & User-Scoped Ledger/Storage 
         body: new FormData(),
       })
     );
-    expect(missingKeyRes.status).toBe(503);
+    // Entitlement check runs before rate limiting and fails closed to 403 when service key is missing
+    expect(missingKeyRes.status).toBe(403);
     const missingText = await missingKeyRes.text();
+    expect(missingText).toContain("feature_not_enabled");
     expect(missingText).not.toMatch(/sb_secret_|service_role|stack|at\s+\w+\s+\(/i);
 
     process.env.SUPABASE_SECRET_KEY = "sb_secret_dummy_rate_limit_only";

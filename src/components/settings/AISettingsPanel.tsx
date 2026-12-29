@@ -51,9 +51,11 @@ const DEFAULT_PROVIDERS: ProviderOption[] = PUBLIC_AI_PROVIDERS.map(
 );
 
 export function AISettingsPanel() {
-  const { refreshSession, t } = useApp();
+  const { session, sessionLoading, refreshSession, t } = useApp();
   const [open, setOpen] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [entitled, setEntitled] = useState(false);
+  const [lockedNotice, setLockedNotice] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [config, setConfig] = useState<AiConfigView | null>(null);
@@ -79,9 +81,16 @@ export function AISettingsPanel() {
       const res = await fetch("/api/ai/config", { cache: "no-store" });
       if (!res.ok) return;
       const json = (await res.json()) as {
+        entitled?: boolean;
         config: AiConfigView;
         providers: ProviderOption[];
       };
+      const isEntitled = json.entitled === true;
+      setEntitled(isEntitled);
+      if (!isEntitled) {
+        setConfig(null);
+        return;
+      }
       setConfig(json.config);
       if (Array.isArray(json.providers) && json.providers.length > 0) {
         setProviders(json.providers);
@@ -105,6 +114,13 @@ export function AISettingsPanel() {
   useEffect(() => {
     void loadConfig();
   }, [loadConfig]);
+
+  useEffect(() => {
+    if (!sessionLoading && session?.entitlements?.ai_receipt_scan === false) {
+      setEntitled(false);
+      setOpen(false);
+    }
+  }, [session?.entitlements?.ai_receipt_scan, sessionLoading]);
 
   const activeProviderDef = useMemo(
     () => providers.find((p) => p.id === selectedProvider) ?? providers[0],
@@ -325,6 +341,33 @@ export function AISettingsPanel() {
       setDeleting(false);
     }
   };
+
+  if (!entitled) {
+    return (
+      <div data-testid="ai-settings-locked" className="space-y-2 py-5">
+        <button
+          type="button"
+          aria-disabled="true"
+          onClick={() => setLockedNotice((prev) => !prev)}
+          className="flex min-h-12 w-full cursor-not-allowed items-center gap-3 text-left opacity-75"
+        >
+          <Blocks size={20} className="shrink-0 text-secondary" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            <span className="block font-medium">{t("AI Assist")}</span>
+            <span className="block text-sm text-secondary">
+              {loading ? t("Memuat…") : t("Belum tersedia untuk akun Anda")}
+            </span>
+          </span>
+          <Lock size={17} className="shrink-0 text-secondary" aria-hidden="true" />
+        </button>
+        {lockedNotice && (
+          <p role="status" className="text-xs text-secondary">
+            {t("Fitur ini belum tersedia untuk akun Anda.")}
+          </p>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3 py-5">
