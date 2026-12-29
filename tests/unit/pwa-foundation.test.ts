@@ -65,9 +65,34 @@ describe("Phase 5.1 — Web App Manifest & PNG app icons", () => {
     expect(manifest.background_color).toBe("#ffffff");
     expect(manifest.theme_color).toBe("#525252");
     expect(manifest.prefer_related_applications).toBe(false);
-    expect(manifest.shortcuts).toBeUndefined();
     expect(manifest.share_target).toBeUndefined();
     expect(raw).not.toMatch(/Money Tracker\+|Money\+/i);
+
+    // Phase 5.3: exactly three Android home screen shortcuts in priority order
+    expect(Array.isArray(manifest.shortcuts)).toBe(true);
+    expect(manifest.shortcuts).toHaveLength(3);
+    const shortcuts = manifest.shortcuts as Array<{
+      name: string;
+      short_name: string;
+      url: string;
+      icons: Array<{ src: string; sizes: string; type: string }>;
+    }>;
+    expect(shortcuts.map((s) => s.url)).toEqual([
+      "/quick-capture?type=expense",
+      "/quick-capture?type=income",
+      "/quick-capture?type=transfer",
+    ]);
+    expect(shortcuts.map((s) => s.short_name)).toEqual([
+      "Pengeluaran",
+      "Pemasukan",
+      "Transfer",
+    ]);
+    for (const s of shortcuts) {
+      expect(s.url.startsWith("/")).toBe(true);
+      expect(s.url).not.toMatch(/token|key|password|account_id|receipt/i);
+      expect(s.icons[0]?.sizes).toBe("192x192");
+      expect(s.icons[0]?.type).toBe("image/png");
+    }
 
     const has192 = manifest.icons.some(
       (i) => i.src === "/icons/icon-192.png" && i.sizes === "192x192" && i.type === "image/png" && i.purpose === "any"
@@ -103,6 +128,18 @@ describe("Phase 5.1 — Web App Manifest & PNG app icons", () => {
     expect(readPngDimensions(path.join(ROOT, "public/icons/apple-touch-icon.png"))).toEqual({
       width: 180,
       height: 180,
+    });
+    expect(readPngDimensions(path.join(ROOT, "public/icons/shortcut-expense-192.png"))).toEqual({
+      width: 192,
+      height: 192,
+    });
+    expect(readPngDimensions(path.join(ROOT, "public/icons/shortcut-income-192.png"))).toEqual({
+      width: 192,
+      height: 192,
+    });
+    expect(readPngDimensions(path.join(ROOT, "public/icons/shortcut-transfer-192.png"))).toEqual({
+      width: 192,
+      height: 192,
     });
   });
 });

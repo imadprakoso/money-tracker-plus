@@ -5,8 +5,10 @@ import { chromium } from "playwright";
 
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, "public/icons");
-const EVIDENCE_DIR =
+const EVIDENCE_DIR_P51 =
   "/Users/imadprakoso/.gemini/antigravity/brain/6904e7aa-c695-4d11-8631-bc9830bfa008/phase5-1-evidence";
+const EVIDENCE_DIR_P53 =
+  "/Users/imadprakoso/.gemini/antigravity/brain/6904e7aa-c695-4d11-8631-bc9830bfa008/phase5-3-evidence";
 
 const WALLET_PATHS = `
   <rect width="18" height="18" x="3" y="3" rx="2" />
@@ -14,12 +16,23 @@ const WALLET_PATHS = `
   <path d="M3 11h3c.8 0 1.6.3 2.1.9l1.1.9c1.6 1.6 4.1 1.6 5.7 0l1.1-.9c.5-.5 1.3-.9 2.1-.9H21" />
 `;
 
-function buildSvg({ size, rx, glyphScale, strokeWidth = 1.75 }) {
-  // WalletCards viewBox is 24x24 (inner content spans ~3..21 => 18/24 = 75%).
-  // At base viewBox 128x128:
-  //   - rx=44 (any icon): glyphScale 2.8 => 18*2.8 = 50.4 / 128 = 39.4%? Wait: 24*2.8 = 67.2, offset = (128-67.2)/2 = 30.4
-  //   - maskable (full-bleed rx=0): keep all strokes well inside 80% safe-zone circle (diameter 102.4px).
-  //     At glyphScale 2.9: 18*2.9 = 52.2px diagonal ~= 73.8px (< 102.4px safe zone!).
+// Lucide ArrowUpRight, ArrowDownLeft, ArrowLeftRight
+const ARROW_UP_RIGHT_PATHS = `
+  <path d="M7 7h10v10" />
+  <path d="M7 17 17 7" />
+`;
+const ARROW_DOWN_LEFT_PATHS = `
+  <path d="M17 7 7 17" />
+  <path d="M17 17H7V7" />
+`;
+const ARROW_LEFT_RIGHT_PATHS = `
+  <path d="M8 3 4 7l4 4" />
+  <path d="M4 7h16" />
+  <path d="m16 21 4-4-4-4" />
+  <path d="M20 17H4" />
+`;
+
+function buildSvg({ size, rx, glyphScale, strokeWidth = 1.75, paths = WALLET_PATHS }) {
   const box = 24 * glyphScale;
   const offset = (128 - box) / 2;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 128 128" fill="none">
@@ -32,18 +45,22 @@ function buildSvg({ size, rx, glyphScale, strokeWidth = 1.75 }) {
   </defs>
   <rect width="128" height="128" rx="${rx}" fill="url(#dp-metal-gradient)" />
   <g transform="translate(${offset.toFixed(2)} ${offset.toFixed(2)}) scale(${glyphScale})" stroke="#ffffff" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" fill="none">
-    ${WALLET_PATHS}
+    ${paths}
   </g>
 </svg>`;
 }
 
-const ICONS = [
-  { file: "icon-192.png", size: 192, rx: 44, glyphScale: 2.8 },
-  { file: "icon-512.png", size: 512, rx: 44, glyphScale: 2.8 },
-  // Full-bleed maskable icon: zero rounded corners, artwork centered inside 80% adaptive safe zone
-  { file: "icon-maskable-512.png", size: 512, rx: 0, glyphScale: 2.85, strokeWidth: 1.8 },
-  // Full-bleed Apple touch icon: iOS applies its own squircle mask
-  { file: "apple-touch-icon.png", size: 180, rx: 0, glyphScale: 2.95, strokeWidth: 1.8 },
+const MAIN_ICONS = [
+  { file: "icon-192.png", size: 192, rx: 44, glyphScale: 2.8, paths: WALLET_PATHS },
+  { file: "icon-512.png", size: 512, rx: 44, glyphScale: 2.8, paths: WALLET_PATHS },
+  { file: "icon-maskable-512.png", size: 512, rx: 0, glyphScale: 2.85, strokeWidth: 1.8, paths: WALLET_PATHS },
+  { file: "apple-touch-icon.png", size: 180, rx: 0, glyphScale: 2.95, strokeWidth: 1.8, paths: WALLET_PATHS },
+];
+
+const SHORTCUT_ICONS = [
+  { file: "shortcut-expense-192.png", size: 192, rx: 44, glyphScale: 2.9, strokeWidth: 2.2, paths: ARROW_UP_RIGHT_PATHS, label: "Catat Pengeluaran", sub: "Expense · up-right arrow" },
+  { file: "shortcut-income-192.png", size: 192, rx: 44, glyphScale: 2.9, strokeWidth: 2.2, paths: ARROW_DOWN_LEFT_PATHS, label: "Catat Pemasukan", sub: "Income · down-left arrow" },
+  { file: "shortcut-transfer-192.png", size: 192, rx: 44, glyphScale: 2.75, strokeWidth: 2.1, paths: ARROW_LEFT_RIGHT_PATHS, label: "Transfer", sub: "Transfer · bidirectional" },
 ];
 
 function resolveChromium() {
@@ -56,13 +73,14 @@ function resolveChromium() {
 
 async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
-  fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+  fs.mkdirSync(EVIDENCE_DIR_P51, { recursive: true });
+  fs.mkdirSync(EVIDENCE_DIR_P53, { recursive: true });
 
   const browser = await chromium.launch({ executablePath: resolveChromium() });
   const dataUrls = {};
 
   try {
-    for (const icon of ICONS) {
+    for (const icon of [...MAIN_ICONS, ...SHORTCUT_ICONS]) {
       const page = await browser.newPage({
         viewport: { width: icon.size, height: icon.size },
         deviceScaleFactor: 1,
@@ -78,76 +96,49 @@ async function main() {
       console.log(`generated ${outPath} (${icon.size}x${icon.size}, ${buf.length} bytes)`);
     }
 
-    // Generate visual verification preview sheet (all 4 assets + adaptive mask previews)
-    const previewPage = await browser.newPage({ viewport: { width: 1080, height: 680 } });
-    await previewPage.setContent(`<!doctype html>
+    // Generate Phase 5.3 shortcut icon verification sheet
+    const scPage = await browser.newPage({ viewport: { width: 1080, height: 560 } });
+    await scPage.setContent(`<!doctype html>
 <html>
 <head>
 <style>
   body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, Inter, sans-serif; background: #f6f6f7; color: #212121; padding: 28px; }
   h1 { margin: 0 0 6px; font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
   p { margin: 0 0 22px; font-size: 13px; color: #595959; }
-  .row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-bottom: 24px; }
-  .card { background: #fff; border: 1px solid #e2e2e4; border-radius: 18px; padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
-  .checker { background-image: linear-gradient(45deg, #ececef 25%, transparent 25%), linear-gradient(-45deg, #ececef 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #ececef 75%), linear-gradient(-45deg, transparent 75%, #ececef 75%); background-size: 16px 16px; background-position: 0 0, 0 8px, 8px -8px, -8px 0; border-radius: 14px; padding: 12px; display: grid; place-items: center; }
-  .label { font-size: 12px; font-weight: 600; }
-  .sub { font-size: 11px; color: #595959; }
-  .mask-wrap { position: relative; width: 140px; height: 140px; overflow: hidden; display: grid; place-items: center; box-shadow: 0 6px 18px rgba(0,0,0,0.12); }
-  .mask-wrap img { width: 140px; height: 140px; display: block; }
-  .safe-ring { position: absolute; width: 80%; height: 80%; border-radius: 50%; border: 2px dashed rgba(255,255,255,0.92); box-sizing: border-box; pointer-events: none; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  .card { background: #fff; border: 1px solid #e2e2e4; border-radius: 18px; padding: 20px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .sizes { display: flex; align-items: center; justify-content: center; gap: 18px; }
+  .circle { width: 64px; height: 64px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; box-shadow: 0 4px 12px rgba(0,0,0,0.12); background: linear-gradient(135deg, #d8d8d8, #8d8d8d 50%, #525252); }
+  .label { font-size: 14px; font-weight: 600; }
+  .sub { font-size: 12px; color: #595959; }
+  .file { font-size: 11px; color: #595959; font-family: ui-monospace, SFMono-Regular, monospace; }
 </style>
 </head>
 <body>
-  <h1>DuitPlus Phase 5.1 — PWA Application Icon Verification</h1>
-  <p>Reused metallic Silver/Chrome WalletCards geometry (#d8d8d8 → #8d8d8d → #525252). SVG favicon public/icon.svg unchanged.</p>
-  <div class="row">
-    <div class="card">
-      <div class="checker"><img src="${dataUrls["icon-192.png"]}" width="112" height="112" /></div>
-      <div class="label">icon-192.png</div>
-      <div class="sub">192×192 · purpose: any</div>
-    </div>
-    <div class="card">
-      <div class="checker"><img src="${dataUrls["icon-512.png"]}" width="112" height="112" /></div>
-      <div class="label">icon-512.png</div>
-      <div class="sub">512×512 · purpose: any</div>
-    </div>
-    <div class="card">
-      <div class="checker"><img src="${dataUrls["icon-maskable-512.png"]}" width="112" height="112" /></div>
-      <div class="label">icon-maskable-512.png</div>
-      <div class="sub">512×512 · full-bleed maskable</div>
-    </div>
-    <div class="card">
-      <div class="checker"><img src="${dataUrls["apple-touch-icon.png"]}" width="112" height="112" /></div>
-      <div class="label">apple-touch-icon.png</div>
-      <div class="sub">180×180 · full-bleed iOS</div>
-    </div>
-  </div>
-  <div class="row">
-    <div class="card">
-      <div class="mask-wrap" style="border-radius:0;"><img src="${dataUrls["icon-maskable-512.png"]}" /><div class="safe-ring"></div></div>
-      <div class="label">80% Safe-Zone Guide</div>
-      <div class="sub">Dashed circle = guaranteed visible</div>
-    </div>
-    <div class="card">
-      <div class="mask-wrap" style="border-radius:50%;"><img src="${dataUrls["icon-maskable-512.png"]}" /></div>
-      <div class="label">Circle Mask (Pixel/Android)</div>
-      <div class="sub">Zero clipped strokes</div>
-    </div>
-    <div class="card">
-      <div class="mask-wrap" style="border-radius:36px;"><img src="${dataUrls["icon-maskable-512.png"]}" /></div>
-      <div class="label">Squircle (Samsung One UI)</div>
-      <div class="sub">No double-rounded border</div>
-    </div>
-    <div class="card">
-      <div class="mask-wrap" style="border-radius:22px;"><img src="${dataUrls["icon-maskable-512.png"]}" /></div>
-      <div class="label">Rounded Square</div>
-      <div class="sub">Full-bleed gradient edges</div>
-    </div>
+  <h1>DuitPlus Phase 5.3 — Android App Shortcut Icons Preview</h1>
+  <p>Silver/Chrome metallic treatment (#d8d8d8 → #8d8d8d → #525252) with high-contrast white directional strokes. Main app icon unchanged.</p>
+  <div class="grid">
+    ${SHORTCUT_ICONS.map(
+      (i) => `
+      <div class="card">
+        <img src="${dataUrls[i.file]}" width="144" height="144" />
+        <div class="sizes">
+          <img src="${dataUrls[i.file]}" width="64" height="64" />
+          <img src="${dataUrls[i.file]}" width="48" height="48" />
+          <div class="circle"><img src="${dataUrls[i.file]}" width="64" height="64" /></div>
+        </div>
+        <div style="text-align:center;">
+          <div class="label">${i.label}</div>
+          <div class="sub">${i.sub}</div>
+          <div class="file">${i.file} (192×192)</div>
+        </div>
+      </div>`
+    ).join("")}
   </div>
 </body>
 </html>`);
-    await previewPage.screenshot({ path: path.join(EVIDENCE_DIR, "05-pwa-icon-preview.png") });
-    await previewPage.close();
+    await scPage.screenshot({ path: path.join(EVIDENCE_DIR_P53, "02-shortcut-icons-preview.png") });
+    await scPage.close();
   } finally {
     await browser.close();
   }

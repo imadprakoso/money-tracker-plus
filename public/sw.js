@@ -4,7 +4,7 @@
 // NEVER caches /api/*, /auth/*, /login, /receipts, HTML navigations, RSC payloads,
 // Authorization requests, private/no-store responses, or any user financial data.
 
-const CACHE_NAME = "mtp-static-v4";
+const CACHE_NAME = "mtp-static-v5";
 const OWNED_PREFIXES = ["mtp-static-", "duitplus-static-"];
 const PUBLIC_ICON_ASSETS = [
   "/icon.svg",
@@ -12,6 +12,9 @@ const PUBLIC_ICON_ASSETS = [
   "/icons/icon-512.png",
   "/icons/icon-maskable-512.png",
   "/icons/apple-touch-icon.png",
+  "/icons/shortcut-expense-192.png",
+  "/icons/shortcut-income-192.png",
+  "/icons/shortcut-transfer-192.png",
 ];
 const MANIFEST_PATH = "/manifest.webmanifest";
 const SENSITIVE_PREFIXES = ["/api/", "/auth/", "/login", "/receipts"];

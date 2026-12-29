@@ -485,6 +485,29 @@ export class LocalLedgerRepository implements LedgerRepository {
     });
   }
 
+  async updateUserPassword(userId: string, newPassword: string): Promise<boolean> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const user = store.users.find((u) => u.id === userId);
+      if (!user) return false;
+      user.password_hash = hashPassword(newPassword);
+      this.appendAudit(
+        store,
+        userId,
+        "password",
+        userId,
+        "edit",
+        userId,
+        null,
+        null,
+        null,
+        "self_service_password_change"
+      );
+      this.writeStore(store);
+      return true;
+    });
+  }
+
   async ensureDefaultUserData(ownerId: string, email: string, displayName?: string) {
     return this.withLock(() => {
       const store = this.readStore();

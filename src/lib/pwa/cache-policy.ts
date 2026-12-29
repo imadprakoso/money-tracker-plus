@@ -1,6 +1,6 @@
 export const PWA_STATIC_CACHE_PREFIX = "mtp-static-";
 export const PWA_LEGACY_CACHE_PREFIX = "duitplus-static-";
-export const PWA_STATIC_CACHE_NAME = "mtp-static-v4";
+export const PWA_STATIC_CACHE_NAME = "mtp-static-v5";
 
 export const PWA_PUBLIC_ICON_ASSETS = [
   "/icon.svg",
@@ -8,6 +8,9 @@ export const PWA_PUBLIC_ICON_ASSETS = [
   "/icons/icon-512.png",
   "/icons/icon-maskable-512.png",
   "/icons/apple-touch-icon.png",
+  "/icons/shortcut-expense-192.png",
+  "/icons/shortcut-income-192.png",
+  "/icons/shortcut-transfer-192.png",
 ] as const;
 
 export const PWA_MANIFEST_PATH = "/manifest.webmanifest";
