@@ -374,6 +374,7 @@ const EN_DICT: Record<string, string> = {
   "Panduan Pemasangan": "Installation guide",
   "Memerlukan perangkat Apple yang mendukung aplikasi Apple Shortcuts.": "Requires a compatible Apple device with the Apple Shortcuts app.",
   "DuitPlus — Ringkasan": "DuitPlus — Summary",
+  "Lewati ke konten utama": "Skip to main content",
   "Masuk ke akun DuitPlus Anda.": "Sign in to DuitPlus.",
   "Buat atau salin Token Personal di Pengaturan → Integrasi & AI → Apple Shortcuts.": "Generate or obtain a Personal API Token from Settings → Integrations & AI → Apple Shortcuts.",
   "Unduh Money Tracker+ Public v1.1 melalui tombol Dapatkan Apple Shortcut.": "Download Money Tracker+ Public v1.1 using the Get Apple Shortcut button.",
