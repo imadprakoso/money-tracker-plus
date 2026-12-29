@@ -1,11 +1,13 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useApp } from "@/components/Providers";
 import {
   DEFAULT_PWA_LAUNCH_SCREEN,
-  readLaunchPreference,
+  PWA_LAUNCH_PREFERENCE_KEY,
+  resolveEffectiveLaunchPreference,
   writeLaunchPreference,
+  writeLaunchPreferenceCookie,
   type PwaLaunchScreen,
 } from "@/lib/pwa/launch-preference";
 
@@ -15,19 +17,46 @@ export function LaunchPreferenceRow() {
     DEFAULT_PWA_LAUNCH_SCREEN
   );
   const [storageError, setStorageError] = useState(false);
+  const [savedNotice, setSavedNotice] = useState<PwaLaunchScreen | null>(null);
+
+  const syncFromDevice = useCallback(() => {
+    const { preference, source } = resolveEffectiveLaunchPreference();
+    setLaunchScreen(preference);
+    if (source === "local_storage") {
+      writeLaunchPreferenceCookie(preference);
+    }
+  }, []);
 
   useEffect(() => {
-    setLaunchScreen(readLaunchPreference());
-  }, []);
+    syncFromDevice();
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === PWA_LAUNCH_PREFERENCE_KEY) {
+        syncFromDevice();
+      }
+    };
+    const handlePageShow = () => {
+      syncFromDevice();
+    };
+
+    window.addEventListener("storage", handleStorage);
+    window.addEventListener("pageshow", handlePageShow);
+    return () => {
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("pageshow", handlePageShow);
+    };
+  }, [syncFromDevice]);
 
   const handleSelect = (next: PwaLaunchScreen) => {
     const ok = writeLaunchPreference(next);
     if (ok) {
       setLaunchScreen(next);
       setStorageError(false);
+      setSavedNotice(next);
     } else {
       setLaunchScreen(DEFAULT_PWA_LAUNCH_SCREEN);
       setStorageError(true);
+      setSavedNotice(null);
     }
   };
 
@@ -45,6 +74,17 @@ export function LaunchPreferenceRow() {
             "Pilih halaman yang dibuka saat menjalankan aplikasi DuitPlus pada perangkat ini."
           )}
         </p>
+        {savedNotice && !storageError && (
+          <p
+            role="status"
+            data-testid="launch-preference-saved"
+            className="text-xs text-[var(--income-text)]"
+          >
+            {savedNotice === "quick_capture"
+              ? t("Tersimpan di perangkat ini: Catat Cepat.")
+              : t("Tersimpan di perangkat ini: Ringkasan.")}
+          </p>
+        )}
         {storageError && (
           <p role="alert" className="text-xs text-[var(--expense-text)]">
             {t(

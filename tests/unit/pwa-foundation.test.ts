@@ -11,8 +11,12 @@ import {
 import {
   DEFAULT_PWA_LAUNCH_SCREEN,
   parseLaunchPreference,
+  parseOptionalLaunchPreference,
+  PWA_LAUNCH_PREFERENCE_COOKIE,
   PWA_LAUNCH_PREFERENCE_KEY,
   readLaunchPreference,
+  readLaunchPreferenceCookie,
+  resolveEffectiveLaunchPreference,
   resolveLaunchDestination,
   writeLaunchPreference,
 } from "@/lib/pwa/launch-preference";
@@ -457,5 +461,84 @@ describe("Phase 5.3.1 — Device-local PWA launch preference", () => {
     };
     expect(readLaunchPreference(throwingStorage)).toBe("summary");
     expect(writeLaunchPreference("quick_capture", throwingStorage)).toBe(false);
+  });
+
+  it("handles optional cookie parsing and deterministic precedence in resolveEffectiveLaunchPreference", () => {
+    expect(parseOptionalLaunchPreference("quick_capture")).toBe("quick_capture");
+    expect(parseOptionalLaunchPreference("summary")).toBe("summary");
+    expect(parseOptionalLaunchPreference(null)).toBeNull();
+    expect(parseOptionalLaunchPreference("")).toBeNull();
+    expect(parseOptionalLaunchPreference("invalid")).toBeNull();
+
+    expect(
+      readLaunchPreferenceCookie(
+        `foo=bar; ${PWA_LAUNCH_PREFERENCE_COOKIE}=quick_capture; other=1`
+      )
+    ).toBe("quick_capture");
+    expect(
+      readLaunchPreferenceCookie(`${PWA_LAUNCH_PREFERENCE_COOKIE}=summary`)
+    ).toBe("summary");
+    expect(
+      readLaunchPreferenceCookie(`${PWA_LAUNCH_PREFERENCE_COOKIE}=bogus`)
+    ).toBeNull();
+    expect(readLaunchPreferenceCookie("foo=bar")).toBeNull();
+    expect(readLaunchPreferenceCookie("")).toBeNull();
+
+    const makeStorage = (val: string | null) => ({
+      getItem: (k: string) => (k === PWA_LAUNCH_PREFERENCE_KEY ? val : null),
+    });
+
+    // localStorage explicit quick_capture overrides summary cookie
+    expect(
+      resolveEffectiveLaunchPreference({
+        storage: makeStorage("quick_capture"),
+        cookiePreference: "summary",
+      })
+    ).toEqual({ preference: "quick_capture", source: "local_storage" });
+
+    // localStorage explicit summary overrides quick_capture cookie
+    expect(
+      resolveEffectiveLaunchPreference({
+        storage: makeStorage("summary"),
+        cookiePreference: "quick_capture",
+      })
+    ).toEqual({ preference: "summary", source: "local_storage" });
+
+    // localStorage explicit invalid value falls back to summary (never stale cookie)
+    expect(
+      resolveEffectiveLaunchPreference({
+        storage: makeStorage("bogus"),
+        cookiePreference: "quick_capture",
+      })
+    ).toEqual({ preference: "summary", source: "local_storage" });
+
+    // localStorage absent falls back to valid cookie
+    expect(
+      resolveEffectiveLaunchPreference({
+        storage: makeStorage(null),
+        cookiePreference: "quick_capture",
+      })
+    ).toEqual({ preference: "quick_capture", source: "cookie" });
+
+    // localStorage throwing falls back to valid cookie
+    expect(
+      resolveEffectiveLaunchPreference({
+        storage: {
+          getItem: () => {
+            throw new Error("SecurityError");
+          },
+        },
+        cookiePreference: "quick_capture",
+      })
+    ).toEqual({ preference: "quick_capture", source: "cookie" });
+
+    // Both absent / invalid fall back to default summary
+    expect(
+      resolveEffectiveLaunchPreference({
+        storage: makeStorage(null),
+        cookiePreference: null,
+        cookieString: "foo=bar",
+      })
+    ).toEqual({ preference: "summary", source: "default" });
   });
 });
