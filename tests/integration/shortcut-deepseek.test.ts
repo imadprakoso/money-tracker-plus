@@ -8,6 +8,7 @@ import { getAiConfigStore } from "@/lib/ai/config-store";
 import { encryptAiSecret, formatKeyHint } from "@/lib/ai/crypto";
 import { LocalLedgerRepository } from "@/lib/data/local-repository";
 import { generatePersonalToken } from "@/lib/security";
+import { FEATURE_AI_RECEIPT_SCAN, setFeatureEntitlementForLocalTest } from "@/lib/entitlements";
 import { POST as shortcutIngestRoute } from "@/app/api/shortcut/ingest/route";
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mtp-shortcut-ds-"));
@@ -62,6 +63,7 @@ describe("POST /api/shortcut/ingest DeepSeek Flash safety & draft-only invariant
     repo = new LocalLedgerRepository(testDir);
     const user = (await repo.registerUser("shortcut@example.com", "StrongPass123!", "Shortcut QA"))!;
     userId = user.id;
+    await setFeatureEntitlementForLocalTest(userId, FEATURE_AI_RECEIPT_SCAN, true);
     await repo.createAccount(userId, {
       name: "Bank Shortcut",
       type: "bank",

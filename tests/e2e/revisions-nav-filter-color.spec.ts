@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { setLocalE2eEntitlement } from "./helpers/entitlements";
 
 async function loginDemo(page: Page) {
   await page.goto("/login");
@@ -406,6 +407,7 @@ test.describe("Mobile Navbar Action Sheet, Simplified History Filters & Category
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await loginDemo(page);
+    setLocalE2eEntitlement("demo@moneytracker.local", "ai_receipt_scan", true);
 
     const sessionRes = await page.request.get("/api/auth/session");
     expect(sessionRes.status()).toBe(200);

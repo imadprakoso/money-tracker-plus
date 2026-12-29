@@ -8,8 +8,10 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   ArrowUpRight,
+  Camera,
   CheckCircle2,
   ChevronRight,
+  Lock,
   X,
 } from "lucide-react";
 import type { Account, Category } from "@/domain/types";
@@ -21,6 +23,7 @@ import {
 import {
   buildQuickCaptureFingerprint,
   createQuickCaptureIdempotencyKey,
+  type QuickCaptureEntryType,
   type QuickCaptureType,
 } from "@/lib/quick-capture/validation";
 import { useApp } from "@/components/Providers";
@@ -28,6 +31,7 @@ import { BrandMark, CompactThemeSwitch } from "@/components/Navigation";
 import { FeedbackPanel, InlineFeedback } from "@/components/ui/Feedback";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { parseAmountInputToMinor } from "@/components/ui/formatters";
+import { QuickCaptureReceiptFlow } from "@/components/quick-capture/QuickCaptureReceiptFlow";
 
 const QUICK_CAPTURE_TIMEOUT_MS = 15_000;
 
@@ -73,13 +77,18 @@ const TYPE_META: Record<
 
 export function QuickCaptureClient({
   initialType,
+  aiReceiptEntitled = false,
 }: {
-  initialType: QuickCaptureType | null;
+  initialType: QuickCaptureEntryType | null;
+  aiReceiptEntitled?: boolean;
 }) {
   const router = useRouter();
   const { currency, session, sessionLoading, formatMoney, t } = useApp();
 
-  const [activeType, setActiveType] = useState<QuickCaptureType | null>(initialType);
+  const [activeType, setActiveType] = useState<QuickCaptureEntryType | null>(initialType);
+  const [receiptEntitled, setReceiptEntitled] = useState(aiReceiptEntitled);
+  const [receiptLockedNotice, setReceiptLockedNotice] = useState(false);
+  const [receiptDirty, setReceiptDirty] = useState(false);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loadingMeta, setLoadingMeta] = useState(true);
@@ -98,8 +107,14 @@ export function QuickCaptureClient({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [savedDraft, setSavedDraft] = useState<SavedDraftSummary | null>(null);
   const [pendingTypeSwitch, setPendingTypeSwitch] = useState<
-    QuickCaptureType | null | undefined
+    QuickCaptureEntryType | null | undefined
   >(undefined);
+
+  useEffect(() => {
+    if (session?.entitlements && session.entitlements.ai_receipt_scan === false) {
+      setReceiptEntitled(false);
+    }
+  }, [session?.entitlements]);
 
   const submittingRef = useRef(false);
   const lastOpRef = useRef<{ fingerprint: string; key: string } | null>(null);
@@ -125,7 +140,10 @@ export function QuickCaptureClient({
         return current;
       }
       const hasUnsavedInput =
-        !savedDraft && (amountInput.trim().length > 0 || description.trim().length > 0);
+        activeType === "receipt"
+          ? receiptDirty
+          : !savedDraft &&
+            (amountInput.trim().length > 0 || description.trim().length > 0);
       if (hasUnsavedInput) {
         setPendingTypeSwitch(initialType);
         return current;
@@ -262,7 +280,12 @@ export function QuickCaptureClient({
     lastOpRef.current = null;
   };
 
-  const selectType = (next: QuickCaptureType) => {
+  const selectType = (next: QuickCaptureEntryType) => {
+    if (next === "receipt" && !receiptEntitled) {
+      setReceiptLockedNotice(true);
+      return;
+    }
+    setReceiptLockedNotice(false);
     setErrorMsg(null);
     setSavedDraft(null);
     setCategoryId("");
@@ -279,6 +302,7 @@ export function QuickCaptureClient({
     setSubmitting(false);
     setErrorMsg(null);
     setSavedDraft(null);
+    setReceiptDirty(false);
     lastOpRef.current = null;
     setActiveType(null);
     router.replace("/quick-capture");
@@ -286,7 +310,7 @@ export function QuickCaptureClient({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeType || submittingRef.current) return;
+    if (!activeType || activeType === "receipt" || submittingRef.current) return;
     setErrorMsg(null);
 
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
@@ -450,9 +474,17 @@ export function QuickCaptureClient({
   const displayCurrency = activeAccount?.currency ?? currency;
   const currencyPrefix =
     displayCurrency === "USD" ? "$" : displayCurrency === "JPY" ? "¥" : "Rp";
-  const activeMeta = activeType ? TYPE_META[activeType] : null;
+  const manualType: QuickCaptureType | null =
+    activeType && activeType !== "receipt" ? activeType : null;
+  const activeMeta = manualType ? TYPE_META[manualType] : null;
+  const headerTitle =
+    activeType === "receipt"
+      ? t("Scan Struk")
+      : activeMeta
+        ? t(activeMeta.label)
+        : t("Catat Cepat");
   const needsMoreAccounts =
-    activeType === "transfer"
+    manualType === "transfer"
       ? eligibleAccounts.length < 2
       : eligibleAccounts.length < 1;
 
@@ -487,7 +519,7 @@ export function QuickCaptureClient({
               <BrandMark className="size-9 shrink-0 rounded-[12px]" />
             )}
             <span className="truncate text-base font-semibold tracking-tight">
-              {activeMeta ? t(activeMeta.label) : t("Catat Cepat")}
+              {headerTitle}
             </span>
           </div>
 
@@ -662,12 +694,94 @@ export function QuickCaptureClient({
                   </button>
                 );
               })}
+
+              <button
+                type="button"
+                data-testid="quick-capture-option-receipt"
+                aria-disabled={!receiptEntitled}
+                onClick={() => selectType("receipt")}
+                className={`panel flex min-h-[72px] w-full items-center gap-4 px-5 py-4 text-left ${
+                  receiptEntitled
+                    ? "pressable hover:bg-muted/40"
+                    : "cursor-not-allowed opacity-75"
+                }`}
+              >
+                <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-muted text-secondary">
+                  <Camera size={21} aria-hidden="true" />
+                </span>
+                <span className="min-w-0 flex-1 text-base font-medium">
+                  {t("Scan Struk")}
+                </span>
+                {receiptEntitled ? (
+                  <ChevronRight
+                    size={18}
+                    className="shrink-0 text-secondary"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Lock
+                    size={17}
+                    data-testid="quick-capture-receipt-lock"
+                    className="shrink-0 text-secondary"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+
+              {receiptLockedNotice && !receiptEntitled && (
+                <p
+                  role="status"
+                  data-testid="quick-capture-receipt-locked-notice"
+                  className="rounded-2xl border bg-muted/40 px-4 py-3 text-sm text-secondary"
+                >
+                  {t("Fitur ini belum tersedia untuk akun Anda.")}
+                </p>
+              )}
             </div>
           </section>
+        ) : activeType === "receipt" ? (
+          !receiptEntitled ? (
+            <section
+              data-testid="quick-capture-receipt-locked-view"
+              className="panel space-y-4 p-6 text-center"
+            >
+              <span className="mx-auto grid size-12 place-items-center rounded-full bg-muted text-secondary">
+                <Lock size={22} aria-hidden="true" />
+              </span>
+              <div className="space-y-1">
+                <h1 className="text-lg font-semibold tracking-tight">
+                  {t("Scan Struk")}
+                </h1>
+                <p className="text-sm text-secondary">
+                  {t("Fitur ini belum tersedia untuk akun Anda.")}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={backToMenu}
+                className="quiet min-h-11 w-full justify-center text-sm font-medium"
+              >
+                {t("Kembali ke Catat Cepat")}
+              </button>
+            </section>
+          ) : (
+            <QuickCaptureReceiptFlow
+              accounts={accounts}
+              currency={currency}
+              loadingMeta={loadingMeta}
+              metaError={metaError}
+              onReloadMeta={() => void loadMetadata()}
+              onEntitlementRevoked={() => {
+                setReceiptEntitled(false);
+                setReceiptDirty(false);
+              }}
+              onDirtyChange={setReceiptDirty}
+            />
+          )
         ) : (
           <section aria-labelledby="qc-form-heading" className="space-y-4">
             <h1 id="qc-form-heading" className="sr-only">
-              {t(TYPE_META[activeType].label)}
+              {manualType ? t(TYPE_META[manualType].label) : t("Catat Cepat")}
             </h1>
 
             {metaError && (
@@ -721,7 +835,7 @@ export function QuickCaptureClient({
                       aria-hidden="true"
                       className="shrink-0 whitespace-nowrap text-xl font-medium text-secondary"
                     >
-                      {TYPE_META[activeType].prefixSign}
+                      {manualType ? TYPE_META[manualType].prefixSign : ""}
                       {currencyPrefix}
                     </span>
                     <input

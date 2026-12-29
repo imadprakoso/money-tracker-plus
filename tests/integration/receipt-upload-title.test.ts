@@ -29,6 +29,7 @@ import { encryptAiSecret, formatKeyHint } from "@/lib/ai/crypto";
 import { LocalLedgerRepository } from "@/lib/data/local-repository";
 import { LOCAL_SESSION_COOKIE } from "@/lib/auth";
 import { signSessionToken } from "@/lib/security";
+import { FEATURE_AI_RECEIPT_SCAN, setFeatureEntitlementForLocalTest } from "@/lib/entitlements";
 import { POST as uploadReceiptRoute } from "@/app/api/receipts/upload/route";
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mtp-receipt-title-"));
@@ -72,6 +73,7 @@ describe("POST /api/receipts/upload draft title cleanup (Slice B)", () => {
     repo = new LocalLedgerRepository(testDir);
     const user = (await repo.registerUser("receipt-title@example.com", "StrongPass123!", "Receipt QA"))!;
     userId = user.id;
+    await setFeatureEntitlementForLocalTest(userId, FEATURE_AI_RECEIPT_SCAN, true);
     await repo.createAccount(userId, {
       name: "BCA QA",
       type: "bank",

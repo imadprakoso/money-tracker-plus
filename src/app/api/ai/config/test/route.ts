@@ -6,6 +6,10 @@ import { instantiateAiProvider } from "@/lib/ai";
 import { getAiConfigStore } from "@/lib/ai/config-store";
 import { decryptAiSecret } from "@/lib/ai/crypto";
 import { isAllowedModel, isAllowedProvider } from "@/lib/ai/registry";
+import {
+  FEATURE_AI_RECEIPT_SCAN,
+  requireFeatureEntitlement,
+} from "@/lib/entitlements";
 import { applyNoStoreHeaders, noStoreJson, verifySameOrigin } from "@/lib/http";
 
 const MAX_TEST_BODY_BYTES = 8 * 1024;
@@ -36,6 +40,12 @@ export async function POST(req: NextRequest) {
       { status: 403 }
     );
   }
+
+  const denied = await requireFeatureEntitlement(
+    auth.user.id,
+    FEATURE_AI_RECEIPT_SCAN
+  );
+  if (denied) return denied;
 
   const contentLength = Number(req.headers.get("content-length") ?? 0);
   if (Number.isFinite(contentLength) && contentLength > MAX_TEST_BODY_BYTES) {

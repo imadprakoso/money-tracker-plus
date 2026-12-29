@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "@playwright/test";
+import { setLocalE2eEntitlement } from "./helpers/entitlements";
 
 const EVIDENCE_DIR =
   "/Users/imadprakoso/.gemini/antigravity/brain/6904e7aa-c695-4d11-8631-bc9830bfa008/phase5-2-evidence";
@@ -29,6 +30,7 @@ test.describe("Phase 5.2 — Quick Capture Experience & Settings Simplification"
         })
       ).status()
     ).toBe(201);
+    setLocalE2eEntitlement(email, "ai_receipt_scan", true);
 
     const bcaRes = await page.request.post("/api/accounts", {
       data: { name: "BCA Utama", type: "bank", currency: "IDR", opening_balance_minor: 1_500_000 },
@@ -105,7 +107,7 @@ test.describe("Phase 5.2 — Quick Capture Experience & Settings Simplification"
     await expect(page.getByTestId("quick-capture-option-expense")).toBeVisible();
     await expect(page.getByTestId("quick-capture-option-income")).toBeVisible();
     await expect(page.getByTestId("quick-capture-option-transfer")).toBeVisible();
-    await expect(page.getByText(/Scan Struk|Scan Receipt/i)).toHaveCount(0);
+    await expect(page.getByTestId("quick-capture-option-receipt")).toBeVisible();
     await page.screenshot({
       path: path.join(EVIDENCE_DIR, "01-quick-capture-menu-light.png"),
     });

@@ -8,6 +8,7 @@ import { getAiConfigStore } from "@/lib/ai/config-store";
 import { encryptAiSecret, formatKeyHint } from "@/lib/ai/crypto";
 import { LocalLedgerRepository } from "@/lib/data/local-repository";
 import { generatePersonalToken, MAX_RECEIPT_SIZE_BYTES } from "@/lib/security";
+import { FEATURE_AI_RECEIPT_SCAN, setFeatureEntitlementForLocalTest } from "@/lib/entitlements";
 import { POST as shortcutIngestRoute } from "@/app/api/shortcut/ingest/route";
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "mtp-shortcut-img-"));
@@ -85,6 +86,7 @@ describe("POST /api/shortcut/ingest image upload parsing & security regressions"
     repo = new LocalLedgerRepository(testDir);
     const uA = (await repo.registerUser("user-a@example.com", "StrongPass123!", "User A"))!;
     userAId = uA.id;
+    await setFeatureEntitlementForLocalTest(userAId, FEATURE_AI_RECEIPT_SCAN, true);
     await repo.createAccount(userAId, {
       name: "BCA A",
       type: "bank",
@@ -110,6 +112,7 @@ describe("POST /api/shortcut/ingest image upload parsing & security regressions"
 
     const uB = (await repo.registerUser("user-b@example.com", "StrongPass123!", "User B"))!;
     userBId = uB.id;
+    await setFeatureEntitlementForLocalTest(userBId, FEATURE_AI_RECEIPT_SCAN, true);
     await repo.createAccount(userBId, {
       name: "BCA B",
       type: "bank",

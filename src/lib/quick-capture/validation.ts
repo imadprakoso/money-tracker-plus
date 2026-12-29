@@ -4,6 +4,14 @@ import { toLocalDate } from "@/domain/dates";
 export const QUICK_CAPTURE_TYPES = ["expense", "income", "transfer"] as const;
 export type QuickCaptureType = (typeof QUICK_CAPTURE_TYPES)[number];
 
+export const QUICK_CAPTURE_ENTRY_TYPES = [
+  "expense",
+  "income",
+  "transfer",
+  "receipt",
+] as const;
+export type QuickCaptureEntryType = (typeof QUICK_CAPTURE_ENTRY_TYPES)[number];
+
 export function parseQuickCaptureType(
   raw: string | null | undefined
 ): QuickCaptureType | null {
@@ -17,6 +25,15 @@ export function parseQuickCaptureType(
     return normalized;
   }
   return null;
+}
+
+export function parseQuickCaptureEntryType(
+  raw: string | null | undefined
+): QuickCaptureEntryType | null {
+  if (!raw || typeof raw !== "string") return null;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "receipt") return "receipt";
+  return parseQuickCaptureType(normalized);
 }
 
 export const QuickCaptureRequestSchema = z

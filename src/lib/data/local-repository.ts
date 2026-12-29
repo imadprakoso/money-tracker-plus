@@ -93,6 +93,14 @@ import type {
   UpsertAiProviderConfigInput,
 } from "./types";
 
+export interface FeatureEntitlementRecord {
+  user_id: string;
+  feature_key: string;
+  enabled: boolean;
+  granted_at: string | null;
+  updated_at: string;
+}
+
 interface LocalStoreData {
   users: LocalAuthUser[];
   profiles: Profile[];
@@ -105,6 +113,7 @@ interface LocalStoreData {
   receipt_uploads: ReceiptUpload[];
   ai_extraction_jobs: AiExtractionJob[];
   ai_provider_configs?: AiProviderConfigRecord[];
+  user_feature_entitlements?: FeatureEntitlementRecord[];
   import_jobs: ImportJob[];
   personal_api_tokens: PersonalApiToken[];
   account_reconciliations?: AccountReconciliation[];
@@ -3221,6 +3230,65 @@ export class LocalLedgerRepository implements LedgerRepository {
       accounts: store.accounts.filter((a) => a.owner_id === ownerId),
       categories: store.categories.filter((c) => c.owner_id === ownerId),
       transactions: store.transactions.filter((t) => t.owner_id === ownerId),
+    });
+  }
+
+  async getFeatureEntitlement(
+    userId: string,
+    featureKey: string
+  ): Promise<boolean> {
+    const store = this.readStore();
+    const record = (store.user_feature_entitlements ?? []).find(
+      (row) => row.user_id === userId && row.feature_key === featureKey
+    );
+    return record?.enabled === true;
+  }
+
+  async listFeatureEntitlements(
+    userId: string
+  ): Promise<FeatureEntitlementRecord[]> {
+    const store = this.readStore();
+    return (store.user_feature_entitlements ?? []).filter(
+      (row) => row.user_id === userId
+    );
+  }
+
+  async setFeatureEntitlement(
+    userId: string,
+    featureKey: string,
+    enabled: boolean
+  ): Promise<FeatureEntitlementRecord> {
+    return this.withLock(async () => {
+      const store = this.readStore();
+      if (!store.user_feature_entitlements) {
+        store.user_feature_entitlements = [];
+      }
+      const ts = new Date().toISOString();
+      const idx = store.user_feature_entitlements.findIndex(
+        (row) => row.user_id === userId && row.feature_key === featureKey
+      );
+      if (idx >= 0) {
+        const prev = store.user_feature_entitlements[idx];
+        const updated: FeatureEntitlementRecord = {
+          ...prev,
+          enabled,
+          granted_at: enabled ? prev.granted_at ?? ts : prev.granted_at,
+          updated_at: ts,
+        };
+        store.user_feature_entitlements[idx] = updated;
+        this.writeStore(store);
+        return updated;
+      }
+      const created: FeatureEntitlementRecord = {
+        user_id: userId,
+        feature_key: featureKey,
+        enabled,
+        granted_at: enabled ? ts : null,
+        updated_at: ts,
+      };
+      store.user_feature_entitlements.push(created);
+      this.writeStore(store);
+      return created;
     });
   }
 }

@@ -4,6 +4,10 @@ import { ConfigurationError, isDemoAuthEnabled } from "@/lib/config";
 import { getSessionUser, requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
 import { getAiConfigStatusForUser } from "@/lib/ai";
+import {
+  DEFAULT_FEATURE_ENTITLEMENTS,
+  getFeatureEntitlementsForUser,
+} from "@/lib/entitlements";
 import { applyNoStoreHeaders, noStoreJson, verifySameOrigin } from "@/lib/http";
 
 export async function GET() {
@@ -16,6 +20,7 @@ export async function GET() {
         authenticated: false,
         mode: repo.mode,
         allow_demo_login: isDemoAuthEnabled(),
+        entitlements: { ...DEFAULT_FEATURE_ENTITLEMENTS },
         ai_provider: unauthAi.provider,
         ai_provider_label: unauthAi.provider_label,
         ai_model: unauthAi.model,
@@ -27,16 +32,20 @@ export async function GET() {
         ai_status: unauthAi.status,
       });
     }
-    const [profile, ai] = await Promise.all([
+    const [profile, entitlements] = await Promise.all([
       repo.getProfile(user.id),
-      getAiConfigStatusForUser(user.id),
+      getFeatureEntitlementsForUser(user.id),
     ]);
+    const ai = entitlements.ai_receipt_scan
+      ? await getAiConfigStatusForUser(user.id)
+      : await getAiConfigStatusForUser(null);
     return noStoreJson({
       authenticated: true,
       user,
       profile,
       mode: repo.mode,
       allow_demo_login: isDemoAuthEnabled(),
+      entitlements,
       ai_provider: ai.provider,
       ai_provider_label: ai.provider_label,
       ai_model: ai.model,

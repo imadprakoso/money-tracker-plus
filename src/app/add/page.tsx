@@ -11,6 +11,7 @@ import {
   ArrowUpRight,
   Camera,
   ImagePlus,
+  Lock,
   PencilLine,
   X,
   Zap,
@@ -57,7 +58,9 @@ interface AiConfigSummary {
 export default function AddTransactionPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { currency, session, t } = useApp();
+  const { currency, session, sessionLoading, t } = useApp();
+  const aiReceiptEntitled =
+    !sessionLoading && Boolean(session?.entitlements?.ai_receipt_scan);
 
   const initialTab: AddTab =
     searchParams.get("tab") === "receipt" ? "receipt" : "manual";
@@ -131,7 +134,7 @@ export default function AddTransactionPage() {
         const cats: Category[] = catRes.categories ?? [];
         setAccounts(accs);
         setCategories(cats);
-        if (aiRes?.config) {
+        if (aiRes?.config && aiRes?.entitled !== false) {
           setAiConfig(aiRes.config as AiConfigSummary);
         }
       })
@@ -546,6 +549,9 @@ export default function AddTransactionPage() {
             >
               <Camera size={17} aria-hidden="true" />
               <span>{t("Upload Struk")}</span>
+              {!sessionLoading && !aiReceiptEntitled && (
+                <Lock size={14} className="shrink-0 text-secondary" aria-hidden="true" />
+              )}
             </button>
           </div>
 
@@ -868,7 +874,29 @@ export default function AddTransactionPage() {
 
           {tab === "receipt" && (
             <div className="space-y-5">
-              {!canUseReceiptVision ? (
+              {!aiReceiptEntitled ? (
+                <div
+                  data-testid="add-receipt-locked"
+                  className="rounded-badge border border-dashed bg-background p-6 text-center"
+                >
+                  <span className="mx-auto mb-3 grid size-12 place-items-center rounded-full bg-muted text-secondary">
+                    <Lock size={22} aria-hidden="true" />
+                  </span>
+                  <p className="font-medium text-foreground">
+                    {t("Upload Struk")}
+                  </p>
+                  <p className="mt-1 text-sm text-secondary">
+                    {t("Fitur ini belum tersedia untuk akun Anda.")}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => switchTab("manual")}
+                    className="quiet mt-4 min-h-11 px-4 text-sm font-medium"
+                  >
+                    {t("Kembali ke Catat Manual")}
+                  </button>
+                </div>
+              ) : !canUseReceiptVision ? (
                 <div className="space-y-5">
                   <div className="rounded-badge border border-dashed bg-background p-5 text-center">
                     {receiptPreviewUrl ? (

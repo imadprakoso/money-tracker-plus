@@ -10,6 +10,7 @@ import {
   FileUp,
   History,
   LayoutDashboard,
+  Lock,
   LogOut,
   Moon,
   PencilLine,
@@ -106,7 +107,9 @@ export function Navigation() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { session, currency, clearSession, t } = useApp();
+  const { session, sessionLoading, currency, clearSession, t } = useApp();
+  const receiptLocked =
+    !sessionLoading && !session?.entitlements?.ai_receipt_scan;
 
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -222,6 +225,13 @@ export function Navigation() {
               >
                 <Icon size={21} aria-hidden="true" />
                 <span>{t(item.label)}</span>
+                {item.href === "/add?tab=receipt" && receiptLocked && (
+                  <Lock
+                    size={14}
+                    className="ml-auto shrink-0 text-secondary"
+                    aria-hidden="true"
+                  />
+                )}
               </Link>
             );
           })}

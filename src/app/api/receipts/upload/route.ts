@@ -3,9 +3,14 @@ import { requireSessionUser } from "@/lib/auth";
 import { AiUnavailableError, ConfigurationError } from "@/lib/config";
 import { getRepository } from "@/lib/data";
 import { getAiProviderForUser } from "@/lib/ai";
+import {
+  FEATURE_AI_RECEIPT_SCAN,
+  requireFeatureEntitlement,
+} from "@/lib/entitlements";
 import { isAllowedProvider, isReceiptMimeSupported } from "@/lib/ai/registry";
 import { AiCapabilityUnsupportedError } from "@/lib/ai/types";
 import { enforceServerRateLimit } from "@/lib/rate-limit/server";
+import { noStoreJson } from "@/lib/http";
 import { validateReceiptFile } from "@/lib/security";
 import { isValidIsoDate, resolveIngestedOccurredAt, toLocalDate } from "@/domain/dates";
 import type { ReceiptRetentionPolicy } from "@/domain/types";
@@ -13,6 +18,12 @@ import type { ReceiptRetentionPolicy } from "@/domain/types";
 export async function POST(req: NextRequest) {
   const auth = await requireSessionUser();
   if ("response" in auth) return auth.response;
+
+  const denied = await requireFeatureEntitlement(
+    auth.user.id,
+    FEATURE_AI_RECEIPT_SCAN
+  );
+  if (denied) return denied;
 
   const repo = await getRepository();
   let ai;
@@ -223,7 +234,7 @@ export async function POST(req: NextRequest) {
       ? await repo.createSignedReceiptUrl(auth.user.id, receipt.id, 60)
       : null;
 
-  return NextResponse.json(
+  return noStoreJson(
     {
       receipt: {
         ...receipt,

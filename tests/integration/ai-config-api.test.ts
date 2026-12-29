@@ -28,6 +28,7 @@ import { getAiConfigStore } from "@/lib/ai/config-store";
 import { LocalLedgerRepository } from "@/lib/data/local-repository";
 import { LOCAL_SESSION_COOKIE } from "@/lib/auth";
 import { signSessionToken } from "@/lib/security";
+import { FEATURE_AI_RECEIPT_SCAN, setFeatureEntitlementForLocalTest } from "@/lib/entitlements";
 import { GET as getSessionRoute, PATCH as patchSessionRoute } from "@/app/api/auth/session/route";
 import {
   DELETE as deleteAiConfigRoute,
@@ -78,6 +79,8 @@ describe("AI Config API, Security Headers, Cross-User Isolation & DeepSeek Hones
     repo = new LocalLedgerRepository(testDir);
     userA = (await repo.registerUser("owner-a@example.com", "StrongPass123!", "Owner A"))!;
     userB = (await repo.registerUser("owner-b@example.com", "StrongPass123!", "Owner B"))!;
+    await setFeatureEntitlementForLocalTest(userA.id, FEATURE_AI_RECEIPT_SCAN, true);
+    await setFeatureEntitlementForLocalTest(userB.id, FEATURE_AI_RECEIPT_SCAN, true);
     await repo.createAccount(userA.id, {
       name: "Bank A",
       type: "bank",
