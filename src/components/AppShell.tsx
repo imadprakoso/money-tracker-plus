@@ -54,12 +54,12 @@ export function AuthenticatedShell({ children }: { children: ReactNode }) {
   const shouldRenderChildren = sessionLoading || Boolean(session?.authenticated);
 
   return (
-    <>
+    <div className="min-h-dvh">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-full focus:bg-primary focus:px-4 focus:py-2 focus:text-onprimary"
+        className="sr-only focus-visible:not-sr-only focus-visible:fixed focus-visible:left-4 focus-visible:top-3 focus-visible:z-50 focus-visible:rounded-full focus-visible:bg-primary focus-visible:px-4 focus-visible:py-2 focus-visible:text-sm focus-visible:font-medium focus-visible:text-onprimary focus-visible:shadow-md lg:focus-visible:left-[16rem]"
       >
-        {t("Ringkas")}
+        {t("Lewati ke konten utama")}
       </a>
       <Suspense fallback={null}>
         <Navigation />
@@ -95,7 +95,7 @@ export function AuthenticatedShell({ children }: { children: ReactNode }) {
           )}
         </div>
       </main>
-    </>
+    </div>
   );
 }
 
