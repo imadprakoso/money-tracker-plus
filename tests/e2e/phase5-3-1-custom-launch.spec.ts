@@ -129,7 +129,7 @@ test.describe("Phase 5.3.1 — Customizable PWA Launch Experience", () => {
     await page.goto("/quick-capture?type=transfer", { waitUntil: "networkidle" });
     await expect(page.locator("header")).toContainText("Transfer");
 
-    // 6. Switch preference to Quick Capture & verify persistence + EN labels + zero sensitive storage
+    // 6. Switch preference to Quick Capture & verify persistence (localStorage + cookie + inline confirmation) + EN labels + zero sensitive storage
     await page.goto("/settings", { waitUntil: "networkidle" });
     await page.getByTestId("launch-option-quick-capture").click();
     await expect(page.getByTestId("launch-option-quick-capture")).toHaveAttribute(
@@ -140,6 +140,9 @@ test.describe("Phase 5.3.1 — Customizable PWA Launch Experience", () => {
       "aria-pressed",
       "false"
     );
+    await expect(page.getByTestId("launch-preference-saved")).toContainText(
+      "Tersimpan di perangkat ini: Catat Cepat."
+    );
     await page.reload({ waitUntil: "networkidle" });
     await expect(page.getByTestId("launch-option-quick-capture")).toHaveAttribute(
       "aria-pressed",
@@ -149,6 +152,8 @@ test.describe("Phase 5.3.1 — Customizable PWA Launch Experience", () => {
       window.localStorage.getItem("mtp-pwa-launch-screen")
     );
     expect(storedVal).toBe("quick_capture");
+    const cookieVal = await page.evaluate(() => document.cookie);
+    expect(cookieVal).toContain("mtp_pwa_launch_screen=quick_capture");
 
     // Verify no financial or sensitive data stored in localStorage
     const allStorage = await page.evaluate(() => {
@@ -229,7 +234,55 @@ test.describe("Phase 5.3.1 — Customizable PWA Launch Experience", () => {
     await page.waitForURL("**/quick-capture");
     await expect(page.getByRole("button", { name: /Pengeluaran/i })).toBeVisible();
 
-    // 10. Invalid localStorage value falls back safely to Summary ("/")
+    // 10. Cookie fallback: removing localStorage while keeping device cookie still opens /quick-capture and repairs localStorage
+    await page.evaluate(() =>
+      window.localStorage.removeItem("mtp-pwa-launch-screen")
+    );
+    await page.goto("/launch", { waitUntil: "networkidle" });
+    await page.waitForURL("**/quick-capture");
+    await expect(page.getByRole("button", { name: /Pengeluaran/i })).toBeVisible();
+    expect(
+      await page.evaluate(() =>
+        window.localStorage.getItem("mtp-pwa-launch-screen")
+      )
+    ).toBe("quick_capture");
+
+    // 10b. Standalone display-mode emulation: explicit /launch also resolves to /quick-capture
+    const standaloneCtx = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+    });
+    await standaloneCtx.addInitScript(() => {
+      const origMatchMedia = window.matchMedia.bind(window);
+      window.matchMedia = (query: string) => {
+        if (query === "(display-mode: standalone)") {
+          return {
+            matches: true,
+            media: query,
+            onchange: null,
+            addListener: () => {},
+            removeListener: () => {},
+            addEventListener: () => {},
+            removeEventListener: () => {},
+            dispatchEvent: () => false,
+          } as MediaQueryList;
+        }
+        return origMatchMedia(query);
+      };
+    });
+    const standalonePage = await standaloneCtx.newPage();
+    await standalonePage.request.post("/api/auth/login", {
+      data: { email, password: pw },
+    });
+    await standalonePage.goto("/settings", { waitUntil: "networkidle" });
+    await standalonePage.getByTestId("launch-option-quick-capture").click();
+    await standalonePage.goto("/launch", { waitUntil: "networkidle" });
+    await standalonePage.waitForURL("**/quick-capture");
+    await expect(
+      standalonePage.getByRole("button", { name: /Pengeluaran/i })
+    ).toBeVisible();
+    await standaloneCtx.close();
+
+    // 10c. Invalid localStorage value falls back safely to Summary ("/") even when cookie previously had quick_capture
     await page.evaluate(() =>
       window.localStorage.setItem("mtp-pwa-launch-screen", "bogus_invalid")
     );
@@ -237,12 +290,18 @@ test.describe("Phase 5.3.1 — Customizable PWA Launch Experience", () => {
     await page.waitForURL("**/");
     await expect(page.getByTestId("kpi-total-balance")).toBeVisible();
 
-    // 11. Reset back to Summary via Settings UI & verify /launch opens Summary
+    // 11. Reset back to Summary via Settings UI & verify /launch opens Summary (and cookie updates)
     await page.goto("/settings", { waitUntil: "networkidle" });
     await page.getByTestId("launch-option-summary").click();
     await expect(page.getByTestId("launch-option-summary")).toHaveAttribute(
       "aria-pressed",
       "true"
+    );
+    await expect(page.getByTestId("launch-preference-saved")).toContainText(
+      "Tersimpan di perangkat ini: Ringkasan."
+    );
+    expect(await page.evaluate(() => document.cookie)).toContain(
+      "mtp_pwa_launch_screen=summary"
     );
     await page.goto("/launch", { waitUntil: "networkidle" });
     await page.waitForURL("**/");

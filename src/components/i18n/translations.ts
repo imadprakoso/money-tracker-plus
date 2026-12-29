@@ -561,6 +561,8 @@ const EN_DICT: Record<string, string> = {
   "Pilih halaman yang dibuka saat menjalankan aplikasi DuitPlus pada perangkat ini.": "Choose which screen opens when launching the installed DuitPlus app on this device.",
   "Penyimpanan browser tidak tersedia di perangkat ini. Preferensi menggunakan Ringkasan secara bawaan.": "Browser storage is unavailable on this device. Defaulting to Summary.",
   "Membuka DuitPlus…": "Opening DuitPlus…",
+  "Tersimpan di perangkat ini: Ringkasan.": "Saved on this device: Summary.",
+  "Tersimpan di perangkat ini: Catat Cepat.": "Saved on this device: Quick Capture.",
 };
 
 export function translate(input: string, lang: Language): string {

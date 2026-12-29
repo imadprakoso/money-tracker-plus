@@ -1,8 +1,13 @@
 import type { Metadata } from "next";
 import React from "react";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth";
 import { LaunchResolver } from "@/components/pwa/LaunchResolver";
+import {
+  parseOptionalLaunchPreference,
+  PWA_LAUNCH_PREFERENCE_COOKIE,
+} from "@/lib/pwa/launch-preference";
 
 export const dynamic = "force-dynamic";
 
@@ -28,5 +33,10 @@ export default async function LaunchPage() {
     redirect("/login?next=%2Flaunch");
   }
 
-  return <LaunchResolver />;
+  const cookieStore = await cookies();
+  const cookiePreference = parseOptionalLaunchPreference(
+    cookieStore.get(PWA_LAUNCH_PREFERENCE_COOKIE)?.value
+  );
+
+  return <LaunchResolver cookiePreference={cookiePreference} />;
 }
