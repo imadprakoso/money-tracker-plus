@@ -35,7 +35,7 @@ test.describe("Phase 5.1 — First-Party PWA Foundation", () => {
     expect(manifest.id).toBe("/");
     expect(manifest.name).toBe("DuitPlus");
     expect(manifest.short_name).toBe("DuitPlus");
-    expect(manifest.start_url).toBe("/");
+    expect(manifest.start_url).toBe("/launch");
     expect(manifest.scope).toBe("/");
     expect(manifest.display).toBe("standalone");
 
@@ -60,7 +60,7 @@ test.describe("Phase 5.1 — First-Party PWA Foundation", () => {
     expect(swRes.status()).toBe(200);
     expect(swRes.headers()["cache-control"] ?? "").toContain("no-store");
     const swText = await swRes.text();
-    expect(swText).toContain('const CACHE_NAME = "mtp-static-v5"');
+    expect(swText).toContain('const CACHE_NAME = "mtp-static-v6"');
 
     // 4. Register user, log in, visit Summary/Transactions/Settings to populate SW caches
     const email = `pwa-p51-${Date.now()}@example.com`;

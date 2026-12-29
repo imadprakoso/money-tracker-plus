@@ -21,6 +21,7 @@ import {
   type ShortcutTokenItem,
 } from "@/components/settings/AppleShortcutsPanel";
 import { PwaInstallPanel } from "@/components/settings/PwaInstallPanel";
+import { LaunchPreferenceRow } from "@/components/settings/LaunchPreferenceRow";
 import {
   ManageReceiptsModal,
   type ReceiptListItem,
@@ -137,6 +138,7 @@ export default function SettingsPage() {
             </span>
             <VisibilityButton />
           </div>
+          <LaunchPreferenceRow />
           <Link
             href="/import"
             className="flex min-h-12 items-center gap-3 py-4 hover:text-primary"

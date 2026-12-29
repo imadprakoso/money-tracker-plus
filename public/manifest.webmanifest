@@ -5,7 +5,7 @@
   "description": "Kelola keuangan pribadi, catat transaksi, pindai struk dengan AI, dan gunakan Apple Shortcuts dalam satu aplikasi.",
   "lang": "id",
   "dir": "ltr",
-  "start_url": "/",
+  "start_url": "/launch",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",

@@ -102,7 +102,12 @@ export function AuthenticatedShell({ children }: { children: ReactNode }) {
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
 
-  if (pathname === "/login" || pathname === "/" || pathname === "/quick-capture") {
+  if (
+    pathname === "/login" ||
+    pathname === "/" ||
+    pathname === "/quick-capture" ||
+    pathname === "/launch"
+  ) {
     return (
       <>
         <BrandTitleSync />

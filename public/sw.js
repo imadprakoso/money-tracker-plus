@@ -4,7 +4,7 @@
 // NEVER caches /api/*, /auth/*, /login, /receipts, HTML navigations, RSC payloads,
 // Authorization requests, private/no-store responses, or any user financial data.
 
-const CACHE_NAME = "mtp-static-v5";
+const CACHE_NAME = "mtp-static-v6";
 const OWNED_PREFIXES = ["mtp-static-", "duitplus-static-"];
 const PUBLIC_ICON_ASSETS = [
   "/icon.svg",
@@ -17,7 +17,7 @@ const PUBLIC_ICON_ASSETS = [
   "/icons/shortcut-transfer-192.png",
 ];
 const MANIFEST_PATH = "/manifest.webmanifest";
-const SENSITIVE_PREFIXES = ["/api/", "/auth/", "/login", "/receipts"];
+const SENSITIVE_PREFIXES = ["/api/", "/auth/", "/login", "/launch", "/receipts"];
 
 function isCacheableResponse(resp) {
   if (!resp || !resp.ok || resp.type !== "basic") return false;

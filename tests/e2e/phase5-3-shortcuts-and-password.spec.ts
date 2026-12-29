@@ -35,7 +35,7 @@ test.describe("Phase 5.3 — Android App Shortcuts & Settings Password Change", 
       }>;
     };
     expect(manifest.id).toBe("/");
-    expect(manifest.start_url).toBe("/");
+    expect(manifest.start_url).toBe("/launch");
     expect(manifest.scope).toBe("/");
     expect(manifest.shortcuts.map((s) => s.url)).toEqual([
       "/quick-capture?type=expense",
@@ -57,7 +57,7 @@ test.describe("Phase 5.3 — Android App Shortcuts & Settings Password Change", 
     }
 
     const swText = await (await page.request.get("/sw.js")).text();
-    expect(swText).toContain('const CACHE_NAME = "mtp-static-v5"');
+    expect(swText).toContain('const CACHE_NAME = "mtp-static-v6"');
 
     // Create fresh QA user
     const email = `p53-${Date.now()}@example.com`;
@@ -236,7 +236,7 @@ test.describe("Phase 5.3 — Android App Shortcuts & Settings Password Change", 
           )
           .join("")}
       </table>
-      <p style="margin-top:14px;">id: <code>/</code> · start_url: <code>/</code> · scope: <code>/</code> · SW: <code>mtp-static-v5</code></p>
+      <p style="margin-top:14px;">id: <code>/</code> · start_url: <code>/launch</code> · scope: <code>/</code> · SW: <code>mtp-static-v6</code></p>
     </div>
   </div>
 </body>
