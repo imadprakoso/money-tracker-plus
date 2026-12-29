@@ -1,5 +1,5 @@
 export const OFFICIAL_APPLE_SHORTCUT_URL =
-  "https://www.icloud.com/shortcuts/6caaa0b2d2e64ddf81bbf4c11ac1c93d";
+  "https://www.icloud.com/shortcuts/a031c20724fd4cf0bb012589a4d44d19";
 
 export const OFFICIAL_APPLE_SHORTCUT_VERSION = "v1.1";
 
