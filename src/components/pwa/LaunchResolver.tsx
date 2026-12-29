@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
 import { useApp } from "@/components/Providers";
 import {
   resolveEffectiveLaunchPreference,
@@ -16,7 +15,6 @@ export function LaunchResolver({
 }: {
   cookiePreference?: PwaLaunchScreen | null;
 }) {
-  const router = useRouter();
   const { t } = useApp();
   const didRedirectRef = useRef(false);
 
@@ -32,8 +30,8 @@ export function LaunchResolver({
     }
 
     const target = resolveLaunchDestination(preference);
-    router.replace(target);
-  }, [cookiePreference, router]);
+    window.location.replace(target);
+  }, [cookiePreference]);
 
   useEffect(() => {
     if (!didRedirectRef.current) {
