@@ -5,6 +5,11 @@ import {
   isSupabaseTransportError,
 } from "@/lib/supabase/server";
 import { ConfigurationError, isProduction, resolveDataProvider } from "@/lib/config";
+import {
+  ACCOUNT_SUSPENDED_CODE,
+  ACCOUNT_SUSPENDED_MESSAGE,
+  isUserSuspended,
+} from "@/lib/admin/auth";
 import { getRepository } from "@/lib/data";
 import { SupabaseLedgerRepository } from "@/lib/data/supabase-repository";
 import { LOCAL_SESSION_COOKIE } from "@/lib/auth";
@@ -86,6 +91,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (await isUserSuspended(data.user.id)) {
+      try {
+        await supabase.auth.signOut();
+      } catch {
+        // Ignore signOut failure while denying suspended login.
+      }
+      return noStoreJson(
+        { code: ACCOUNT_SUSPENDED_CODE, error: ACCOUNT_SUSPENDED_MESSAGE },
+        { status: 403 }
+      );
+    }
+
     // Reuse the authenticated Supabase client instead of creating a second server client.
     // Default user data seeding is best-effort on login so a transient PostgREST issue
     // never blocks an already-authenticated user from entering the app.
@@ -110,6 +127,13 @@ export async function POST(req: NextRequest) {
     return noStoreJson(
       { error: "Email atau password salah." },
       { status: 401 }
+    );
+  }
+
+  if (await isUserSuspended(user.id)) {
+    return noStoreJson(
+      { code: ACCOUNT_SUSPENDED_CODE, error: ACCOUNT_SUSPENDED_MESSAGE },
+      { status: 403 }
     );
   }
 

@@ -1,7 +1,13 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { ConfigurationError, isDemoAuthEnabled } from "@/lib/config";
-import { getSessionUser, requireSessionUser } from "@/lib/auth";
+import { ConfigurationError, isDemoAuthEnabled, resolveDataProvider } from "@/lib/config";
+import { getSessionUser, LOCAL_SESSION_COOKIE, requireSessionUser } from "@/lib/auth";
+import {
+  ACCOUNT_SUSPENDED_CODE,
+  ACCOUNT_SUSPENDED_MESSAGE,
+  getUserAccountControl,
+} from "@/lib/admin/auth";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getRepository } from "@/lib/data";
 import { getAiConfigStatusForUser } from "@/lib/ai";
 import {
@@ -32,10 +38,46 @@ export async function GET() {
         ai_status: unauthAi.status,
       });
     }
-    const [profile, entitlements] = await Promise.all([
+    const [profile, entitlements, control] = await Promise.all([
       repo.getProfile(user.id),
       getFeatureEntitlementsForUser(user.id),
+      getUserAccountControl(user.id),
     ]);
+    if (control.status === "suspended") {
+      if (resolveDataProvider() === "supabase") {
+        try {
+          const supabase = await createSupabaseServerClient();
+          await supabase.auth.signOut();
+        } catch {
+          // Ignore signOut transport failure when returning suspended state.
+        }
+      }
+      const unauthAi = await getAiConfigStatusForUser(null);
+      const suspendedRes = noStoreJson({
+        authenticated: false,
+        code: ACCOUNT_SUSPENDED_CODE,
+        error: ACCOUNT_SUSPENDED_MESSAGE,
+        mode: repo.mode,
+        allow_demo_login: isDemoAuthEnabled(),
+        entitlements: { ...DEFAULT_FEATURE_ENTITLEMENTS },
+        role: "member",
+        account_status: "suspended",
+        must_change_password: false,
+        ai_provider: unauthAi.provider,
+        ai_provider_label: unauthAi.provider_label,
+        ai_model: unauthAi.model,
+        ai_available: unauthAi.available,
+        ai_configured: unauthAi.configured,
+        ai_source: unauthAi.source,
+        ai_capabilities: unauthAi.capabilities,
+        ai_key_hint: null,
+        ai_status: unauthAi.status,
+      });
+      if (resolveDataProvider() === "local") {
+        suspendedRes.cookies.delete(LOCAL_SESSION_COOKIE);
+      }
+      return suspendedRes;
+    }
     const ai = entitlements.ai_receipt_scan
       ? await getAiConfigStatusForUser(user.id)
       : await getAiConfigStatusForUser(null);
@@ -43,6 +85,9 @@ export async function GET() {
       authenticated: true,
       user,
       profile,
+      role: control.role,
+      account_status: control.status,
+      must_change_password: control.must_change_password,
       mode: repo.mode,
       allow_demo_login: isDemoAuthEnabled(),
       entitlements,

@@ -2,6 +2,11 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { ConfigurationError, resolveDataProvider } from "@/lib/config";
+import {
+  ACCOUNT_SUSPENDED_CODE,
+  ACCOUNT_SUSPENDED_MESSAGE,
+  isUserSuspended,
+} from "@/lib/admin/auth";
 import { noStoreJson } from "@/lib/http";
 import { verifySessionToken } from "@/lib/security";
 
@@ -41,6 +46,17 @@ export async function requireSessionUser(): Promise<
     if (!user) {
       return {
         response: noStoreJson({ error: "Unauthorized" }, { status: 401 }),
+      };
+    }
+    if (await isUserSuspended(user.id)) {
+      return {
+        response: noStoreJson(
+          {
+            code: ACCOUNT_SUSPENDED_CODE,
+            error: ACCOUNT_SUSPENDED_MESSAGE,
+          },
+          { status: 403 }
+        ),
       };
     }
     return { user };

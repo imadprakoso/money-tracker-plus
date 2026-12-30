@@ -3,6 +3,7 @@ import { getServiceRepository } from "@/lib/data";
 import { ConfigurationError } from "@/lib/config";
 import { noStoreJson } from "@/lib/http";
 import { hashToken } from "@/lib/security";
+import { ACCOUNT_SUSPENDED_CODE, isUserSuspended } from "@/lib/admin/auth";
 import { buildShortcutOptionsPayload } from "@/lib/shortcuts/options";
 
 /**
@@ -47,6 +48,13 @@ export async function GET(req: NextRequest) {
     }
 
     const { owner_id: ownerId, token } = verified;
+
+    if (await isUserSuspended(ownerId)) {
+      return noStoreJson(
+        { code: ACCOUNT_SUSPENDED_CODE, message: "Account is suspended." },
+        { status: 403 }
+      );
+    }
 
     const allowed = await repo.checkAndIncrementRateLimit(
       `shortcut_options:${ownerId}`,

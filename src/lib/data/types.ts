@@ -57,6 +57,8 @@ export interface LocalAuthUser {
   email: string;
   password_hash: string;
   created_at: string;
+  last_sign_in_at?: string | null;
+  email_verified?: boolean;
 }
 
 export interface CreateAccountInput {
