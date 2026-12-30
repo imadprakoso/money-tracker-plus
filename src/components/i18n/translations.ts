@@ -754,6 +754,8 @@ const EN_DICT: Record<string, string> = {
   "Halaman ini hanya tersedia untuk administrator yang berwenang.": "This page is only available to authorized administrators.",
   "Anda menggunakan kata sandi awal. Sebaiknya perbarui kata sandi Anda.": "You are using an initial password. Please update your password.",
   "Total Pengguna Terdaftar": "Total Registered Users",
+  "Pengguna Terdaftar": "Registered Users",
+  "Akses AI Struk": "AI Receipt Access",
   "Akun terdaftar": "Registered accounts",
   "Pengguna Masuk (7 Hari)": "Signed-In Users (7 Days)",
   "Pengguna Masuk (30 Hari)": "Signed-In Users (30 Days)",

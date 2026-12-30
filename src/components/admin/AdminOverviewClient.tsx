@@ -1,15 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
-import { ChevronRight } from "lucide-react";
 import { useApp } from "@/components/Providers";
-import type {
-  AdminOverviewResponse,
-  AdminPeriod,
-  AdminUserSummary,
-} from "@/lib/admin/types";
-import { UserDetailModal } from "@/components/admin/UserDetailModal";
+import type { AdminOverviewResponse, AdminPeriod } from "@/lib/admin/types";
 
 const PERIOD_OPTIONS: Array<{ value: AdminPeriod; label: string }> = [
   { value: "30d", label: "30 Hari" },
@@ -18,14 +11,11 @@ const PERIOD_OPTIONS: Array<{ value: AdminPeriod; label: string }> = [
 ];
 
 export function AdminOverviewClient() {
-  const { session, t } = useApp();
+  const { t } = useApp();
   const [period, setPeriod] = useState<AdminPeriod>("30d");
   const [data, setData] = useState<AdminOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selectedUser, setSelectedUser] = useState<AdminUserSummary | null>(
-    null
-  );
 
   const load = useCallback(async (nextPeriod: AdminPeriod) => {
     setLoading(true);
@@ -55,9 +45,11 @@ export function AdminOverviewClient() {
   const series = data?.growth_series ?? [];
   const maxCum = Math.max(1, ...series.map((p) => p.cumulative));
   const maxReg = Math.max(1, ...series.map((p) => p.registrations));
+  const totalUsers = data?.total_registered_users ?? 0;
+  const aiEnabledUsers = data?.ai_receipt_enabled_users ?? 0;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-5">
       {error && (
         <p
           role="alert"
@@ -67,74 +59,38 @@ export function AdminOverviewClient() {
         </p>
       )}
 
-      {/* 4 Primary KPI Cards */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        {[
-          {
-            label: "Total Pengguna Terdaftar",
-            value: data?.total_registered_users ?? 0,
-            hint: "Akun terdaftar",
-            testId: "admin-kpi-total",
-          },
-          {
-            label: "Pengguna Masuk (7 Hari)",
-            value: data?.signed_in_last_7d ?? 0,
-            hint: "Berdasarkan masuk terakhir",
-            testId: "admin-kpi-7d",
-          },
-          {
-            label: "Pengguna Masuk (30 Hari)",
-            value: data?.signed_in_last_30d ?? 0,
-            hint: "Berdasarkan masuk terakhir",
-            testId: "admin-kpi-30d",
-          },
-          {
-            label: "Pengguna Baru (30 Hari)",
-            value: data?.new_users_last_30d ?? 0,
-            hint: "Registrasi 30 hari terakhir",
-            testId: "admin-kpi-new-30d",
-          },
-        ].map((card) => (
-          <div
-            key={card.testId}
-            data-testid={card.testId}
-            className="panel space-y-1 p-4 sm:p-5"
-          >
-            <p className="text-xs font-medium text-secondary">
-              {t(card.label)}
-            </p>
-            <p className="amount text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-              {loading ? "—" : card.value}
-            </p>
-            <p className="text-[11px] text-secondary">{t(card.hint)}</p>
-          </div>
-        ))}
-      </div>
+      {/* Exactly 2 primary KPI cards */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4">
+        <div
+          data-testid="admin-kpi-total"
+          className="panel space-y-1 p-4 sm:p-5"
+        >
+          <p className="text-xs font-medium text-secondary">
+            {t("Pengguna Terdaftar")}
+          </p>
+          <p className="amount text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+            {loading ? "—" : totalUsers}
+          </p>
+        </div>
 
-      {/* Secondary summary strip */}
-      <div className="grid grid-cols-3 gap-3">
-        <div className="panel px-4 py-3">
-          <p className="text-[11px] text-secondary">{t("Akun Aktif")}</p>
-          <p className="amount text-lg font-semibold text-foreground">
-            {loading ? "—" : (data?.active_accounts ?? 0)}
+        <div
+          data-testid="admin-kpi-ai"
+          className="panel space-y-1 p-4 sm:p-5"
+        >
+          <p className="text-xs font-medium text-secondary">
+            {t("Akses AI Struk")}
           </p>
-        </div>
-        <div className="panel px-4 py-3">
-          <p className="text-[11px] text-secondary">{t("Dinonaktifkan")}</p>
-          <p className="amount text-lg font-semibold text-foreground">
-            {loading ? "—" : (data?.suspended_accounts ?? 0)}
-          </p>
-        </div>
-        <div className="panel px-4 py-3">
-          <p className="text-[11px] text-secondary">{t("Akses AI")}</p>
-          <p className="amount text-lg font-semibold text-foreground">
-            {loading ? "—" : (data?.ai_receipt_enabled_users ?? 0)}
+          <p className="amount text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+            {loading ? "—" : `${aiEnabledUsers} / ${totalUsers}`}
           </p>
         </div>
       </div>
 
       {/* Minimalist User Growth Chart */}
-      <section className="panel space-y-4 p-5 sm:p-6">
+      <section
+        data-testid="admin-user-growth"
+        className="panel space-y-4 p-4 sm:p-6"
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-medium text-foreground">
@@ -155,7 +111,7 @@ export function AdminOverviewClient() {
               <button
                 key={opt.value}
                 type="button"
-                className="option"
+                className="option min-h-11"
                 aria-pressed={period === opt.value}
                 onClick={() => setPeriod(opt.value)}
               >
@@ -193,9 +149,9 @@ export function AdminOverviewClient() {
                         opacity: pt.registrations > 0 ? 0.88 : 0.16,
                       }}
                     />
-                    <span
-                      className="sr-only"
-                    >{`${pt.label}: ${pt.registrations}, total ${pt.cumulative}`}</span>
+                    <span className="sr-only">
+                      {`${pt.label}: ${pt.registrations}, total ${pt.cumulative}`}
+                    </span>
                     <span
                       aria-hidden="true"
                       className="pointer-events-none absolute left-1/2 size-1.5 -translate-x-1/2 rounded-full bg-foreground"
@@ -215,64 +171,6 @@ export function AdminOverviewClient() {
           </div>
         )}
       </section>
-
-      {/* Recent Users */}
-      <section className="panel divide-y px-5 sm:px-6">
-        <div className="flex items-center justify-between py-4">
-          <h2 className="text-base font-medium text-foreground">
-            {t("Pengguna Terbaru")}
-          </h2>
-          <Link
-            href="/admin/users"
-            className="text-xs font-medium text-secondary hover:text-foreground"
-          >
-            {t("Lihat semua")}
-          </Link>
-        </div>
-
-        {(data?.recent_users ?? []).length === 0 && !loading ? (
-          <p className="py-6 text-center text-xs text-secondary">
-            {t("Belum ada pengguna terdaftar.")}
-          </p>
-        ) : (
-          (data?.recent_users ?? []).map((u) => (
-            <button
-              key={u.id}
-              type="button"
-              onClick={() => setSelectedUser(u)}
-              className="flex min-h-14 w-full items-center justify-between gap-3 py-3 text-left transition-colors hover:text-primary"
-            >
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-foreground">
-                  {u.display_name}
-                </p>
-                <p className="truncate text-xs text-secondary">{u.email}</p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <span className="hidden text-[11px] tabular-nums text-secondary sm:inline">
-                  {u.created_at.slice(0, 10)}
-                </span>
-                <ChevronRight
-                  size={16}
-                  className="text-secondary"
-                  aria-hidden="true"
-                />
-              </div>
-            </button>
-          ))
-        )}
-      </section>
-
-      {selectedUser && session?.user?.id && (
-        <UserDetailModal
-          user={selectedUser}
-          currentAdminId={session.user.id}
-          onClose={() => setSelectedUser(null)}
-          onUserUpdated={() => {
-            void load(period);
-          }}
-        />
-      )}
     </div>
   );
 }

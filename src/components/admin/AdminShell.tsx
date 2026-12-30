@@ -23,26 +23,24 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const { t } = useApp();
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-muted text-foreground">
-            <Shield size={19} aria-hidden="true" />
+    <div className="mx-auto max-w-5xl space-y-4 sm:space-y-5">
+      <div className="flex scroll-mt-24 flex-wrap items-center justify-between gap-2.5 pt-0.5">
+        <div className="flex items-center gap-2.5 sm:gap-3">
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-muted text-foreground sm:size-10 sm:rounded-2xl">
+            <Shield size={18} aria-hidden="true" />
           </span>
-          <div>
-            <h1 className="text-[22px] font-medium tracking-tight sm:text-[26px]">
-              {t("Administrasi")}
-            </h1>
-            <p className="text-xs text-secondary">
-              {t("Manajemen platform, bukan data keuangan pribadi")}
-            </p>
-          </div>
+          <h1
+            data-testid="admin-page-title"
+            className="text-[20px] font-medium tracking-tight sm:text-[24px]"
+          >
+            {t("Administrasi")}
+          </h1>
         </div>
 
         <Link
           href="/"
           data-testid="admin-back-workspace"
-          className="quiet min-h-10 gap-1.5 px-3.5 text-xs font-medium"
+          className="quiet min-h-11 gap-1.5 px-3.5 text-xs font-medium"
         >
           <ArrowLeft size={14} aria-hidden="true" />
           <span>{t("Kembali ke DuitPlus")}</span>
