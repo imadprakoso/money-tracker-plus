@@ -1,6 +1,6 @@
 export const PWA_STATIC_CACHE_PREFIX = "mtp-static-";
 export const PWA_LEGACY_CACHE_PREFIX = "duitplus-static-";
-export const PWA_STATIC_CACHE_NAME = "mtp-static-v6";
+export const PWA_STATIC_CACHE_NAME = "mtp-static-v7";
 
 export const PWA_PUBLIC_ICON_ASSETS = [
   "/icon.svg",
@@ -33,7 +33,7 @@ export interface PwaRequestDescriptor {
   nextRouterPrefetch?: string | null;
 }
 
-const SENSITIVE_PATH_PREFIXES = ["/api/", "/auth/", "/login", "/launch", "/receipts"];
+const SENSITIVE_PATH_PREFIXES = ["/api/", "/auth/", "/login", "/launch", "/receipts", "/share-target"];
 
 export function classifyPwaCacheStrategy(
   req: PwaRequestDescriptor

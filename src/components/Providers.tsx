@@ -10,6 +10,10 @@ import {
 } from "@/components/i18n/translations";
 import { formatCurrencyMinor } from "@/components/ui/formatters";
 import { initPwaInstallCapture } from "@/lib/pwa/install";
+import {
+  clearAllShareHandoffs,
+  purgeShareHandoffsForOtherUsers,
+} from "@/lib/pwa/share-target";
 
 export type Theme = "light" | "dark";
 
@@ -135,6 +139,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
       const data = (await res.json()) as SessionState;
       if (reqId !== refreshIdRef.current) return null;
       setSession(data);
+      if (data.authenticated && data.user?.id) {
+        void purgeShareHandoffsForOtherUsers(data.user.id);
+      } else {
+        void clearAllShareHandoffs();
+      }
       if (data.authenticated && data.profile?.default_currency) {
         const book: CurrencyBook =
           data.profile.default_currency === "USD" ? "USD" : "IDR";
@@ -177,6 +186,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const clearSession = useCallback(() => {
     refreshIdRef.current += 1;
     clearRecentSearchQueries();
+    void clearAllShareHandoffs();
     setSessionLoading(false);
     setSession((prev) =>
       prev

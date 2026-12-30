@@ -12,6 +12,11 @@ import {
   X,
 } from "lucide-react";
 import type { Account } from "@/domain/types";
+import {
+  claimShareHandoff,
+  getShareErrorMessage,
+  type ShareErrorCode,
+} from "@/lib/pwa/share-target";
 import { createQuickCaptureIdempotencyKey } from "@/lib/quick-capture/validation";
 import { useApp } from "@/components/Providers";
 import { FeedbackPanel, InlineFeedback } from "@/components/ui/Feedback";
@@ -44,6 +49,9 @@ export function QuickCaptureReceiptFlow({
   currency,
   loadingMeta,
   metaError,
+  currentUserId = null,
+  initialShareId = null,
+  initialShareError = null,
   onReloadMeta,
   onEntitlementRevoked,
   onDirtyChange,
@@ -52,6 +60,9 @@ export function QuickCaptureReceiptFlow({
   currency: string;
   loadingMeta: boolean;
   metaError: string | null;
+  currentUserId?: string | null;
+  initialShareId?: string | null;
+  initialShareError?: ShareErrorCode | null;
   onReloadMeta: () => void;
   onEntitlementRevoked: () => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -60,6 +71,7 @@ export function QuickCaptureReceiptFlow({
 
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [receivedFromShare, setReceivedFromShare] = useState(false);
   const [accountId, setAccountId] = useState("");
   const [note, setNote] = useState("");
   const [scanning, setScanning] = useState(false);
@@ -72,6 +84,9 @@ export function QuickCaptureReceiptFlow({
   const activeAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const lastOpRef = useRef<{ fingerprint: string; key: string } | null>(null);
+  const handledShareKeyRef = useRef<string | null>(null);
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const eligibleAccounts = useMemo(
     () => accounts.filter((a) => !a.is_archived && a.currency === currency),
@@ -110,6 +125,57 @@ export function QuickCaptureReceiptFlow({
     onDirtyChange?.(Boolean(file && !result));
   }, [file, onDirtyChange, result]);
 
+  // One-time atomic consumption of temporary Share Target handoff ID + URL scrubbing
+  useEffect(() => {
+    const shareKey = initialShareId
+      ? `id:${initialShareId}`
+      : initialShareError
+        ? `err:${initialShareError}`
+        : null;
+    if (!shareKey || handledShareKeyRef.current === shareKey) return;
+    handledShareKeyRef.current = shareKey;
+
+    if (typeof window !== "undefined") {
+      const current = new URL(window.location.href);
+      if (current.searchParams.has("share") || current.searchParams.has("share_error")) {
+        current.searchParams.delete("share");
+        current.searchParams.delete("share_error");
+        current.searchParams.set("type", "receipt");
+        window.history.replaceState(null, "", `${current.pathname}${current.search}${current.hash}`);
+      }
+    }
+
+    if (initialShareError && !initialShareId) {
+      setErrorMsg(tRef.current(getShareErrorMessage(initialShareError)));
+      return;
+    }
+
+    if (!initialShareId || !currentUserId) return;
+
+    void claimShareHandoff(initialShareId, currentUserId).then((claimed) => {
+      if (!mountedRef.current) return;
+      if (claimed.status === "ok") {
+        lastOpRef.current = null;
+        setResult(null);
+        setErrorMsg(null);
+        setReceivedFromShare(true);
+        setFile(claimed.file);
+        return;
+      }
+      if (
+        claimed.status === "expired" ||
+        claimed.status === "missing" ||
+        claimed.status === "unauthorized"
+      ) {
+        setErrorMsg(tRef.current(getShareErrorMessage("expired")));
+      } else if (claimed.status === "invalid") {
+        setErrorMsg(tRef.current(getShareErrorMessage("unsupported_file")));
+      } else {
+        setErrorMsg(tRef.current(getShareErrorMessage("handoff_failed")));
+      }
+    });
+  }, [currentUserId, initialShareError, initialShareId]);
+
   const handleFilePicked = (picked: File | null) => {
     setErrorMsg(null);
     if (!picked) return;
@@ -125,6 +191,7 @@ export function QuickCaptureReceiptFlow({
     }
     lastOpRef.current = null;
     setResult(null);
+    setReceivedFromShare(false);
     setFile(picked);
   };
 
@@ -135,6 +202,7 @@ export function QuickCaptureReceiptFlow({
     setScanning(false);
     setErrorMsg(null);
     setResult(null);
+    setReceivedFromShare(false);
     setFile(null);
     setNote("");
     lastOpRef.current = null;
@@ -258,6 +326,7 @@ export function QuickCaptureReceiptFlow({
         currency: json.currency ?? json.transaction.currency ?? currency,
         deduplicated: Boolean(json.deduplicated),
       });
+      setReceivedFromShare(false);
       lastOpRef.current = null;
     } catch (err) {
       if (!mountedRef.current || activeAbortRef.current !== controller) return;
@@ -474,6 +543,16 @@ export function QuickCaptureReceiptFlow({
           className="panel space-y-4 p-5"
         >
           {errorMsg && <InlineFeedback kind="error">{errorMsg}</InlineFeedback>}
+
+          {receivedFromShare && (
+            <p
+              role="status"
+              data-testid="qc-receipt-shared-notice"
+              className="rounded-xl border bg-muted/40 px-3 py-2 text-xs text-secondary"
+            >
+              {t("Gambar diterima dari aplikasi lain.")}
+            </p>
+          )}
 
           <div className="overflow-hidden rounded-2xl border bg-muted/25">
             {previewUrl ? (

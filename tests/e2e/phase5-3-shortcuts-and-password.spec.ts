@@ -57,7 +57,7 @@ test.describe("Phase 5.3 — Android App Shortcuts & Settings Password Change", 
     }
 
     const swText = await (await page.request.get("/sw.js")).text();
-    expect(swText).toContain('const CACHE_NAME = "mtp-static-v6"');
+    expect(swText).toContain('const CACHE_NAME = "mtp-static-v7"');
 
     // Create fresh QA user
     const email = `p53-${Date.now()}@example.com`;

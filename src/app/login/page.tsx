@@ -24,6 +24,7 @@ function LoginPageContent() {
   const urlMode = searchParams.get("mode");
   const authNotice = searchParams.get("auth_notice");
   const authError = searchParams.get("auth_error");
+  const shareError = searchParams.get("share_error");
   const postAuthRedirect = sanitizeAuthNextPath(searchParams.get("next"), "/");
 
   const [view, setView] = useState<AuthView>(() =>
@@ -64,9 +65,11 @@ function LoginPageContent() {
       ? t("Tautan konfirmasi atau atur ulang kata sandi tidak valid atau sudah kedaluwarsa.")
       : null;
   const callbackNotice =
-    authNotice === "pkce"
-      ? t("Jika tautan email dibuka pada browser atau perangkat berbeda, silakan masuk langsung dengan email dan kata sandi Anda.")
-      : null;
+    shareError === "login_required"
+      ? t("Silakan masuk terlebih dahulu, lalu bagikan ulang foto struk Anda.")
+      : authNotice === "pkce"
+        ? t("Jika tautan email dibuka pada browser atau perangkat berbeda, silakan masuk langsung dengan email dan kata sandi Anda.")
+        : null;
 
   const effectiveError =
     error ?? callbackError ?? (!sessionLoading ? session?.error ?? null : null);
