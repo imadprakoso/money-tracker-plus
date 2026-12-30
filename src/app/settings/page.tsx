@@ -7,6 +7,7 @@ import {
   FileUp,
   Image as ImageIcon,
   KeyRound,
+  Shield,
 } from "lucide-react";
 import type { Profile } from "@/domain/types";
 import type { GuideTopicId } from "@/lib/onboarding/guide-config";
@@ -156,6 +157,27 @@ export default function SettingsPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <PageHeader title="Pengaturan" />
+
+      {session?.must_change_password && (
+        <div
+          data-testid="must-change-password-banner"
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-sm"
+        >
+          <span className="text-foreground">
+            {t(
+              "Anda menggunakan kata sandi awal. Sebaiknya perbarui kata sandi Anda."
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => setPasswordModalOpen(true)}
+            className="quiet min-h-10 shrink-0 px-3.5 text-xs font-medium"
+          >
+            {t("Ganti Kata Sandi")}
+          </button>
+        </div>
+      )}
 
       {err && <InlineFeedback kind="error">{err}</InlineFeedback>}
       {msg && <InlineFeedback kind="success">{msg}</InlineFeedback>}
@@ -327,6 +349,34 @@ export default function SettingsPage() {
           <AuditLogAccordion />
         </div>
       </section>
+
+      {session?.role === "admin" && (
+        <div data-testid="settings-admin-entry" className="panel px-5 sm:px-6">
+          <Link
+            href="/admin"
+            className="flex min-h-14 items-center justify-between gap-3 py-3.5 transition-colors hover:text-primary"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-muted text-foreground">
+                <Shield size={17} aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-foreground">
+                  {t("Administrasi")}
+                </p>
+                <p className="truncate text-xs text-secondary">
+                  {t("Kelola pengguna, akses fitur, dan analitik dasar")}
+                </p>
+              </div>
+            </div>
+            <ChevronRight
+              size={18}
+              className="shrink-0 text-secondary"
+              aria-hidden="true"
+            />
+          </Link>
+        </div>
+      )}
 
       {tokenModalOpen && (
         <PersonalTokenManagementModal

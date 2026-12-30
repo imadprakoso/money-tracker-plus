@@ -23,6 +23,9 @@ export interface SessionState {
   authenticated: boolean;
   mode: "local" | "supabase";
   allow_demo_login?: boolean;
+  role?: "admin" | "member";
+  account_status?: "active" | "suspended";
+  must_change_password?: boolean;
   entitlements?: { ai_receipt_scan: boolean };
   ai_provider: string;
   ai_provider_label?: string;
