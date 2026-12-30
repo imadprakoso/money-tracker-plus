@@ -42,36 +42,34 @@ export function AuditLogAccordion() {
   };
 
   return (
-    <div className="py-5">
+    <div className="py-4">
       <button
         type="button"
         data-testid="audit-log-toggle"
         aria-expanded={expanded}
         aria-controls={panelId}
         onClick={toggle}
-        className="flex min-h-11 w-full items-start justify-between gap-3 rounded-xl text-left focus-visible:outline-offset-4"
+        className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl text-left focus-visible:outline-offset-4"
       >
-        <div className="flex min-w-0 items-start gap-3">
+        <div className="flex min-w-0 items-center gap-3">
           <ClipboardList
-            size={20}
-            className="mt-0.5 shrink-0 text-secondary"
+            size={19}
+            className="shrink-0 text-secondary"
             aria-hidden="true"
           />
           <div className="min-w-0">
-            <h3 className="font-medium text-foreground">
+            <h3 className="text-sm font-medium text-foreground">
               {t("Jejak Audit (Hanya Baca)")}
             </h3>
-            <p className="mt-1 text-sm text-secondary">
-              {t(
-                "Catatan jejak audit immutable untuk pembuatan, edit, posting, void/reversal, arsip, dan pencabutan token."
-              )}
+            <p className="truncate text-xs text-secondary">
+              {t("Riwayat perubahan transaksi dan token (hanya baca).")}
             </p>
           </div>
         </div>
         <ChevronDown
-          size={19}
+          size={18}
           aria-hidden="true"
-          className={`mt-1 shrink-0 text-secondary transition-transform duration-200 motion-reduce:transition-none ${
+          className={`shrink-0 text-secondary transition-transform duration-200 motion-reduce:transition-none ${
             expanded ? "rotate-180" : ""
           }`}
         />

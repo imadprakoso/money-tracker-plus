@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Code2,
   Download,
   ExternalLink,
   Lock,
@@ -30,8 +31,11 @@ import {
   type PwaLaunchScreen,
 } from "@/lib/pwa/launch-preference";
 import {
+  OFFICIAL_APPLE_SHORTCUT_NAME,
   OFFICIAL_APPLE_SHORTCUT_URL,
+  OFFICIAL_SHORTCUT_CAPABILITIES,
   OFFICIAL_SHORTCUT_INSTALL_STEPS,
+  OFFICIAL_SHORTCUT_RELEASE_NOTES,
 } from "@/lib/shortcuts/official-shortcut";
 import {
   AppleShortcutsVisual,
@@ -79,8 +83,14 @@ function focusSettingElement(panelTestId: string, focusTestId?: string) {
 
 function InstallGuideBody() {
   const { t } = useApp();
-  const { isStandalone, isInstalled, canPrompt, platform, promptInstall } =
-    usePwaInstall();
+  const {
+    isStandalone,
+    isInstalled,
+    canPrompt,
+    platform,
+    lastOutcome,
+    promptInstall,
+  } = usePwaInstall();
   const [busy, setBusy] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [tab, setTab] = useState<"android" | "iphone" | "desktop">(() =>
@@ -158,6 +168,13 @@ function InstallGuideBody() {
               </div>
             )}
           </div>
+          {lastOutcome === "dismissed" && (
+            <p className="text-xs text-secondary">
+              {t(
+                "Pemasangan dibatalkan. Anda tetap bisa menginstal DuitPlus kapan saja."
+              )}
+            </p>
+          )}
         </div>
       ) : (
         <div className="space-y-4">
@@ -189,6 +206,14 @@ function InstallGuideBody() {
           </div>
 
           <StepList steps={steps} />
+
+          {lastOutcome === "dismissed" && (
+            <p className="text-xs text-secondary">
+              {t(
+                "Pemasangan dibatalkan. Anda tetap bisa menginstal DuitPlus kapan saja."
+              )}
+            </p>
+          )}
 
           <p className="text-xs text-secondary">
             {t("Menu dapat berbeda sesuai browser.")}
@@ -463,10 +488,16 @@ function OfflineGuideBody({ onClose }: { onClose: () => void }) {
   );
 }
 
-function AppleShortcutsGuideBody({ onClose }: { onClose: () => void }) {
+function AppleShortcutsGuideBody({
+  onOpenTokenManager,
+}: {
+  onOpenTokenManager: () => void;
+}) {
   const { session, t } = useApp();
   const aiEntitled = session?.entitlements?.ai_receipt_scan === true;
-  const [stepsOpen, setStepsOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [devOpen, setDevOpen] = useState(false);
 
   return (
     <div data-testid="guide-view-apple-shortcuts" className="space-y-4">
@@ -494,39 +525,161 @@ function AppleShortcutsGuideBody({ onClose }: { onClose: () => void }) {
         <button
           type="button"
           data-testid="guide-shortcut-open-tokens"
-          onClick={() => {
-            onClose();
-            focusSettingElement("apple-shortcuts-panel");
-          }}
+          onClick={onOpenTokenManager}
           className="quiet min-h-10 w-full justify-center text-xs font-medium"
         >
           {t("Kelola Token Personal")}
         </button>
       </div>
 
-      <div className="rounded-2xl border border-line bg-card">
-        <button
-          type="button"
-          aria-expanded={stepsOpen}
-          onClick={() => setStepsOpen((prev) => !prev)}
-          className="flex min-h-11 w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-medium text-secondary"
-        >
-          <span>{t("Langkah lengkap")}</span>
-          <ChevronDown
-            size={15}
-            aria-hidden="true"
-            className={`transition-transform ${stepsOpen ? "rotate-180" : ""}`}
-          />
-        </button>
-        {stepsOpen && (
-          <div className="border-t border-line px-4 py-3 text-xs text-secondary">
-            <ol className="list-decimal space-y-1.5 pl-4 text-foreground/90">
-              {OFFICIAL_SHORTCUT_INSTALL_STEPS.map((step) => (
-                <li key={step}>{t(step)}</li>
-              ))}
-            </ol>
-          </div>
-        )}
+      {/* Expandable Full Installation Guide */}
+      <div className="space-y-2">
+        <div className="min-w-0 rounded-2xl border border-line bg-card">
+          <button
+            type="button"
+            aria-expanded={guideOpen}
+            aria-controls="apple-shortcut-guide"
+            onClick={() => setGuideOpen((prev) => !prev)}
+            className="flex min-h-11 w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-medium text-foreground"
+          >
+            <span>{t("Panduan Pemasangan")}</span>
+            <ChevronDown
+              size={15}
+              aria-hidden="true"
+              className={`shrink-0 text-secondary transition-transform ${
+                guideOpen ? "rotate-180" : ""
+              }`}
+            />
+          </button>
+          {guideOpen && (
+            <div
+              id="apple-shortcut-guide"
+              className="space-y-3 border-t border-line px-4 py-3.5 text-xs text-secondary"
+            >
+              <ol className="list-decimal space-y-1.5 pl-4 text-foreground/90">
+                {OFFICIAL_SHORTCUT_INSTALL_STEPS.map((step) => (
+                  <li key={step}>{t(step)}</li>
+                ))}
+              </ol>
+              <ul
+                className="flex flex-wrap gap-1.5 pt-1"
+                aria-label={t("Kapabilitas")}
+              >
+                {OFFICIAL_SHORTCUT_CAPABILITIES.map((cap) => (
+                  <li
+                    key={cap}
+                    className="rounded-full border border-line bg-muted px-2.5 py-0.5 text-[11px] text-secondary"
+                  >
+                    {t(cap)}
+                  </li>
+                ))}
+              </ul>
+              <p className="text-secondary">
+                {t(
+                  "Akun dan kategori diambil secara dinamis saat alur kerja dijalankan. Anda tidak perlu mengedit shortcut secara manual saat menambahkan akun atau kategori baru."
+                )}
+              </p>
+              <p className="text-secondary">
+                {t(
+                  "Memerlukan perangkat Apple yang mendukung aplikasi Apple Shortcuts."
+                )}{" "}
+                {t(
+                  "Integrasi ini independen dan bukan produk tersertifikasi oleh Apple."
+                )}
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Expandable Release Notes */}
+        <div className="min-w-0 rounded-2xl border border-line bg-card">
+          <button
+            type="button"
+            aria-expanded={notesOpen}
+            aria-controls="apple-shortcut-release-notes"
+            onClick={() => setNotesOpen((prev) => !prev)}
+            className="flex min-h-11 w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-medium text-foreground"
+          >
+            <span>
+              {t("Catatan Rilis")} — {OFFICIAL_SHORTCUT_RELEASE_NOTES.version}
+            </span>
+            <ChevronDown
+              size={15}
+              aria-hidden="true"
+              className={`shrink-0 text-secondary transition-transform ${
+                notesOpen ? "rotate-180" : ""
+              }`}
+            />
+          </button>
+          {notesOpen && (
+            <div
+              id="apple-shortcut-release-notes"
+              className="space-y-2.5 border-t border-line px-4 py-3.5 text-xs text-secondary"
+            >
+              <div className="space-y-0.5">
+                <p className="font-medium text-foreground">
+                  {OFFICIAL_APPLE_SHORTCUT_NAME} ·{" "}
+                  {t(OFFICIAL_SHORTCUT_RELEASE_NOTES.title)}
+                </p>
+                <p className="text-secondary">
+                  {t(OFFICIAL_SHORTCUT_RELEASE_NOTES.releaseDate)}
+                </p>
+              </div>
+              <ul className="list-disc space-y-1 pl-4 text-foreground/90">
+                {OFFICIAL_SHORTCUT_RELEASE_NOTES.changes.map((item) => (
+                  <li key={item}>{t(item)}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+
+        {/* Collapsed Technical / Developer Details */}
+        <div className="min-w-0 rounded-2xl border border-line bg-card">
+          <button
+            type="button"
+            aria-expanded={devOpen}
+            aria-controls="apple-shortcut-dev-details"
+            onClick={() => setDevOpen((prev) => !prev)}
+            className="flex min-h-11 w-full items-center justify-between gap-2 px-4 py-2.5 text-left text-xs font-medium text-secondary"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Code2 size={14} aria-hidden="true" />
+              <span>{t("Detail Teknis / Pengembang")}</span>
+            </span>
+            <ChevronDown
+              size={15}
+              aria-hidden="true"
+              className={`shrink-0 text-secondary transition-transform ${
+                devOpen ? "rotate-180" : ""
+              }`}
+            />
+          </button>
+          {devOpen && (
+            <div
+              id="apple-shortcut-dev-details"
+              className="space-y-2 border-t border-line px-4 py-3.5 text-xs text-secondary"
+            >
+              <p>
+                {t(
+                  "Hanya hash SHA-256 yang disimpan di database. Token mentah tidak pernah disimpan atau ditampilkan ulang."
+                )}
+              </p>
+              <div className="space-y-1 overflow-x-auto rounded-xl bg-muted p-3 font-mono text-[11px] leading-relaxed text-secondary">
+                <div className="break-all">GET /api/shortcut/options</div>
+                <div className="break-all">
+                  POST /api/shortcut/ingest (atau Supabase Edge Function /functions/v1/shortcut-ingest)
+                </div>
+                <div className="break-all">
+                  Headers: Authorization: Bearer &lt;token&gt;, Idempotency-Key: &lt;UUID&gt;
+                </div>
+                <div className="break-all">
+                  JSON: {"{ \"mode\": \"shortcut_text\", \"text\": \"Kopi 25 ribu pakai BCA\" }"}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {!aiEntitled && (
@@ -551,9 +704,11 @@ const TOPIC_TITLES: Record<GuideTopicId, string> = {
 export function GuideModal({
   topic,
   onClose,
+  onOpenTokenManager,
 }: {
   topic: GuideTopicId;
   onClose: () => void;
+  onOpenTokenManager: () => void;
 }) {
   const [quickSubView, setQuickSubView] = useState<"main" | "samsung">("main");
 
@@ -578,7 +733,7 @@ export function GuideModal({
       {topic === "share-target" && <ShareTargetGuideBody onClose={onClose} />}
       {topic === "offline" && <OfflineGuideBody onClose={onClose} />}
       {topic === "apple-shortcuts" && (
-        <AppleShortcutsGuideBody onClose={onClose} />
+        <AppleShortcutsGuideBody onOpenTokenManager={onOpenTokenManager} />
       )}
     </Modal>
   );
