@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import {
   ChevronRight,
   CloudOff,
@@ -17,7 +17,14 @@ import {
 } from "@/lib/onboarding/guide-config";
 import { GuideModal } from "@/components/settings/GuideModal";
 
-const ENTRY_ICONS: Record<GuideTopicId, React.ComponentType<{ size?: number; className?: string; "aria-hidden"?: boolean }>> = {
+const ENTRY_ICONS: Record<
+  GuideTopicId,
+  React.ComponentType<{
+    size?: number;
+    className?: string;
+    "aria-hidden"?: boolean;
+  }>
+> = {
   install: Download,
   "quick-capture": Zap,
   "share-target": Share2,
@@ -25,10 +32,19 @@ const ENTRY_ICONS: Record<GuideTopicId, React.ComponentType<{ size?: number; cla
   "apple-shortcuts": Smartphone,
 };
 
-export function DuitPlusGuideHub() {
+interface DuitPlusGuideHubProps {
+  activeTopic: GuideTopicId | null;
+  onSelectTopic: (topic: GuideTopicId | null) => void;
+  onOpenTokenManagerFromGuide: () => void;
+}
+
+export function DuitPlusGuideHub({
+  activeTopic,
+  onSelectTopic,
+  onOpenTokenManagerFromGuide,
+}: DuitPlusGuideHubProps) {
   const { t } = useApp();
   const { platform, isStandalone, isInstalled } = usePwaInstall();
-  const [activeTopic, setActiveTopic] = useState<GuideTopicId | null>(null);
 
   const entries = getVisibleGuideEntries({
     platform,
@@ -54,7 +70,7 @@ export function DuitPlusGuideHub() {
               key={entry.id}
               type="button"
               data-testid={`guide-entry-${entry.id}`}
-              onClick={() => setActiveTopic(entry.id)}
+              onClick={() => onSelectTopic(entry.id)}
               className="flex min-h-14 w-full items-center justify-between gap-3 py-3.5 text-left transition-colors hover:text-primary focus-visible:outline-offset-2"
             >
               <div className="flex min-w-0 items-center gap-3">
@@ -81,7 +97,11 @@ export function DuitPlusGuideHub() {
       </div>
 
       {activeTopic && (
-        <GuideModal topic={activeTopic} onClose={() => setActiveTopic(null)} />
+        <GuideModal
+          topic={activeTopic}
+          onClose={() => onSelectTopic(null)}
+          onOpenTokenManager={onOpenTokenManagerFromGuide}
+        />
       )}
     </section>
   );

@@ -116,26 +116,29 @@ test.describe("Phase 5.1 — First-Party PWA Foundation", () => {
       ).toBe(true);
     }
 
-    // 6. Settings install entry (manual fallback when beforeinstallprompt is absent)
-    const installPanel = page.getByTestId("pwa-install-panel");
-    await expect(installPanel).toBeVisible();
-    await expect(installPanel).toContainText("Instal DuitPlus");
-    await expect(installPanel).toContainText(
-      "Tambahkan DuitPlus ke layar utama untuk akses yang lebih cepat."
-    );
-    await installPanel.scrollIntoViewIfNeeded();
-    await page.waitForTimeout(200);
+    // 6. Settings install entry (canonical via Guide Hub; manual fallback when beforeinstallprompt is absent)
+    await page.getByTestId("guide-entry-install").click();
+    const installView = page.getByTestId("guide-view-install");
+    await expect(installView).toBeVisible();
+    await expect(installView).toContainText(/Buka menu browser|Klik ikon instal/);
+    await page.waitForTimeout(240);
     await page.screenshot({
       path: path.join(EVIDENCE_DIR, "01-pwa-install-entry-light.png"),
     });
 
     // Dark mode Settings screenshot
+    await page.keyboard.press("Escape");
+    await expect(installView).toHaveCount(0);
     await page.getByRole("button", { name: /Gunakan tema gelap/i }).click();
     await expect(page.locator("html")).toHaveClass(/dark/);
     await page.waitForTimeout(200);
+    await page.getByTestId("guide-entry-install").click();
+    await page.waitForTimeout(240);
     await page.screenshot({
       path: path.join(EVIDENCE_DIR, "02-pwa-install-entry-dark.png"),
     });
+    await page.keyboard.press("Escape");
+    await expect(installView).toHaveCount(0);
 
     // Synthetic beforeinstallprompt flow: no unsolicited prompt, user click triggers prompt()
     await page.evaluate(() => {
@@ -149,13 +152,14 @@ test.describe("Phase 5.1 — First-Party PWA Foundation", () => {
       });
       window.dispatchEvent(evt);
     });
-    const installBtn = installPanel.getByRole("button", { name: "Instal DuitPlus" });
+    await page.getByTestId("guide-entry-install").click();
+    const installBtn = page.getByTestId("guide-install-native-btn");
     await expect(installBtn).toBeVisible();
     expect(
       await page.evaluate(() => (window as unknown as { __pwaPromptCalls: number }).__pwaPromptCalls)
     ).toBe(0);
     await installBtn.click();
-    await expect(installPanel).toContainText(/Pemasangan dibatalkan/i);
+    await expect(page.getByTestId("guide-view-install")).toContainText(/Pemasangan dibatalkan/i);
     expect(
       await page.evaluate(() => (window as unknown as { __pwaPromptCalls: number }).__pwaPromptCalls)
     ).toBe(1);
@@ -163,11 +167,10 @@ test.describe("Phase 5.1 — First-Party PWA Foundation", () => {
     // EN localization check
     await page.evaluate(() => window.localStorage.setItem("mtp-language", "en"));
     await page.reload({ waitUntil: "networkidle" });
-    await expect(page.getByTestId("pwa-install-panel")).toContainText("Install DuitPlus");
-    await expect(page.getByTestId("pwa-install-panel")).toContainText(
-      "Add DuitPlus to your home screen for faster access."
-    );
+    await page.getByTestId("guide-entry-install").click();
+    await expect(page.getByTestId("guide-view-install")).toContainText("Select Install DuitPlus.");
     await page.evaluate(() => window.localStorage.setItem("mtp-language", "id"));
+    await page.keyboard.press("Escape");
     await page.getByRole("button", { name: /Use light theme|Gunakan tema terang/i }).click();
 
     // 7. Standalone display mode emulation: hides install CTA & preserves responsive mobile UI
@@ -211,9 +214,9 @@ test.describe("Phase 5.1 — First-Party PWA Foundation", () => {
       path: path.join(EVIDENCE_DIR, "04-pwa-standalone-mobile-dark.png"),
     });
 
-    // Settings inside standalone MUST hide the install panel
+    // Settings inside standalone MUST hide the install entry
     await standalonePage.goto("/settings", { waitUntil: "networkidle" });
-    await expect(standalonePage.getByTestId("pwa-install-panel")).toHaveCount(0);
+    await expect(standalonePage.getByTestId("guide-entry-install")).toHaveCount(0);
 
     // Responsive overflow sweep on standalone authenticated Summary
     for (const width of [320, 375, 390, 430, 768, 1440]) {

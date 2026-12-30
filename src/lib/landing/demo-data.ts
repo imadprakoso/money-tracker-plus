@@ -182,8 +182,8 @@ export const FAQ_ITEMS: FAQItem[] = [
       en: "How do I use Apple Shortcuts?",
     },
     answer: {
-      id: "Buka Pengaturan → Integrasi & AI → Apple Shortcuts, buat token personal, lalu pasang shortcut resmi v1.1 dan tempel token tersebut.",
-      en: "Open Settings → Integrations & AI → Apple Shortcuts, generate a personal token, then install the official v1.1 Shortcut and paste the token.",
+      id: "Buka Pengaturan → Integrasi & AI → Token Personal, buat token personal, lalu pasang shortcut resmi v1.1 dari Panduan DuitPlus dan tempel token tersebut.",
+      en: "Open Settings → Integrations & AI → Personal Tokens, generate a personal token, then install the official v1.1 Shortcut from DuitPlus Guide and paste the token.",
     },
   },
   {

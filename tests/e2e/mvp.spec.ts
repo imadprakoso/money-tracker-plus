@@ -122,6 +122,7 @@ test.describe("Money Tracker+ MVP Vertical Slice & Responsive Layout", () => {
 
     // 7. Apple Shortcut Personal Token creation + /api/shortcut/ingest + Idempotency retry
     await page.goto("/settings");
+    await page.getByTestId("personal-tokens-trigger").click();
     await page.getByRole("button", { name: /Buat Token Baru/i }).click();
     const tokenCode = page.locator("code").filter({ hasText: /^mtp_live_/ }).first();
     await expect(tokenCode).toBeVisible();
