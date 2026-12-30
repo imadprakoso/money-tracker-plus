@@ -78,7 +78,7 @@ test.describe("Phase 5.6 — Offline Quick Capture & Network Resilience (real SW
     // 3. Settings -> default DISABLED -> capture Light & Dark screenshots -> enable & prepare
     await page.goto("/settings", { waitUntil: "networkidle" });
     await ensureActiveSw(page);
-    await expect(page.getByTestId("offline-settings-status")).toContainText("Nonaktif");
+    await expect(page.getByTestId("offline-settings-status")).toContainText("Belum aktif");
     await page.getByTestId("offline-settings-panel").scrollIntoViewIfNeeded();
     await page.screenshot({
       path: path.join(EVIDENCE_DIR, "01-offline-settings-light.png"),
@@ -96,7 +96,7 @@ test.describe("Phase 5.6 — Offline Quick Capture & Network Resilience (real SW
     await page.getByTestId("offline-settings-toggle").click();
     await expect(page.getByTestId("offline-enable-modal")).toBeVisible();
     await page.getByTestId("offline-enable-confirm").click();
-    await expect(page.getByTestId("offline-settings-status")).toContainText("Siap offline", {
+    await expect(page.getByTestId("offline-settings-status")).toContainText("Siap digunakan offline", {
       timeout: 15_000,
     });
 

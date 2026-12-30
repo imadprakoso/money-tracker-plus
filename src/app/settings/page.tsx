@@ -23,6 +23,7 @@ import {
 import { PwaInstallPanel } from "@/components/settings/PwaInstallPanel";
 import { LaunchPreferenceRow } from "@/components/settings/LaunchPreferenceRow";
 import { OfflineSettingsPanel } from "@/components/settings/OfflineSettingsPanel";
+import { DuitPlusGuideHub } from "@/components/settings/DuitPlusGuideHub";
 import {
   ManageReceiptsModal,
   type ReceiptListItem,
@@ -151,6 +152,8 @@ export default function SettingsPage() {
           </Link>
         </div>
       </section>
+
+      <DuitPlusGuideHub />
 
       <section aria-labelledby="profile-heading" className="space-y-3">
         <h2 id="profile-heading" className="px-1 text-lg font-medium">

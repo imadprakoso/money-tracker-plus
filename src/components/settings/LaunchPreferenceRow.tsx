@@ -10,6 +10,7 @@ import {
   writeLaunchPreferenceCookie,
   type PwaLaunchScreen,
 } from "@/lib/pwa/launch-preference";
+import { LAUNCH_PREFERENCE_CHANGED_EVENT } from "@/lib/onboarding/guide-config";
 
 export function LaunchPreferenceRow() {
   const { t } = useApp();
@@ -38,12 +39,17 @@ export function LaunchPreferenceRow() {
     const handlePageShow = () => {
       syncFromDevice();
     };
+    const handlePrefChanged = () => {
+      syncFromDevice();
+    };
 
     window.addEventListener("storage", handleStorage);
     window.addEventListener("pageshow", handlePageShow);
+    window.addEventListener(LAUNCH_PREFERENCE_CHANGED_EVENT, handlePrefChanged);
     return () => {
       window.removeEventListener("storage", handleStorage);
       window.removeEventListener("pageshow", handlePageShow);
+      window.removeEventListener(LAUNCH_PREFERENCE_CHANGED_EVENT, handlePrefChanged);
     };
   }, [syncFromDevice]);
 
@@ -53,6 +59,7 @@ export function LaunchPreferenceRow() {
       setLaunchScreen(next);
       setStorageError(false);
       setSavedNotice(next);
+      window.dispatchEvent(new Event(LAUNCH_PREFERENCE_CHANGED_EVENT));
     } else {
       setLaunchScreen(DEFAULT_PWA_LAUNCH_SCREEN);
       setStorageError(true);

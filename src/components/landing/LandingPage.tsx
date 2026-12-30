@@ -8,6 +8,7 @@ import { AppleShortcutsExperience } from "@/components/landing/AppleShortcutsExp
 import { ReceiptScanExperience } from "@/components/landing/ReceiptScanExperience";
 import { FinancialInsightsSection } from "@/components/landing/FinancialInsightsSection";
 import { MultiDeviceSection } from "@/components/landing/MultiDeviceSection";
+import { MobilePlatformsSection } from "@/components/landing/MobilePlatformsSection";
 import { PrivacyControlSection } from "@/components/landing/PrivacyControlSection";
 import { FAQSection } from "@/components/landing/FAQSection";
 import { FinalCTASection } from "@/components/landing/FinalCTASection";
@@ -32,6 +33,7 @@ export function LandingPage() {
           <ReceiptScanExperience />
           <FinancialInsightsSection />
           <MultiDeviceSection />
+          <MobilePlatformsSection />
           <PrivacyControlSection />
           <FAQSection />
           <FinalCTASection />
