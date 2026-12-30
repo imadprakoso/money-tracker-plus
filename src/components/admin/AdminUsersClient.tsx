@@ -14,9 +14,6 @@ export function AdminUsersClient() {
   const { session, t } = useApp();
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [status, setStatus] = useState<"all" | "active" | "suspended">("all");
-  const [ai, setAi] = useState<"all" | "enabled" | "disabled">("all");
-  const [sort, setSort] = useState<"newest" | "oldest">("newest");
   const [page, setPage] = useState(1);
 
   const [data, setData] = useState<AdminUsersListResponse | null>(null);
@@ -40,9 +37,7 @@ export function AdminUsersClient() {
     setError(null);
     const params = new URLSearchParams({
       search: debouncedSearch,
-      status,
-      ai,
-      sort,
+      sort: "newest",
       page: String(page),
       page_size: "20",
     });
@@ -62,7 +57,7 @@ export function AdminUsersClient() {
     } finally {
       setLoading(false);
     }
-  }, [ai, debouncedSearch, page, sort, status]);
+  }, [debouncedSearch, page]);
 
   useEffect(() => {
     void loadUsers();
@@ -71,10 +66,13 @@ export function AdminUsersClient() {
   const users = data?.users ?? [];
 
   return (
-    <div className="space-y-4">
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs font-medium text-secondary">
+    <div className="space-y-3 sm:space-y-4">
+      {/* Compact toolbar */}
+      <div className="flex items-center justify-between gap-3">
+        <p
+          data-testid="admin-users-count"
+          className="text-xs font-medium text-secondary"
+        >
           {loading
             ? t("Memuat data")
             : `${data?.total ?? 0} ${t("pengguna ditemukan")}`}
@@ -90,68 +88,23 @@ export function AdminUsersClient() {
         </button>
       </div>
 
-      {/* Filters */}
-      <div className="panel grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
-        <label className="relative flex items-center">
-          <Search
-            size={15}
-            aria-hidden="true"
-            className="pointer-events-none absolute left-3 text-secondary"
-          />
-          <input
-            type="search"
-            data-testid="admin-users-search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t("Cari nama atau email")}
-            className="control pl-9"
-          />
-        </label>
-
-        <select
-          aria-label={t("Status")}
-          data-testid="admin-users-status-filter"
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value as "all" | "active" | "suspended");
-            setPage(1);
-          }}
-          className="control"
-        >
-          <option value="all">{t("Semua status")}</option>
-          <option value="active">{t("Aktif")}</option>
-          <option value="suspended">{t("Dinonaktifkan")}</option>
-        </select>
-
-        <select
-          aria-label={t("Akses AI")}
-          data-testid="admin-users-ai-filter"
-          value={ai}
-          onChange={(e) => {
-            setAi(e.target.value as "all" | "enabled" | "disabled");
-            setPage(1);
-          }}
-          className="control"
-        >
-          <option value="all">{t("Semua akses AI")}</option>
-          <option value="enabled">{t("AI Aktif")}</option>
-          <option value="disabled">{t("AI Nonaktif")}</option>
-        </select>
-
-        <select
-          aria-label={t("Urutkan")}
-          data-testid="admin-users-sort"
-          value={sort}
-          onChange={(e) => {
-            setSort(e.target.value as "newest" | "oldest");
-            setPage(1);
-          }}
-          className="control"
-        >
-          <option value="newest">{t("Terbaru")}</option>
-          <option value="oldest">{t("Terlama")}</option>
-        </select>
-      </div>
+      {/* Standalone compact search */}
+      <label className="relative flex items-center md:max-w-sm">
+        <Search
+          size={15}
+          aria-hidden="true"
+          className="pointer-events-none absolute left-3.5 text-secondary"
+        />
+        <input
+          type="search"
+          data-testid="admin-users-search"
+          aria-label={t("Cari nama atau email")}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={t("Cari nama atau email")}
+          className="control min-h-11 pl-9"
+        />
+      </label>
 
       {error && (
         <p
@@ -296,7 +249,7 @@ export function AdminUsersClient() {
             type="button"
             disabled={page <= 1 || loading}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="quiet min-h-10 px-3 text-xs"
+            className="quiet min-h-11 px-3.5 text-xs"
           >
             {t("Sebelumnya")}
           </button>
@@ -307,7 +260,7 @@ export function AdminUsersClient() {
             type="button"
             disabled={page >= (data?.total_pages ?? 1) || loading}
             onClick={() => setPage((p) => p + 1)}
-            className="quiet min-h-10 px-3 text-xs"
+            className="quiet min-h-11 px-3.5 text-xs"
           >
             {t("Berikutnya")}
           </button>
