@@ -586,6 +586,15 @@ const EN_DICT: Record<string, string> = {
   "AI belum dikonfigurasi. Atur kunci API Gemini di Pengaturan terlebih dahulu.": "AI is not configured yet. Configure your Gemini API key in Settings first.",
   "Kembali ke Catat Cepat": "Back to Quick Capture",
   "Kembali ke Catat Manual": "Back to Manual Entry",
+  "Gambar diterima dari aplikasi lain.": "Image received from another app.",
+  "Hanya satu file gambar JPEG, PNG, atau WebP yang didukung.": "Only a single JPEG, PNG, or WebP image file is supported.",
+  "Bagikan satu gambar struk saja dalam satu waktu.": "Please share only one receipt image at a time.",
+  "Ukuran gambar maksimal 5 MB.": "Maximum image size is 5 MB.",
+  "Gambar yang dibagikan sudah kedaluwarsa. Silakan bagikan ulang.": "The shared image has expired. Please share it again.",
+  "Silakan masuk terlebih dahulu, lalu bagikan ulang foto struk Anda.": "Please sign in first, then share your receipt photo again.",
+  "Koneksi internet diperlukan untuk memverifikasi sesi. Coba bagikan ulang saat online.": "An internet connection is required to verify your session. Please share again when online.",
+  "Gagal menerima gambar dari aplikasi lain. Silakan coba bagikan ulang.": "Failed to receive the image from another app. Please try sharing again.",
+  "Buka ulang aplikasi DuitPlus terbaru, lalu bagikan ulang foto struk Anda.": "Reopen the latest DuitPlus app, then share your receipt photo again.",
 };
 
 export function translate(input: string, lang: Language): string {

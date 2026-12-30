@@ -1,10 +1,13 @@
-// Conservative Service Worker for DuitPlus (Phase 5.1)
+// Conservative Service Worker for DuitPlus (Phase 5.5)
 // STRICT ALLOWLIST ONLY: caches versioned immutable static chunks, public icons,
 // and network-first manifest.webmanifest.
-// NEVER caches /api/*, /auth/*, /login, /receipts, HTML navigations, RSC payloads,
-// Authorization requests, private/no-store responses, or any user financial data.
+// Handles same-origin POST /share-target strictly in-browser via temporary bounded
+// IndexedDB handoff (max 5 min, single-use, user-bound, fail-closed auth & entitlement).
+// NEVER forwards shared multipart image bodies to the server and NEVER caches
+// /api/*, /auth/*, /login, /launch, /receipts, /share-target, HTML navigations,
+// RSC payloads, Authorization requests, or private/no-store responses.
 
-const CACHE_NAME = "mtp-static-v6";
+const CACHE_NAME = "mtp-static-v7";
 const OWNED_PREFIXES = ["mtp-static-", "duitplus-static-"];
 const PUBLIC_ICON_ASSETS = [
   "/icon.svg",
@@ -17,7 +20,343 @@ const PUBLIC_ICON_ASSETS = [
   "/icons/shortcut-transfer-192.png",
 ];
 const MANIFEST_PATH = "/manifest.webmanifest";
-const SENSITIVE_PREFIXES = ["/api/", "/auth/", "/login", "/launch", "/receipts"];
+const SHARE_TARGET_PATH = "/share-target";
+const SENSITIVE_PREFIXES = [
+  "/api/",
+  "/auth/",
+  "/login",
+  "/launch",
+  "/receipts",
+  "/share-target",
+];
+
+// Temporary Share Target handoff DB (kept aligned with src/lib/pwa/share-target.ts)
+const SHARE_DB_NAME = "duitplus-share-handoff";
+const SHARE_DB_VERSION = 1;
+const SHARE_STORE_NAME = "pending_receipts";
+const SHARE_TTL_MS = 5 * 60 * 1000;
+const SHARE_MAX_RECORDS = 3;
+const SHARE_MAX_TOTAL_BYTES = 12 * 1024 * 1024;
+const SHARE_MAX_FILE_BYTES = 5 * 1024 * 1024;
+const SHARE_ALLOWED_MIMES = new Set(["image/jpeg", "image/png", "image/webp"]);
+
+function redirectNoStore(location) {
+  return new Response(null, {
+    status: 303,
+    headers: {
+      Location: location,
+      "Cache-Control": "private, no-store, max-age=0",
+      Pragma: "no-cache",
+    },
+  });
+}
+
+function shareErrorRedirect(code) {
+  if (code === "login_required") {
+    return redirectNoStore(
+      "/login?next=%2Fquick-capture%3Ftype%3Dreceipt&share_error=login_required"
+    );
+  }
+  return redirectNoStore(
+    `/quick-capture?type=receipt&share_error=${encodeURIComponent(code)}`
+  );
+}
+
+function generateOpaqueHandoffId() {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function normalizeShareMime(raw) {
+  const base = String(raw || "").split(";")[0].trim().toLowerCase();
+  return base === "image/jpg" ? "image/jpeg" : base;
+}
+
+function sniffShareMime(bytes) {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+function sanitizeFileName(rawName, mimeType) {
+  const ext =
+    mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg";
+  const cleaned = String(rawName || "")
+    .replace(/[/\\]/g, "_")
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim()
+    .slice(0, 80);
+  return cleaned || `shared-receipt.${ext}`;
+}
+
+function openShareDb() {
+  return new Promise((resolve, reject) => {
+    let req;
+    try {
+      req = indexedDB.open(SHARE_DB_NAME, SHARE_DB_VERSION);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(SHARE_STORE_NAME)) {
+        db.createObjectStore(SHARE_STORE_NAME, { keyPath: "id" });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error("IDB open failed"));
+    req.onblocked = () => reject(new Error("IDB blocked"));
+  });
+}
+
+function purgeExpiredSharesBestEffort() {
+  if (typeof indexedDB === "undefined") return Promise.resolve();
+  const now = Date.now();
+  return openShareDb()
+    .then(
+      (db) =>
+        new Promise((resolve) => {
+          try {
+            const tx = db.transaction(SHARE_STORE_NAME, "readwrite");
+            const store = tx.objectStore(SHARE_STORE_NAME);
+            const req = store.getAll();
+            req.onsuccess = () => {
+              const items = Array.isArray(req.result) ? req.result : [];
+              for (const rec of items) {
+                if (!rec || typeof rec.expiresAt !== "number" || rec.expiresAt <= now) {
+                  if (rec && rec.id) store.delete(rec.id);
+                }
+              }
+            };
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onerror = () => {
+              db.close();
+              resolve();
+            };
+            tx.onabort = () => {
+              db.close();
+              resolve();
+            };
+          } catch {
+            db.close();
+            resolve();
+          }
+        })
+    )
+    .catch(() => {});
+}
+
+async function persistShareHandoff(record) {
+  const db = await openShareDb();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(SHARE_STORE_NAME, "readwrite");
+      const store = tx.objectStore(SHARE_STORE_NAME);
+      const getAllReq = store.getAll();
+
+      getAllReq.onsuccess = () => {
+        const now = record.createdAt;
+        const existing = Array.isArray(getAllReq.result) ? getAllReq.result : [];
+        const survivors = [];
+
+        for (const rec of existing) {
+          if (
+            !rec ||
+            rec.userId !== record.userId ||
+            typeof rec.expiresAt !== "number" ||
+            rec.expiresAt <= now
+          ) {
+            if (rec && rec.id) store.delete(rec.id);
+          } else {
+            survivors.push(rec);
+          }
+        }
+
+        survivors.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+        let totalBytes =
+          record.sizeBytes +
+          survivors.reduce((sum, item) => sum + (item.sizeBytes || 0), 0);
+
+        while (
+          survivors.length >= SHARE_MAX_RECORDS ||
+          totalBytes > SHARE_MAX_TOTAL_BYTES
+        ) {
+          const oldest = survivors.shift();
+          if (!oldest) break;
+          store.delete(oldest.id);
+          totalBytes -= oldest.sizeBytes || 0;
+        }
+
+        store.put(record);
+      };
+
+      getAllReq.onerror = () => reject(getAllReq.error || new Error("IDB read failed"));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error("IDB write failed"));
+      tx.onabort = () => reject(tx.error || new Error("IDB write aborted"));
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function handleShareTargetPost(request) {
+  const contentType = (request.headers.get("content-type") || "").toLowerCase();
+  if (!contentType.includes("multipart/form-data")) {
+    return shareErrorRedirect("unsupported_file");
+  }
+
+  // Fail-closed authoritative auth + entitlement check BEFORE parsing/storing image
+  let sessionResp;
+  try {
+    sessionResp = await fetch("/api/auth/session", {
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+  } catch {
+    return shareErrorRedirect("offline");
+  }
+
+  if (sessionResp.status === 401) {
+    return shareErrorRedirect("login_required");
+  }
+  if (!sessionResp.ok) {
+    return shareErrorRedirect("offline");
+  }
+
+  let session;
+  try {
+    session = await sessionResp.json();
+  } catch {
+    return shareErrorRedirect("offline");
+  }
+
+  if (!session || session.authenticated !== true || !session.user || !session.user.id) {
+    return shareErrorRedirect("login_required");
+  }
+
+  if (!session.entitlements || session.entitlements.ai_receipt_scan !== true) {
+    return shareErrorRedirect("feature_locked");
+  }
+
+  let formData;
+  try {
+    formData = await request.formData();
+  } catch {
+    return shareErrorRedirect("unsupported_file");
+  }
+
+  const sharedFiles = [];
+  for (const [, value] of formData.entries()) {
+    if (
+      value &&
+      typeof value === "object" &&
+      typeof value.arrayBuffer === "function"
+    ) {
+      sharedFiles.push(value);
+    }
+  }
+
+  if (sharedFiles.length > 1) {
+    return shareErrorRedirect("multiple_files");
+  }
+  if (sharedFiles.length === 0) {
+    return shareErrorRedirect("unsupported_file");
+  }
+
+  const file = sharedFiles[0];
+  if (typeof file.size !== "number" || file.size <= 0) {
+    return shareErrorRedirect("unsupported_file");
+  }
+  if (file.size > SHARE_MAX_FILE_BYTES) {
+    return shareErrorRedirect("file_too_large");
+  }
+
+  let buffer;
+  try {
+    buffer = await file.arrayBuffer();
+  } catch {
+    return shareErrorRedirect("unsupported_file");
+  }
+
+  if (!buffer || buffer.byteLength <= 0) {
+    return shareErrorRedirect("unsupported_file");
+  }
+  if (buffer.byteLength > SHARE_MAX_FILE_BYTES) {
+    return shareErrorRedirect("file_too_large");
+  }
+
+  const sniffed = sniffShareMime(new Uint8Array(buffer));
+  if (!sniffed) {
+    return shareErrorRedirect("unsupported_file");
+  }
+
+  const claimed = normalizeShareMime(file.type);
+  if (claimed && claimed !== "application/octet-stream") {
+    if (!SHARE_ALLOWED_MIMES.has(claimed) || claimed !== sniffed) {
+      return shareErrorRedirect("unsupported_file");
+    }
+  }
+
+  const id = generateOpaqueHandoffId();
+  const createdAt = Date.now();
+  const record = {
+    id,
+    userId: String(session.user.id),
+    fileName: sanitizeFileName(file.name, sniffed),
+    mimeType: sniffed,
+    sizeBytes: buffer.byteLength,
+    buffer,
+    createdAt,
+    expiresAt: createdAt + SHARE_TTL_MS,
+  };
+
+  try {
+    await persistShareHandoff(record);
+  } catch {
+    return shareErrorRedirect("handoff_failed");
+  }
+
+  return redirectNoStore(
+    `/quick-capture?type=receipt&share=${encodeURIComponent(id)}`
+  );
+}
 
 function isCacheableResponse(resp) {
   if (!resp || !resp.ok || resp.type !== "basic") return false;
@@ -71,17 +410,20 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter(
-            (key) =>
-              key !== CACHE_NAME &&
-              OWNED_PREFIXES.some((prefix) => key.startsWith(prefix))
-          )
-          .map((key) => caches.delete(key))
-      )
-    )
+    Promise.all([
+      caches.keys().then((keys) =>
+        Promise.all(
+          keys
+            .filter(
+              (key) =>
+                key !== CACHE_NAME &&
+                OWNED_PREFIXES.some((prefix) => key.startsWith(prefix))
+            )
+            .map((key) => caches.delete(key))
+        )
+      ),
+      purgeExpiredSharesBestEffort(),
+    ])
   );
   self.clients.claim();
 });
@@ -91,6 +433,16 @@ self.addEventListener("fetch", (event) => {
   try {
     url = new URL(event.request.url);
   } catch {
+    return;
+  }
+
+  // Intercept exact same-origin POST /share-target BEFORE generic bypass logic
+  if (
+    event.request.method === "POST" &&
+    url.origin === self.location.origin &&
+    url.pathname === SHARE_TARGET_PATH
+  ) {
+    event.respondWith(handleShareTargetPost(event.request));
     return;
   }
 

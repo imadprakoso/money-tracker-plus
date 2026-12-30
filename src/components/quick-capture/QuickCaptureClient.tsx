@@ -32,6 +32,7 @@ import { FeedbackPanel, InlineFeedback } from "@/components/ui/Feedback";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { parseAmountInputToMinor } from "@/components/ui/formatters";
 import { QuickCaptureReceiptFlow } from "@/components/quick-capture/QuickCaptureReceiptFlow";
+import type { ShareErrorCode } from "@/lib/pwa/share-target";
 
 const QUICK_CAPTURE_TIMEOUT_MS = 15_000;
 
@@ -78,9 +79,15 @@ const TYPE_META: Record<
 export function QuickCaptureClient({
   initialType,
   aiReceiptEntitled = false,
+  currentUserId = null,
+  initialShareId = null,
+  initialShareError = null,
 }: {
   initialType: QuickCaptureEntryType | null;
   aiReceiptEntitled?: boolean;
+  currentUserId?: string | null;
+  initialShareId?: string | null;
+  initialShareError?: ShareErrorCode | null;
 }) {
   const router = useRouter();
   const { currency, session, sessionLoading, formatMoney, t } = useApp();
@@ -770,6 +777,9 @@ export function QuickCaptureClient({
               currency={currency}
               loadingMeta={loadingMeta}
               metaError={metaError}
+              currentUserId={currentUserId}
+              initialShareId={initialShareId}
+              initialShareError={initialShareError}
               onReloadMeta={() => void loadMetadata()}
               onEntitlementRevoked={() => {
                 setReceiptEntitled(false);

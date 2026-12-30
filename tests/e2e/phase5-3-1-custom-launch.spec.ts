@@ -52,7 +52,7 @@ test.describe("Phase 5.3.1 — Customizable PWA Launch Experience", () => {
     expect(swRes.status()).toBe(200);
     expect(swRes.headers()["cache-control"] ?? "").toContain("no-store");
     const swText = await swRes.text();
-    expect(swText).toContain('const CACHE_NAME = "mtp-static-v6"');
+    expect(swText).toContain('const CACHE_NAME = "mtp-static-v7"');
     expect(swText).toContain('"/launch"');
 
     // 2. Unauthenticated "/" still renders Landing Page V2 (never redirects to /launch or /quick-capture)
@@ -322,7 +322,7 @@ test.describe("Phase 5.3.1 — Customizable PWA Launch Experience", () => {
       }
       return { keys, entries };
     });
-    expect(cacheAudit.keys).toContain("mtp-static-v6");
+    expect(cacheAudit.keys).toContain("mtp-static-v7");
     for (const p of cacheAudit.entries) {
       expect(p.startsWith("/launch"), `must never cache /launch: ${p}`).toBe(false);
       expect(p.startsWith("/api/"), `must never cache /api/: ${p}`).toBe(false);

@@ -77,7 +77,7 @@ describe("Phase 5.1 — Web App Manifest & PNG app icons", () => {
     expect(manifest.background_color).toBe("#ffffff");
     expect(manifest.theme_color).toBe("#525252");
     expect(manifest.prefer_related_applications).toBe(false);
-    expect(manifest.share_target).toBeUndefined();
+    expect(manifest.share_target).toBeDefined();
     expect(raw).not.toMatch(/Money Tracker\+|Money\+/i);
 
     // Phase 5.3: exactly three Android home screen shortcuts in priority order
@@ -170,6 +170,8 @@ describe("Phase 5.1 — Service Worker strict cache policy", () => {
       { method: "GET", url: `${origin}/launch` },
       { method: "GET", url: `${origin}/launch?_rsc=abc` },
       { method: "GET", url: `${origin}/receipts/abc.jpg` },
+      { method: "POST", url: `${origin}/share-target` },
+      { method: "GET", url: `${origin}/share-target` },
       { method: "GET", url: `${origin}/`, mode: "navigate" },
       { method: "GET", url: `${origin}/transactions`, accept: "text/html" },
       { method: "GET", url: `${origin}/?_rsc=abc` },
