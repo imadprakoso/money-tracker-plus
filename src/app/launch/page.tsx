@@ -3,6 +3,7 @@ import React from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth";
+import { lookupUserAccountControl } from "@/lib/admin/auth";
 import { LaunchResolver } from "@/components/pwa/LaunchResolver";
 import {
   parseOptionalLaunchPreference,
@@ -25,6 +26,12 @@ export default async function LaunchPage() {
   let user = null;
   try {
     user = await getSessionUser();
+    if (user) {
+      const controlLookup = await lookupUserAccountControl(user.id);
+      if (controlLookup.dbError || controlLookup.control.status === "suspended") {
+        user = null;
+      }
+    }
   } catch {
     user = null;
   }

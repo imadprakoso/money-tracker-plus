@@ -389,6 +389,13 @@ describe("Blocker 1: User-Scoped Repository Boundary & Dedicated AI Config Store
           }),
         };
       }
+      if (table === "user_account_controls") {
+        return {
+          select: vi.fn().mockReturnThis(),
+          eq: vi.fn().mockReturnThis(),
+          maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+        };
+      }
       if (table === "audit_logs") {
         return {
           insert: vi.fn().mockImplementation(async () => auditResult),

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import React from "react";
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth";
+import { lookupUserAccountControl } from "@/lib/admin/auth";
 import {
   FEATURE_AI_RECEIPT_SCAN,
   hasFeatureEntitlement,
@@ -35,6 +36,12 @@ export default async function QuickCapturePage({
   let user = null;
   try {
     user = await getSessionUser();
+    if (user) {
+      const controlLookup = await lookupUserAccountControl(user.id);
+      if (controlLookup.dbError || controlLookup.control.status === "suspended") {
+        user = null;
+      }
+    }
   } catch {
     user = null;
   }

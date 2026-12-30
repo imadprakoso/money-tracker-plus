@@ -100,7 +100,10 @@ SET
 CREATE TABLE IF NOT EXISTS public.admin_audit_logs (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   admin_user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE RESTRICT,
-  target_user_id uuid NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  -- Stored as an immutable historical UUID (no ON DELETE SET NULL FK) so deleting
+  -- disposable QA accounts from auth.users never conflicts with the append-only trigger
+  -- or mutates historical audit rows.
+  target_user_id uuid NULL,
   action text NOT NULL CHECK (
     action IN (
       'USER_CREATED',

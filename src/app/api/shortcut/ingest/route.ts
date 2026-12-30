@@ -5,7 +5,11 @@ import {
   FEATURE_AI_RECEIPT_SCAN,
   requireFeatureEntitlement,
 } from "@/lib/entitlements";
-import { ACCOUNT_SUSPENDED_CODE, isUserSuspended } from "@/lib/admin/auth";
+import {
+  ACCOUNT_STATUS_UNAVAILABLE_CODE,
+  ACCOUNT_SUSPENDED_CODE,
+  lookupUserAccountControl,
+} from "@/lib/admin/auth";
 import { isAllowedProvider, isReceiptMimeSupported } from "@/lib/ai/registry";
 import { AiCapabilityUnsupportedError } from "@/lib/ai/types";
 import { AiUnavailableError, ConfigurationError } from "@/lib/config";
@@ -145,7 +149,17 @@ export async function POST(req: NextRequest) {
 
   const { owner_id: ownerId, token } = verified;
 
-  if (await isUserSuspended(ownerId)) {
+  const controlLookup = await lookupUserAccountControl(ownerId);
+  if (controlLookup.dbError || controlLookup.serviceUnavailable) {
+    return NextResponse.json(
+      {
+        code: ACCOUNT_STATUS_UNAVAILABLE_CODE,
+        message: "Account status verification is temporarily unavailable.",
+      },
+      { status: 503, headers: { "Cache-Control": "private, no-store, max-age=0" } }
+    );
+  }
+  if (controlLookup.control.status === "suspended") {
     return NextResponse.json(
       { code: ACCOUNT_SUSPENDED_CODE, message: "Account is suspended." },
       { status: 403, headers: { "Cache-Control": "private, no-store, max-age=0" } }

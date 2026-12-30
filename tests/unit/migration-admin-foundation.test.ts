@@ -42,6 +42,10 @@ describe("Migration 202612300001_admin_foundation_v1.sql invariants", () => {
 
   it("creates strictly isolated append-only admin_audit_logs with zero client grants", () => {
     expect(sql).toContain("CREATE TABLE IF NOT EXISTS public.admin_audit_logs");
+    expect(sql).toContain("target_user_id uuid NULL,");
+    expect(sql).not.toMatch(
+      /target_user_id\s+uuid\s+NULL\s+REFERENCES\s+auth\.users\(id\)\s+ON\s+DELETE\s+SET\s+NULL/i
+    );
     for (const action of [
       "USER_CREATED",
       "USER_SUSPENDED",

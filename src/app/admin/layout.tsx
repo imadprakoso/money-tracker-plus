@@ -1,7 +1,7 @@
 import React from "react";
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth";
-import { getUserAccountControl } from "@/lib/admin/auth";
+import { lookupUserAccountControl } from "@/lib/admin/auth";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { AdminAccessDenied } from "@/components/admin/AdminAccessDenied";
 
@@ -17,8 +17,13 @@ export default async function AdminLayout({
     redirect("/login?next=/admin");
   }
 
-  const control = await getUserAccountControl(user.id);
-  if (control.status === "suspended" || control.role !== "admin") {
+  const lookup = await lookupUserAccountControl(user.id);
+  if (
+    lookup.serviceUnavailable ||
+    lookup.dbError ||
+    lookup.control.status === "suspended" ||
+    lookup.control.role !== "admin"
+  ) {
     return <AdminAccessDenied />;
   }
 

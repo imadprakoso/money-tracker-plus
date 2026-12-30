@@ -33,6 +33,15 @@ export const ACCOUNT_SUSPENDED_MESSAGE =
 export const ADMIN_FORBIDDEN_CODE = "admin_forbidden" as const;
 export const ADMIN_FORBIDDEN_MESSAGE = "Akses administrator ditolak.";
 
+export const ADMIN_AUTH_UNAVAILABLE_CODE = "admin_auth_unavailable" as const;
+export const ACCOUNT_STATUS_UNAVAILABLE_CODE = "account_status_unavailable" as const;
+
+export interface AccountControlLookup {
+  control: UserAccountControl;
+  serviceUnavailable: boolean;
+  dbError: boolean;
+}
+
 function defaultMemberControl(userId: string): UserAccountControl {
   const ts = new Date().toISOString();
   return {
@@ -61,11 +70,94 @@ function isMissingControlsTableError(
   error: { code?: string; message?: string } | null
 ): boolean {
   if (!error) return false;
-  return (
-    error.code === "42P01" ||
-    error.code === "PGRST205" ||
-    Boolean(error.message && error.message.includes("user_account_controls"))
-  );
+  return error.code === "42P01" || error.code === "PGRST205";
+}
+
+/**
+ * Authoritative server-side lookup for a user's role, account status, and
+ * initial-password flag. Never reads editable user_metadata or client state.
+ * Distinguishes missing table (42P01 / PGRST205) from real DB errors and
+ * unavailable privileged configuration so callers can fail closed.
+ */
+export async function lookupUserAccountControl(
+  userId: string | null | undefined
+): Promise<AccountControlLookup> {
+  if (!userId || !userId.trim()) {
+    return {
+      control: defaultMemberControl(""),
+      serviceUnavailable: false,
+      dbError: false,
+    };
+  }
+
+  if (resolveDataProvider() === "supabase") {
+    const svc = getPrivilegedClientOrNull();
+    if (!svc) {
+      return {
+        control: defaultMemberControl(userId),
+        serviceUnavailable: true,
+        dbError: false,
+      };
+    }
+    try {
+      const { data, error } = await svc
+        .from("user_account_controls")
+        .select("*")
+        .eq("user_id", userId)
+        .maybeSingle();
+
+      if (error) {
+        if (isMissingControlsTableError(error)) {
+          return {
+            control: defaultMemberControl(userId),
+            serviceUnavailable: false,
+            dbError: false,
+          };
+        }
+        return {
+          control: defaultMemberControl(userId),
+          serviceUnavailable: false,
+          dbError: true,
+        };
+      }
+
+      if (!data) {
+        return {
+          control: defaultMemberControl(userId),
+          serviceUnavailable: false,
+          dbError: false,
+        };
+      }
+
+      return {
+        control: {
+          user_id: data.user_id,
+          role: data.role === "admin" ? "admin" : "member",
+          status: data.status === "suspended" ? "suspended" : "active",
+          suspended_at: data.suspended_at ?? null,
+          suspended_by: data.suspended_by ?? null,
+          suspension_reason: data.suspension_reason ?? null,
+          must_change_password: data.must_change_password === true,
+          created_at: data.created_at,
+          updated_at: data.updated_at,
+        },
+        serviceUnavailable: false,
+        dbError: false,
+      };
+    } catch {
+      return {
+        control: defaultMemberControl(userId),
+        serviceUnavailable: false,
+        dbError: true,
+      };
+    }
+  }
+
+  return {
+    control: await getLocalRepository().getAccountControl(userId),
+    serviceUnavailable: false,
+    dbError: false,
+  };
 }
 
 /**
@@ -76,44 +168,7 @@ function isMissingControlsTableError(
 export async function getUserAccountControl(
   userId: string | null | undefined
 ): Promise<UserAccountControl> {
-  if (!userId || !userId.trim()) {
-    return defaultMemberControl("");
-  }
-
-  if (resolveDataProvider() === "supabase") {
-    const svc = getPrivilegedClientOrNull();
-    if (!svc) return defaultMemberControl(userId);
-    try {
-      const { data, error } = await svc
-        .from("user_account_controls")
-        .select("*")
-        .eq("user_id", userId)
-        .maybeSingle();
-
-      if (error || !data) {
-        if (isMissingControlsTableError(error)) {
-          return defaultMemberControl(userId);
-        }
-        return defaultMemberControl(userId);
-      }
-
-      return {
-        user_id: data.user_id,
-        role: data.role === "admin" ? "admin" : "member",
-        status: data.status === "suspended" ? "suspended" : "active",
-        suspended_at: data.suspended_at ?? null,
-        suspended_by: data.suspended_by ?? null,
-        suspension_reason: data.suspension_reason ?? null,
-        must_change_password: data.must_change_password === true,
-        created_at: data.created_at,
-        updated_at: data.updated_at,
-      };
-    } catch {
-      return defaultMemberControl(userId);
-    }
-  }
-
-  return getLocalRepository().getAccountControl(userId);
+  return (await lookupUserAccountControl(userId)).control;
 }
 
 export async function isUserSuspended(
@@ -169,7 +224,19 @@ export async function requireAdminUser(
     return auth;
   }
 
-  const control = await getUserAccountControl(auth.user.id);
+  const lookup = await lookupUserAccountControl(auth.user.id);
+  if (lookup.serviceUnavailable || lookup.dbError) {
+    return {
+      response: noStoreJson(
+        {
+          code: ADMIN_AUTH_UNAVAILABLE_CODE,
+          error: "Layanan otorisasi administrator sedang tidak tersedia.",
+        },
+        { status: 503 }
+      ),
+    };
+  }
+  const { control } = lookup;
   if (control.status === "suspended") {
     return {
       response: noStoreJson(
