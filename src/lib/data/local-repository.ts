@@ -93,12 +93,31 @@ import type {
   UpsertAiProviderConfigInput,
 } from "./types";
 
+import type {
+  AdminAuditAction,
+  AdminAuditOutcome,
+  AdminUserSummary,
+  UserAccountControl,
+} from "@/lib/admin/types";
+
 export interface FeatureEntitlementRecord {
   user_id: string;
   feature_key: string;
   enabled: boolean;
   granted_at: string | null;
   updated_at: string;
+}
+
+export interface LocalAdminAuditRecord {
+  id: string;
+  admin_user_id: string;
+  target_user_id: string | null;
+  action: AdminAuditAction;
+  outcome: AdminAuditOutcome;
+  before_state: Record<string, unknown> | null;
+  after_state: Record<string, unknown> | null;
+  metadata: Record<string, unknown> | null;
+  created_at: string;
 }
 
 interface LocalStoreData {
@@ -114,6 +133,8 @@ interface LocalStoreData {
   ai_extraction_jobs: AiExtractionJob[];
   ai_provider_configs?: AiProviderConfigRecord[];
   user_feature_entitlements?: FeatureEntitlementRecord[];
+  user_account_controls?: Record<string, UserAccountControl>;
+  admin_audit_logs?: LocalAdminAuditRecord[];
   import_jobs: ImportJob[];
   personal_api_tokens: PersonalApiToken[];
   account_reconciliations?: AccountReconciliation[];
@@ -450,14 +471,40 @@ export class LocalLedgerRepository implements LedgerRepository {
   private ensureInitialized() {
     if (!isDemoAuthEnabled()) return;
     const store = this.readStore();
+    let changed = false;
     if (!store.users.some((u) => u.id === DEFAULT_DEMO_ID)) {
+      const ts = nowIso();
       store.users.push({
         id: DEFAULT_DEMO_ID,
         email: DEFAULT_DEMO_EMAIL,
         password_hash: hashPassword("DemoPass123!"),
-        created_at: nowIso(),
+        created_at: ts,
+        last_sign_in_at: ts,
+        email_verified: true,
       });
       this.seedOwnerData(store, DEFAULT_DEMO_ID, DEFAULT_DEMO_EMAIL, "Owner", true);
+      changed = true;
+    }
+    if (!store.user_account_controls) {
+      store.user_account_controls = {};
+      changed = true;
+    }
+    if (!store.user_account_controls[DEFAULT_DEMO_ID]) {
+      const ts = nowIso();
+      store.user_account_controls[DEFAULT_DEMO_ID] = {
+        user_id: DEFAULT_DEMO_ID,
+        role: "admin",
+        status: "active",
+        suspended_at: null,
+        suspended_by: null,
+        suspension_reason: null,
+        must_change_password: false,
+        created_at: ts,
+        updated_at: ts,
+      };
+      changed = true;
+    }
+    if (changed) {
       this.writeStore(store);
     }
   }
@@ -471,6 +518,14 @@ export class LocalLedgerRepository implements LedgerRepository {
       return null;
     }
     if (!verifyPassword(password, user.password_hash)) return null;
+    await this.withLock(() => {
+      const latest = this.readStore();
+      const target = latest.users.find((u) => u.id === user.id);
+      if (target) {
+        target.last_sign_in_at = nowIso();
+        this.writeStore(latest);
+      }
+    });
     return { id: user.id, email: user.email };
   }
 
@@ -3290,5 +3345,199 @@ export class LocalLedgerRepository implements LedgerRepository {
       this.writeStore(store);
       return created;
     });
+  }
+
+  async getAccountControl(userId: string): Promise<UserAccountControl> {
+    const store = this.readStore();
+    const existing = store.user_account_controls?.[userId];
+    if (existing) return existing;
+    const ts = nowIso();
+    return {
+      user_id: userId,
+      role: userId === DEFAULT_DEMO_ID && isDemoAuthEnabled() ? "admin" : "member",
+      status: "active",
+      suspended_at: null,
+      suspended_by: null,
+      suspension_reason: null,
+      must_change_password: false,
+      created_at: ts,
+      updated_at: ts,
+    };
+  }
+
+  async setAccountControl(
+    userId: string,
+    patch: Partial<
+      Pick<
+        UserAccountControl,
+        | "role"
+        | "status"
+        | "suspended_at"
+        | "suspended_by"
+        | "suspension_reason"
+        | "must_change_password"
+      >
+    >
+  ): Promise<UserAccountControl> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      if (!store.user_account_controls) {
+        store.user_account_controls = {};
+      }
+      const ts = nowIso();
+      const prev: UserAccountControl = store.user_account_controls[userId] ?? {
+        user_id: userId,
+        role: userId === DEFAULT_DEMO_ID && isDemoAuthEnabled() ? "admin" : "member",
+        status: "active",
+        suspended_at: null,
+        suspended_by: null,
+        suspension_reason: null,
+        must_change_password: false,
+        created_at: ts,
+        updated_at: ts,
+      };
+      const next: UserAccountControl = {
+        ...prev,
+        ...patch,
+        user_id: userId,
+        updated_at: ts,
+      };
+      store.user_account_controls[userId] = next;
+      this.writeStore(store);
+      return next;
+    });
+  }
+
+  async findLocalUserById(userId: string): Promise<LocalAuthUser | null> {
+    const store = this.readStore();
+    return store.users.find((u) => u.id === userId) ?? null;
+  }
+
+  async listLocalUsersForAdmin(): Promise<AdminUserSummary[]> {
+    const store = this.readStore();
+    const controls = store.user_account_controls ?? {};
+    const entitlements = store.user_feature_entitlements ?? [];
+    const profiles = store.profiles ?? [];
+    const profileMap = new Map(profiles.map((p) => [p.id, p]));
+    const aiSet = new Set(
+      entitlements
+        .filter((e) => e.feature_key === "ai_receipt_scan" && e.enabled)
+        .map((e) => e.user_id)
+    );
+
+    return store.users.map((u) => {
+      const prof = profileMap.get(u.id);
+      const ctrl = controls[u.id];
+      const isDemoOwner = u.id === DEFAULT_DEMO_ID && isDemoAuthEnabled();
+      return {
+        id: u.id,
+        display_name: prof?.display_name || u.email.split("@")[0] || "Member",
+        email: u.email,
+        created_at: u.created_at,
+        last_sign_in_at: u.last_sign_in_at ?? null,
+        email_verified: u.email_verified ?? true,
+        role: ctrl?.role ?? (isDemoOwner ? "admin" : "member"),
+        status: ctrl?.status ?? "active",
+        suspended_at: ctrl?.suspended_at ?? null,
+        suspension_reason: ctrl?.suspension_reason ?? null,
+        must_change_password: ctrl?.must_change_password ?? false,
+        ai_receipt_scan: aiSet.has(u.id),
+        is_initial_owner: isDemoOwner,
+      };
+    });
+  }
+
+  async createLocalUserByAdmin(input: {
+    email: string;
+    password: string;
+    displayName: string;
+    aiReceiptScan: boolean;
+  }): Promise<AdminUserSummary> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      const normalized = input.email.trim().toLowerCase();
+      if (store.users.some((u) => u.email.toLowerCase() === normalized)) {
+        throw new ConflictError("Email sudah terdaftar.");
+      }
+      const id = crypto.randomUUID();
+      const ts = nowIso();
+      store.users.push({
+        id,
+        email: normalized,
+        password_hash: hashPassword(input.password),
+        created_at: ts,
+        last_sign_in_at: null,
+        email_verified: true,
+      });
+      this.seedOwnerData(store, id, normalized, input.displayName, false);
+      if (!store.user_account_controls) {
+        store.user_account_controls = {};
+      }
+      store.user_account_controls[id] = {
+        user_id: id,
+        role: "member",
+        status: "active",
+        suspended_at: null,
+        suspended_by: null,
+        suspension_reason: null,
+        must_change_password: true,
+        created_at: ts,
+        updated_at: ts,
+      };
+      if (input.aiReceiptScan) {
+        if (!store.user_feature_entitlements) {
+          store.user_feature_entitlements = [];
+        }
+        store.user_feature_entitlements.push({
+          user_id: id,
+          feature_key: "ai_receipt_scan",
+          enabled: true,
+          granted_at: ts,
+          updated_at: ts,
+        });
+      }
+      this.writeStore(store);
+      return {
+        id,
+        display_name: input.displayName,
+        email: normalized,
+        created_at: ts,
+        last_sign_in_at: null,
+        email_verified: true,
+        role: "member",
+        status: "active",
+        suspended_at: null,
+        suspension_reason: null,
+        must_change_password: true,
+        ai_receipt_scan: input.aiReceiptScan,
+        is_initial_owner: false,
+      };
+    });
+  }
+
+  async appendAdminAuditLog(
+    entry: Omit<LocalAdminAuditRecord, "id" | "created_at">
+  ): Promise<LocalAdminAuditRecord> {
+    return this.withLock(() => {
+      const store = this.readStore();
+      if (!store.admin_audit_logs) {
+        store.admin_audit_logs = [];
+      }
+      const created: LocalAdminAuditRecord = {
+        id: crypto.randomUUID(),
+        created_at: nowIso(),
+        ...entry,
+      };
+      store.admin_audit_logs.unshift(created);
+      this.writeStore(store);
+      return created;
+    });
+  }
+
+  async listAdminAuditLogs(): Promise<LocalAdminAuditRecord[]> {
+    const store = this.readStore();
+    return [...(store.admin_audit_logs ?? [])].sort(
+      (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)
+    );
   }
 }

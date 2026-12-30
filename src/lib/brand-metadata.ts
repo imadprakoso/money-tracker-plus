@@ -65,6 +65,15 @@ export function resolveDocumentTitle({
   if (pathname === "/import") {
     return formatPageTitle(isEn ? "Import CSV" : "Impor CSV");
   }
+  if (pathname === "/admin/users") {
+    return formatPageTitle(isEn ? "Admin Users" : "Pengguna Admin");
+  }
+  if (pathname === "/admin/activity") {
+    return formatPageTitle(isEn ? "Admin Activity" : "Aktivitas Admin");
+  }
+  if (pathname.startsWith("/admin")) {
+    return formatPageTitle(isEn ? "Administration" : "Administrasi");
+  }
 
   if (pathname === "/" && authenticated) {
     return formatPageTitle(isEn ? "Summary" : "Ringkasan");

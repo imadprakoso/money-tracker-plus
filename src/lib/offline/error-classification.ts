@@ -63,6 +63,14 @@ export function classifyHttpSyncError(params: {
   }
 
   if (httpStatus === 403) {
+    if (code === "account_suspended") {
+      return {
+        status: "auth_required",
+        code: "auth_required",
+        retryAfterMs: null,
+        shouldHaltBatch: true,
+      };
+    }
     return {
       status: "needs_review",
       code: code === "owner_mismatch" ? "owner_mismatch" : "forbidden",

@@ -6,6 +6,7 @@ import {
 } from "@/lib/supabase/server";
 import { ConfigurationError, resolveDataProvider } from "@/lib/config";
 import { requireSessionUser } from "@/lib/auth";
+import { clearMustChangePasswordBestEffort } from "@/lib/admin/auth";
 import { getRepository } from "@/lib/data";
 import { applyNoStoreHeaders, noStoreJson, verifySameOrigin } from "@/lib/http";
 
@@ -175,6 +176,8 @@ export async function POST(req: NextRequest) {
       otherSessionsRevoked = false;
     }
 
+    await clearMustChangePasswordBestEffort(auth.user.id);
+
     return noStoreJson({
       ok: true,
       other_sessions_revoked: otherSessionsRevoked,
@@ -190,6 +193,8 @@ export async function POST(req: NextRequest) {
       { status: 404 }
     );
   }
+
+  await clearMustChangePasswordBestEffort(auth.user.id);
 
   return noStoreJson({
     ok: true,

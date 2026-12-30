@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
+import { lookupUserAccountControl } from "@/lib/admin/auth";
 import {
   FEATURE_AI_RECEIPT_SCAN,
   hasFeatureEntitlement,
@@ -29,6 +30,12 @@ export async function POST(req: NextRequest) {
   let user = null;
   try {
     user = await getSessionUser();
+    if (user) {
+      const controlLookup = await lookupUserAccountControl(user.id);
+      if (controlLookup.dbError || controlLookup.control.status === "suspended") {
+        user = null;
+      }
+    }
   } catch {
     user = null;
   }
@@ -58,6 +65,12 @@ export async function GET(req: NextRequest) {
   let user = null;
   try {
     user = await getSessionUser();
+    if (user) {
+      const controlLookup = await lookupUserAccountControl(user.id);
+      if (controlLookup.dbError || controlLookup.control.status === "suspended") {
+        user = null;
+      }
+    }
   } catch {
     user = null;
   }

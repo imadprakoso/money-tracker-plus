@@ -377,8 +377,10 @@ describe("Cycle 2: /api/ai/parse-text Rate-Limit & User-Scoped Ledger Boundary",
       p_window_seconds: 60,
     });
 
-    // Ledger tables read/written strictly on userClient, never adminClient
-    expect(adminClientFromMock).not.toHaveBeenCalled();
+    // Ledger tables read/written strictly on userClient; adminClient only checks account status control
+    expect(adminClientFromMock.mock.calls.map((c) => c[0])).toEqual([
+      "user_account_controls",
+    ]);
     expect(userClientFromMock).toHaveBeenCalledWith("accounts");
     expect(userClientFromMock).toHaveBeenCalledWith("categories");
     expect(userClientFromMock).toHaveBeenCalledWith("transactions");
@@ -563,8 +565,9 @@ describe("Cycle 3: /api/receipts/upload Rate-Limit & User-Scoped Ledger/Storage 
       p_window_seconds: 60,
     });
 
-    // Receipt storage & ledger ops stay strictly on userClient; adminClient only reads user_feature_entitlements
+    // Receipt storage & ledger ops stay strictly on userClient; adminClient only reads account control & feature entitlement
     expect(adminClientFromMock.mock.calls.map((c) => c[0])).toEqual([
+      "user_account_controls",
       "user_feature_entitlements",
     ]);
     expect(storageUploadMock).toHaveBeenCalledTimes(1);

@@ -16,6 +16,7 @@ import {
   PencilLine,
   Plus,
   Settings,
+  Shield,
   Sun,
   WalletCards,
   X,
@@ -258,6 +259,21 @@ export function Navigation() {
               </Link>
             );
           })}
+          {!sessionLoading && session?.role === "admin" && (
+            <Link
+              href="/admin"
+              data-testid="desktop-nav-admin"
+              aria-current={pathname.startsWith("/admin") ? "page" : undefined}
+              className={`pressable flex h-[48px] items-center gap-3.5 rounded-full px-5 ${
+                pathname.startsWith("/admin")
+                  ? "bg-active font-medium text-primary"
+                  : "text-secondary hover:bg-muted"
+              }`}
+            >
+              <Shield size={21} aria-hidden="true" />
+              <span>{t("Admin")}</span>
+            </Link>
+          )}
         </nav>
 
         <footer className="mt-auto pt-8 text-xs leading-5 text-secondary">

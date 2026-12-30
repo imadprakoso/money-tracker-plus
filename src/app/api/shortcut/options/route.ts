@@ -3,6 +3,11 @@ import { getServiceRepository } from "@/lib/data";
 import { ConfigurationError } from "@/lib/config";
 import { noStoreJson } from "@/lib/http";
 import { hashToken } from "@/lib/security";
+import {
+  ACCOUNT_STATUS_UNAVAILABLE_CODE,
+  ACCOUNT_SUSPENDED_CODE,
+  lookupUserAccountControl,
+} from "@/lib/admin/auth";
 import { buildShortcutOptionsPayload } from "@/lib/shortcuts/options";
 
 /**
@@ -47,6 +52,23 @@ export async function GET(req: NextRequest) {
     }
 
     const { owner_id: ownerId, token } = verified;
+
+    const controlLookup = await lookupUserAccountControl(ownerId);
+    if (controlLookup.dbError || controlLookup.serviceUnavailable) {
+      return noStoreJson(
+        {
+          code: ACCOUNT_STATUS_UNAVAILABLE_CODE,
+          message: "Account status verification is temporarily unavailable.",
+        },
+        { status: 503 }
+      );
+    }
+    if (controlLookup.control.status === "suspended") {
+      return noStoreJson(
+        { code: ACCOUNT_SUSPENDED_CODE, message: "Account is suspended." },
+        { status: 403 }
+      );
+    }
 
     const allowed = await repo.checkAndIncrementRateLimit(
       `shortcut_options:${ownerId}`,
