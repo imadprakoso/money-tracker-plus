@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { z } from "zod";
 import { requireSessionUser } from "@/lib/auth";
 import { getRepository } from "@/lib/data";
 import { hasProvenanceFields } from "@/domain/provenance";
@@ -8,8 +9,62 @@ import {
   isValidIsoDate,
   toLocalDate,
 } from "@/domain/dates";
-import { QuickCaptureRequestSchema } from "@/lib/quick-capture/validation";
+import {
+  isSameQuickCapturePayload,
+  QuickCaptureRequestSchema,
+} from "@/lib/quick-capture/validation";
 import { noStoreJson, verifySameOrigin } from "@/lib/http";
+
+const IdempotencyKeyQuerySchema = z.string().trim().min(8).max(120);
+const ExpectedOwnerQuerySchema = z.string().uuid();
+
+/**
+ * Authoritative read-only lookup for reconciling an outcome_unknown Quick Capture
+ * operation by user-scoped idempotency_key.
+ */
+export async function GET(req: NextRequest) {
+  const auth = await requireSessionUser();
+  if ("response" in auth) {
+    return auth.response;
+  }
+
+  const expectedOwnerRaw = req.nextUrl.searchParams.get("expected_owner_id");
+  if (expectedOwnerRaw !== null) {
+    const parsedOwner = ExpectedOwnerQuerySchema.safeParse(expectedOwnerRaw);
+    if (!parsedOwner.success || parsedOwner.data !== auth.user.id) {
+      return noStoreJson(
+        {
+          code: "owner_mismatch",
+          error: "Sesi akun tidak cocok dengan pemilik catatan ini.",
+        },
+        { status: 403 }
+      );
+    }
+  }
+
+  const keyRaw = req.nextUrl.searchParams.get("idempotency_key");
+  const parsedKey = IdempotencyKeyQuerySchema.safeParse(keyRaw ?? "");
+  if (!parsedKey.success) {
+    return noStoreJson(
+      {
+        code: "invalid_idempotency_key",
+        error: "Kunci idempotensi tidak valid.",
+      },
+      { status: 400 }
+    );
+  }
+
+  const repo = await getRepository();
+  const tx = await repo.findTransactionByIdempotency(
+    auth.user.id,
+    parsedKey.data
+  );
+
+  return noStoreJson({
+    found: Boolean(tx),
+    transaction: tx ?? null,
+  });
+}
 
 export async function POST(req: NextRequest) {
   if (!verifySameOrigin(req)) {
@@ -45,6 +100,16 @@ export async function POST(req: NextRequest) {
   }
 
   const data = parsed.data;
+  if (data.expected_owner_id && data.expected_owner_id !== auth.user.id) {
+    return noStoreJson(
+      {
+        code: "owner_mismatch",
+        error: "Sesi akun tidak cocok dengan pemilik catatan ini.",
+      },
+      { status: 403 }
+    );
+  }
+
   if (!isValidIsoDate(data.local_date)) {
     return noStoreJson(
       { code: "invalid_date", error: "Tanggal transaksi tidak valid." },
@@ -74,6 +139,40 @@ export async function POST(req: NextRequest) {
   }
 
   const repo = await getRepository();
+
+  const canonicalIncoming = {
+    type: data.type,
+    account_id: data.account_id,
+    destination_account_id:
+      data.type === "transfer" ? data.destination_account_id ?? null : null,
+    category_id: data.type === "transfer" ? null : data.category_id ?? null,
+    amount_minor: data.amount_minor,
+    currency: data.currency,
+    local_date: data.local_date,
+    description: data.description.trim(),
+  };
+
+  // Pre-check durable user-scoped idempotency so exact retries succeed even if
+  // an account/category was later archived, and mismatched payloads fail 409.
+  const existingByKey = await repo.findTransactionByIdempotency(
+    auth.user.id,
+    data.idempotency_key
+  );
+  if (existingByKey) {
+    if (!isSameQuickCapturePayload(existingByKey, canonicalIncoming)) {
+      return noStoreJson(
+        {
+          code: "idempotency_conflict",
+          error: "Kunci operasi sudah digunakan untuk data transaksi berbeda.",
+        },
+        { status: 409 }
+      );
+    }
+    return noStoreJson(
+      { transaction: existingByKey, deduplicated: true },
+      { status: 200 }
+    );
+  }
 
   const sourceAccount = await repo.getAccount(auth.user.id, data.account_id);
   if (!sourceAccount) {
@@ -173,6 +272,19 @@ export async function POST(req: NextRequest) {
       input_source: "manual",
       idempotency_key: data.idempotency_key,
     });
+
+    if (
+      deduplicated &&
+      !isSameQuickCapturePayload(transaction, canonicalIncoming)
+    ) {
+      return noStoreJson(
+        {
+          code: "idempotency_conflict",
+          error: "Kunci operasi sudah digunakan untuk data transaksi berbeda.",
+        },
+        { status: 409 }
+      );
+    }
 
     return noStoreJson(
       { transaction, deduplicated },

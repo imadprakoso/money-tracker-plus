@@ -14,6 +14,8 @@ import {
   clearAllShareHandoffs,
   purgeShareHandoffsForOtherUsers,
 } from "@/lib/pwa/share-target";
+import { lockOfflineStateOnLogout } from "@/lib/offline/trusted-device";
+import { OfflineSyncProvider } from "@/components/offline/OfflineSyncProvider";
 
 export type Theme = "light" | "dark";
 
@@ -143,6 +145,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         void purgeShareHandoffsForOtherUsers(data.user.id);
       } else {
         void clearAllShareHandoffs();
+        void lockOfflineStateOnLogout();
       }
       if (data.authenticated && data.profile?.default_currency) {
         const book: CurrencyBook =
@@ -187,6 +190,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     refreshIdRef.current += 1;
     clearRecentSearchQueries();
     void clearAllShareHandoffs();
+    void lockOfflineStateOnLogout();
     setSessionLoading(false);
     setSession((prev) =>
       prev
@@ -298,7 +302,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         formatMoney,
       }}
     >
-      {children}
+      <OfflineSyncProvider>{children}</OfflineSyncProvider>
     </AppContext.Provider>
   );
 }

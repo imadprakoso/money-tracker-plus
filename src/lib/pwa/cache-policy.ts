@@ -1,6 +1,6 @@
 export const PWA_STATIC_CACHE_PREFIX = "mtp-static-";
 export const PWA_LEGACY_CACHE_PREFIX = "duitplus-static-";
-export const PWA_STATIC_CACHE_NAME = "mtp-static-v7";
+export const PWA_STATIC_CACHE_NAME = "mtp-static-v8";
 
 export const PWA_PUBLIC_ICON_ASSETS = [
   "/icon.svg",
@@ -14,6 +14,7 @@ export const PWA_PUBLIC_ICON_ASSETS = [
 ] as const;
 
 export const PWA_MANIFEST_PATH = "/manifest.webmanifest";
+export const PWA_OFFLINE_SHELL_PATH = "/offline-capture";
 
 export type PwaCacheStrategy =
   | "cache-first"
@@ -80,6 +81,10 @@ export function classifyPwaCacheStrategy(
   }
 
   if (pathname === PWA_MANIFEST_PATH) {
+    return "network-first";
+  }
+
+  if (pathname === PWA_OFFLINE_SHELL_PATH) {
     return "network-first";
   }
 

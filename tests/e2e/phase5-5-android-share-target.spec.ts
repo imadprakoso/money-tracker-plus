@@ -132,7 +132,7 @@ test.describe("Phase 5.5 — Android Native Share Target (real Service Worker si
     expect(manifest.share_target.enctype).toBe("multipart/form-data");
 
     const swText = await (await page.request.get("/sw.js")).text();
-    expect(swText).toContain('const CACHE_NAME = "mtp-static-v7"');
+    expect(swText).toContain('const CACHE_NAME = "mtp-static-v8"');
 
     // 2. Unauthenticated share intake fails safely to /login without storing image
     await page.goto("/login", { waitUntil: "networkidle" });
@@ -303,7 +303,7 @@ test.describe("Phase 5.5 — Android Native Share Target (real Service Worker si
       }
       return { keys, entries };
     });
-    expect(cacheAudit.keys).toContain("mtp-static-v7");
+    expect(cacheAudit.keys).toContain("mtp-static-v8");
     expect(
       cacheAudit.entries.filter(
         (p) =>

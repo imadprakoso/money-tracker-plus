@@ -10,6 +10,7 @@ import {
 } from "@/components/Navigation";
 import { GlobalSearch } from "@/components/search/GlobalSearch";
 import { BrandTitleSync } from "@/components/BrandTitleSync";
+import { OfflineStatusIndicator } from "@/components/offline/OfflineStatusIndicator";
 
 export function PageSkeleton() {
   const { t } = useApp();
@@ -77,6 +78,7 @@ export function AuthenticatedShell({ children }: { children: ReactNode }) {
           </span>
           <span aria-hidden="true" className="hidden size-10 lg:block" />
           <div className="flex items-center gap-2">
+            <OfflineStatusIndicator />
             <GlobalSearch />
             <CompactThemeSwitch />
           </div>
@@ -106,7 +108,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     pathname === "/login" ||
     pathname === "/" ||
     pathname === "/quick-capture" ||
-    pathname === "/launch"
+    pathname === "/launch" ||
+    pathname === "/offline-capture"
   ) {
     return (
       <>

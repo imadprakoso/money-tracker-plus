@@ -32,6 +32,15 @@ import { FeedbackPanel, InlineFeedback } from "@/components/ui/Feedback";
 import { StatusChip } from "@/components/ui/StatusChip";
 import { parseAmountInputToMinor } from "@/components/ui/formatters";
 import { QuickCaptureReceiptFlow } from "@/components/quick-capture/QuickCaptureReceiptFlow";
+import { OfflineStatusIndicator } from "@/components/offline/OfflineStatusIndicator";
+import { useOfflineSync } from "@/components/offline/OfflineSyncProvider";
+import {
+  createOutboxRecord,
+  deleteOutboxRecordForOwner,
+  enqueueOutboxTransaction,
+  updateOutboxRecordForOwner,
+} from "@/lib/offline/outbox";
+import { notifyOfflineStateChanged } from "@/lib/offline/trusted-device";
 import type { ShareErrorCode } from "@/lib/pwa/share-target";
 
 const QUICK_CAPTURE_TIMEOUT_MS = 15_000;
@@ -91,6 +100,7 @@ export function QuickCaptureClient({
 }) {
   const router = useRouter();
   const { currency, session, sessionLoading, formatMoney, t } = useApp();
+  const { trustStatus, refreshOfflineState } = useOfflineSync();
 
   const [activeType, setActiveType] = useState<QuickCaptureEntryType | null>(initialType);
   const [receiptEntitled, setReceiptEntitled] = useState(aiReceiptEntitled);
@@ -393,8 +403,73 @@ export function QuickCaptureClient({
         : createQuickCaptureIdempotencyKey();
     lastOpRef.current = { fingerprint, key: idempotencyKey };
 
+    const activeOwnerId = session?.authenticated
+      ? session.user?.id ?? currentUserId
+      : currentUserId;
+    const useDurableOutbox =
+      trustStatus === "allowed" && Boolean(activeOwnerId);
+
+    // When Pencatatan Offline is enabled & trusted, durably persist the outbox
+    // record BEFORE the first network request so lost responses can never duplicate.
+    let outboxRecordId: string | null = null;
+    if (useDurableOutbox && activeOwnerId) {
+      try {
+        const rec = createOutboxRecord({
+          ownerUserId: activeOwnerId,
+          currencyBookId: selectedAccount.currency,
+          type: activeType,
+          sourceAccountId: selectedAccount.id,
+          sourceAccountName: selectedAccount.name,
+          destinationAccountId:
+            activeType === "transfer" ? selectedDest?.id ?? null : null,
+          destinationAccountName:
+            activeType === "transfer" ? selectedDest?.name ?? null : null,
+          categoryId:
+            activeType === "transfer" ? null : selectedCategory?.id ?? null,
+          categoryName:
+            activeType === "transfer" ? null : selectedCategory?.name ?? null,
+          amountMinor: parsedAmount,
+          transactionDate: localDate,
+          occurredAt: occurredAtIso,
+          note: description.trim(),
+          idempotencyKey,
+        });
+        await enqueueOutboxTransaction(rec);
+        outboxRecordId = rec.client_transaction_id;
+        notifyOfflineStateChanged("enqueued_online");
+
+        // If browser hints offline, confirm local persistence honestly instead of waiting
+        if (typeof navigator !== "undefined" && navigator.onLine === false) {
+          await refreshOfflineState();
+          setErrorMsg(
+            t("Tersimpan di perangkat. Menunggu sinkronisasi saat koneksi kembali.")
+          );
+          setAmountInput("");
+          setDescription("");
+          lastOpRef.current = null;
+          return;
+        }
+      } catch {
+        // Fall through to normal in-memory online submission if IDB fails
+        outboxRecordId = null;
+      }
+    }
+
     submittingRef.current = true;
     setSubmitting(true);
+
+    if (outboxRecordId && activeOwnerId) {
+      await updateOutboxRecordForOwner(
+        outboxRecordId,
+        activeOwnerId,
+        (cur) => ({
+          ...cur,
+          sync_status: "syncing",
+          ever_submitted: true,
+          last_attempt_at: Date.now(),
+        })
+      ).catch(() => {});
+    }
 
     const controller = new AbortController();
     activeAbortRef.current = controller;
@@ -411,11 +486,24 @@ export function QuickCaptureClient({
         body: JSON.stringify({
           ...payloadBody,
           idempotency_key: idempotencyKey,
+          ...(activeOwnerId ? { expected_owner_id: activeOwnerId } : {}),
         }),
         signal: controller.signal,
       });
 
       if (res.status === 401) {
+        if (outboxRecordId && activeOwnerId) {
+          await updateOutboxRecordForOwner(
+            outboxRecordId,
+            activeOwnerId,
+            (cur) => ({
+              ...cur,
+              sync_status: "auth_required",
+              safe_error_code: "auth_required",
+            })
+          ).catch(() => {});
+          await refreshOfflineState();
+        }
         const target = `/quick-capture?type=${activeType}`;
         router.replace(`/login?next=${encodeURIComponent(target)}`);
         return;
@@ -424,18 +512,39 @@ export function QuickCaptureClient({
       const json = (await res.json().catch(() => ({}))) as {
         transaction?: { id: string };
         deduplicated?: boolean;
+        code?: string;
         error?: string;
       };
 
       if (!mountedRef.current || activeAbortRef.current !== controller) return;
 
       if (!res.ok || !json.transaction?.id) {
+        if (outboxRecordId && activeOwnerId) {
+          await updateOutboxRecordForOwner(
+            outboxRecordId,
+            activeOwnerId,
+            (cur) => ({
+              ...cur,
+              sync_status: res.status >= 500 ? "outcome_unknown" : "needs_review",
+              safe_error_code: res.status >= 500 ? "server_unavailable" : "invalid_payload",
+            })
+          ).catch(() => {});
+          await refreshOfflineState();
+        }
         setErrorMsg(
           typeof json.error === "string" && json.error.trim().length > 0
             ? json.error
             : t("Gagal menyimpan draf. Silakan coba lagi.")
         );
         return;
+      }
+
+      if (outboxRecordId && activeOwnerId) {
+        await deleteOutboxRecordForOwner(outboxRecordId, activeOwnerId).catch(
+          () => {}
+        );
+        notifyOfflineStateChanged("synced");
+        void refreshOfflineState();
       }
 
       setSavedDraft({
@@ -452,7 +561,24 @@ export function QuickCaptureClient({
     } catch (err) {
       if (!mountedRef.current || activeAbortRef.current !== controller) return;
       const isAbort = err instanceof Error && err.name === "AbortError";
-      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      if (outboxRecordId && activeOwnerId) {
+        await updateOutboxRecordForOwner(
+          outboxRecordId,
+          activeOwnerId,
+          (cur) => ({
+            ...cur,
+            sync_status: "outcome_unknown",
+            safe_error_code: isAbort || timedOut ? "timeout" : "network_error",
+          })
+        ).catch(() => {});
+        notifyOfflineStateChanged("outcome_unknown");
+        await refreshOfflineState();
+        setErrorMsg(
+          t(
+            "Koneksi terputus sebelum konfirmasi diterima. Catatan diamankan di antrean lokal untuk diperiksa dengan aman."
+          )
+        );
+      } else if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setErrorMsg(
           t("Koneksi internet diperlukan untuk menyimpan draf. Data Anda tetap aman di halaman ini.")
         );
@@ -531,6 +657,7 @@ export function QuickCaptureClient({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            <OfflineStatusIndicator />
             <CompactThemeSwitch />
             <Link
               href="/"

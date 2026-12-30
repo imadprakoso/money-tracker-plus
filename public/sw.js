@@ -1,13 +1,13 @@
-// Conservative Service Worker for DuitPlus (Phase 5.5)
+// Conservative Service Worker for DuitPlus (Phase 5.6)
 // STRICT ALLOWLIST ONLY: caches versioned immutable static chunks, public icons,
-// and network-first manifest.webmanifest.
+// network-first manifest.webmanifest, and the generic public /offline-capture shell
+// (plus its exact referenced /_next/static/ JS/CSS assets).
 // Handles same-origin POST /share-target strictly in-browser via temporary bounded
 // IndexedDB handoff (max 5 min, single-use, user-bound, fail-closed auth & entitlement).
-// NEVER forwards shared multipart image bodies to the server and NEVER caches
-// /api/*, /auth/*, /login, /launch, /receipts, /share-target, HTML navigations,
+// NEVER caches /api/*, /auth/*, /login, /receipts, /share-target, private HTML,
 // RSC payloads, Authorization requests, or private/no-store responses.
 
-const CACHE_NAME = "mtp-static-v7";
+const CACHE_NAME = "mtp-static-v8";
 const OWNED_PREFIXES = ["mtp-static-", "duitplus-static-"];
 const PUBLIC_ICON_ASSETS = [
   "/icon.svg",
@@ -20,6 +20,12 @@ const PUBLIC_ICON_ASSETS = [
   "/icons/shortcut-transfer-192.png",
 ];
 const MANIFEST_PATH = "/manifest.webmanifest";
+const OFFLINE_SHELL_PATH = "/offline-capture";
+const OFFLINE_FALLBACK_ROUTES = new Set([
+  "/quick-capture",
+  "/launch",
+  "/offline-capture",
+]);
 const SHARE_TARGET_PATH = "/share-target";
 const SENSITIVE_PREFIXES = [
   "/api/",
@@ -358,6 +364,58 @@ async function handleShareTargetPost(request) {
   );
 }
 
+/**
+ * Precaches ONLY the generic public /offline-capture shell (fetched with
+ * credentials: "omit") and its exact referenced versioned /_next/static/ assets.
+ */
+async function precacheOfflineShell() {
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    const shellResp = await fetch(OFFLINE_SHELL_PATH, {
+      credentials: "omit",
+      cache: "reload",
+    });
+    if (!shellResp || !shellResp.ok || shellResp.type !== "basic") {
+      return false;
+    }
+    const contentType = (shellResp.headers.get("content-type") || "").toLowerCase();
+    if (!contentType.includes("text/html")) {
+      return false;
+    }
+
+    const html = await shellResp.clone().text();
+    await cache.put(new Request(OFFLINE_SHELL_PATH), shellResp);
+
+    const staticMatches = html.match(/\/_next\/static\/[^"'\\\s<>]+/g) || [];
+    const uniqueAssets = Array.from(
+      new Set(
+        staticMatches
+          .map((raw) => raw.replace(/&amp;/g, "&"))
+          .filter((p) => p.startsWith("/_next/static/"))
+      )
+    );
+
+    await Promise.all(
+      uniqueAssets.map(async (assetPath) => {
+        try {
+          const existing = await cache.match(assetPath);
+          if (existing) return;
+          const res = await fetch(assetPath, { credentials: "omit" });
+          if (res && res.ok && res.type === "basic") {
+            await cache.put(assetPath, res);
+          }
+        } catch {
+          // Skip individual asset failure cleanly
+        }
+      })
+    );
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isCacheableResponse(resp) {
   if (!resp || !resp.ok || resp.type !== "basic") return false;
   const cacheControl = (resp.headers.get("cache-control") || "").toLowerCase();
@@ -403,6 +461,7 @@ self.addEventListener("install", (event) => {
     caches
       .open(CACHE_NAME)
       .then((cache) => cache.addAll(PUBLIC_ICON_ASSETS))
+      .then(() => precacheOfflineShell())
       .catch(() => {})
   );
   self.skipWaiting();
@@ -428,6 +487,18 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
+self.addEventListener("message", (event) => {
+  const data = event.data;
+  if (!data || data.type !== "PREPARE_OFFLINE_SHELL") return;
+  event.waitUntil(
+    precacheOfflineShell().then((ok) => {
+      if (event.ports && event.ports[0]) {
+        event.ports[0].postMessage({ ok, version: CACHE_NAME });
+      }
+    })
+  );
+});
+
 self.addEventListener("fetch", (event) => {
   let url;
   try {
@@ -443,6 +514,33 @@ self.addEventListener("fetch", (event) => {
     url.pathname === SHARE_TARGET_PATH
   ) {
     event.respondWith(handleShareTargetPost(event.request));
+    return;
+  }
+
+  // Network-first navigation fallback for supported Quick Capture / Launch / Offline Shell routes.
+  // Always tries the real network FIRST so HTTP 401/403/307 auth redirects are never bypassed.
+  if (
+    event.request.method === "GET" &&
+    event.request.mode === "navigate" &&
+    url.origin === self.location.origin &&
+    OFFLINE_FALLBACK_ROUTES.has(url.pathname)
+  ) {
+    event.respondWith(
+      fetch(event.request).catch(async () => {
+        const cached = await caches.match(OFFLINE_SHELL_PATH);
+        if (cached) return cached;
+        return new Response(
+          "<!doctype html><html lang=\"id\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>DuitPlus — Offline</title></head><body style=\"font-family:system-ui,sans-serif;padding:24px;text-align:center\"><h1>Koneksi diperlukan</h1><p>Aktifkan Pencatatan Offline saat online untuk mencatat transaksi tanpa internet.</p></body></html>",
+          {
+            status: 503,
+            headers: {
+              "Content-Type": "text/html; charset=utf-8",
+              "Cache-Control": "no-store",
+            },
+          }
+        );
+      })
+    );
     return;
   }
 
