@@ -7,6 +7,7 @@ import {
   enableOfflineCapture,
 } from "@/lib/offline/trusted-device";
 import { clearOwnerOutbox } from "@/lib/offline/outbox";
+import { deriveOfflineReadiness } from "@/lib/onboarding/guide-config";
 import { useApp } from "@/components/Providers";
 import { useOfflineSync } from "@/components/offline/OfflineSyncProvider";
 import { Modal } from "@/components/ui/Modal";
@@ -19,6 +20,7 @@ export function OfflineSettingsPanel() {
     trustStatus,
     pendingCount,
     syncing,
+    onlineHint,
     refreshOfflineState,
     triggerSyncNow,
     openPendingPanel,
@@ -33,7 +35,6 @@ export function OfflineSettingsPanel() {
   } | null>(null);
 
   const isEnabled = Boolean(deviceState?.enabled);
-  const isReady = trustStatus === "allowed";
   const userId = session?.authenticated ? session.user?.id ?? null : null;
 
   const handleConfirmEnable = async () => {
@@ -159,13 +160,19 @@ export function OfflineSettingsPanel() {
     }
   };
 
-  const statusBadge = isReady
-    ? t("Siap offline")
-    : trustStatus === "trust_expired"
-      ? t("Perlu verifikasi ulang")
-      : trustStatus === "locked" && isEnabled
-        ? t("Terkunci")
-        : t("Nonaktif");
+  const readiness = deriveOfflineReadiness({
+    deviceState,
+    trustStatus,
+    onlineHint,
+    busy,
+  });
+
+  const statusToneClass =
+    readiness.tone === "ready"
+      ? "bg-[var(--income)]/15 text-[var(--income-text)]"
+      : readiness.tone === "warning"
+        ? "bg-amber-500/15 text-amber-800 dark:text-amber-200"
+        : "bg-muted text-secondary";
 
   return (
     <div data-testid="offline-settings-panel" className="space-y-3 py-4">
@@ -183,19 +190,13 @@ export function OfflineSettingsPanel() {
               </span>
               <span
                 data-testid="offline-settings-status"
-                className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                  isReady
-                    ? "bg-[var(--income)]/15 text-[var(--income-text)]"
-                    : "bg-muted text-secondary"
-                }`}
+                className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${statusToneClass}`}
               >
-                {statusBadge}
+                {t(readiness.label)}
               </span>
             </div>
             <p className="text-xs leading-relaxed text-secondary">
-              {t(
-                "Simpan pencatatan sementara pada perangkat ini saat koneksi internet tidak tersedia."
-              )}
+              {t("Catatan sementara disimpan pada perangkat ini.")}
             </p>
             {pendingCount > 0 && (
               <button
