@@ -51,6 +51,7 @@ export const QuickCaptureRequestSchema = z
     occurred_at: z.string().optional(),
     description: z.string().max(240).default(""),
     idempotency_key: z.string().trim().min(8).max(120),
+    expected_owner_id: z.string().uuid().optional(),
   })
   .superRefine((data, ctx) => {
     if (data.type === "transfer") {
@@ -109,4 +110,42 @@ export function buildQuickCaptureFingerprint(payload: {
     payload.occurred_at ?? "",
     payload.description.trim(),
   ]);
+}
+
+export interface CanonicalQuickCapturePayload {
+  type: string;
+  account_id: string;
+  destination_account_id?: string | null;
+  category_id?: string | null;
+  amount_minor: number;
+  currency: string;
+  local_date: string;
+  description?: string | null;
+}
+
+/**
+ * Compares the canonical financial fields of an existing server transaction
+ * against an incoming Quick Capture request sharing the same idempotency_key.
+ */
+export function isSameQuickCapturePayload(
+  existing: CanonicalQuickCapturePayload,
+  incoming: CanonicalQuickCapturePayload
+): boolean {
+  const existingType = existing.type;
+  const incomingType = incoming.type;
+  if (existingType !== incomingType) return false;
+  if (existing.account_id !== incoming.account_id) return false;
+  if (existing.amount_minor !== incoming.amount_minor) return false;
+  if (existing.currency !== incoming.currency) return false;
+  if (existing.local_date !== incoming.local_date) return false;
+  if ((existing.description ?? "").trim() !== (incoming.description ?? "").trim()) {
+    return false;
+  }
+  if (incomingType === "transfer") {
+    return (
+      (existing.destination_account_id ?? null) ===
+      (incoming.destination_account_id ?? null)
+    );
+  }
+  return (existing.category_id ?? null) === (incoming.category_id ?? null);
 }

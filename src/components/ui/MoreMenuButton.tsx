@@ -11,7 +11,7 @@ import {
   Settings,
 } from "lucide-react";
 import { useApp } from "@/components/Providers";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { LogoutPendingDialog } from "@/components/offline/LogoutPendingDialog";
 import { Modal } from "@/components/ui/Modal";
 import { VisibilityButton } from "@/components/ui/VisibilityButton";
 import { ThemeSwitch } from "@/components/Navigation";
@@ -21,15 +21,12 @@ export function MoreMenuButton({ className = "" }: { className?: string }) {
   const { clearSession, hidden, t } = useApp();
   const [open, setOpen] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
-  const [loggingOut, setLoggingOut] = useState(false);
 
   async function performLogout() {
-    setLoggingOut(true);
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } finally {
       clearSession();
-      setLoggingOut(false);
       setLogoutOpen(false);
       setOpen(false);
       router.replace("/login");
@@ -105,13 +102,8 @@ export function MoreMenuButton({ className = "" }: { className?: string }) {
       )}
 
       {logoutOpen && (
-        <ConfirmDialog
-          title="Keluar dari akun?"
-          message="Anda dapat masuk kembali kapan saja dengan akun Anda."
-          confirmLabel="Keluar"
-          destructive
-          busy={loggingOut}
-          onConfirm={performLogout}
+        <LogoutPendingDialog
+          onPerformLogout={performLogout}
           onCancel={() => setLogoutOpen(false)}
         />
       )}

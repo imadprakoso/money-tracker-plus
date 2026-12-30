@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { useApp, useTheme } from "@/components/Providers";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { LogoutPendingDialog } from "@/components/offline/LogoutPendingDialog";
 
 const PRIMARY_NAV = [
   { href: "/", label: "Ringkas", icon: LayoutDashboard },
@@ -112,7 +112,6 @@ export function Navigation() {
     !sessionLoading && !session?.entitlements?.ai_receipt_scan;
 
   const [logoutOpen, setLogoutOpen] = useState(false);
-  const [loggingOut, setLoggingOut] = useState(false);
   const [addSheetOpen, setAddSheetOpen] = useState(false);
   const [addSheetClosing, setAddSheetClosing] = useState(false);
   const addSheetRef = useRef<HTMLDialogElement>(null);
@@ -179,12 +178,10 @@ export function Navigation() {
   }
 
   async function performLogout() {
-    setLoggingOut(true);
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } finally {
       clearSession();
-      setLoggingOut(false);
       setLogoutOpen(false);
       router.replace("/login");
     }
@@ -425,13 +422,8 @@ export function Navigation() {
       )}
 
       {logoutOpen && (
-        <ConfirmDialog
-          title="Keluar dari akun?"
-          message="Anda dapat masuk kembali kapan saja dengan akun Anda."
-          confirmLabel="Keluar"
-          destructive
-          busy={loggingOut}
-          onConfirm={performLogout}
+        <LogoutPendingDialog
+          onPerformLogout={performLogout}
           onCancel={() => setLogoutOpen(false)}
         />
       )}
